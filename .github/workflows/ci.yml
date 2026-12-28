@@ -19,4 +19,6 @@ jobs:
         with:
           node-version: 20
       - name: Build and test
-        run: make test
+        run: |
+          chmod +x tests/run_tests.sh playground/build-wasm.sh
+          make test
