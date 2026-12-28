@@ -9,8 +9,8 @@ to greet name and many words:
 
 show total
 show total 5
-show total 1 and 2 and 3 and 4
+show total(1, 2, 3, 4)
 show total(10, 20, 30)
 show greet "lopan"
-show greet "lopan" and "hi" and "there"
-show total 1 and 2 > 2
+show greet("lopan", "hi", "there")
+show total(1, 2) > 2

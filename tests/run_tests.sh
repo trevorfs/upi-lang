@@ -344,7 +344,7 @@ if (cd "$proj" && "$abs_bin" packages >list.out 2>err && \
 else
     echo "FAIL package-list-and-remove"; cat "$proj/list.out" "$proj/remove.out" "$proj/err" 2>/dev/null; fail=$((fail+1))
 fi
-printf 'use "mathx"\nshow clamp 15 and 0 and 10\nshow average list of 10 and 20 and 30\n' > "$proj/main.upi"
+printf 'use "mathx"\nshow clamp(15, 0, 10)\nshow average list of 10 and 20 and 30\n' > "$proj/main.upi"
 if (cd "$proj" && UPI_REGISTRY="$repo/packages" "$abs_bin" install mathx >install2.out 2>err && \
     "$abs_bin" main.upi >run2.out 2>>err) && \
    grep -q 'installed mathx 0.1.0' "$proj/install2.out" && \

@@ -103,7 +103,7 @@ show "Hello" then name
 to add a and b:
     give a + b
 
-show add 2 and 3
+show add(2, 3)
 
 when 5 > 3:
     show "five wins"
@@ -156,10 +156,11 @@ show item 2 of lines
   never end a block.
 - Expressions support `+ - * / %`, comparisons `== != > < >= <=`,
   parentheses, unary minus, `not`, and text joined with `+`.
-- Functions can have up to 8 parameters (`to name a and b and c:`), are
-  called in sentence form (`name 1 and 2 and 3`) or with parentheses
-  (`name(1, 2, 3)`), support recursion, and their parameters and local
-  variables never leak into the caller.
+- Functions can have up to 8 parameters (`to name a and b and c:`).
+  A 0-argument call is `tick` or `tick()`, a 1-argument call is
+  `greet "lopan"` or `greet("lopan")`, and two or more arguments
+  always use parentheses (`name(1, 2, 3)`). Recursion works, and
+  parameters and local variables never leak into the caller.
 - `give` returns from a function immediately.
 - Lists: `list of 10 and 20`, `empty list`, `add 40 to scores`,
   `remove first from scores` (also `last`, `item N`),

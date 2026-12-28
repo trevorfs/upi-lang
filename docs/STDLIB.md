@@ -29,7 +29,7 @@ module functions carry a prefix (`cli_`, `http_`, `test_`, `assert_`).
 
 ```
 use "mathx"
-show clamp 15 and 0 and 10
+show clamp(15, 0, 10)
 show average list of 10 and 20 and 30
 ```
 
@@ -49,7 +49,7 @@ or `0` (failed).
 | `assert_equal(name, actual, expected)` | `actual == expected`; on failure also prints `expected … got …` |
 | `assert_not_equal(name, actual, unexpected)` | `actual != unexpected` |
 | `assert_contains(name, container, needle)` | text contains text, or a list contains the item |
-| `test_record name and passed` | the shared core the asserts use; records one result |
+| `test_record(name, passed)` | the shared core the asserts use; records one result |
 | `test_reset` | zeroes both counters, gives back `0` |
 | `test_summary` | prints `summary: <p> passed, <f> failed`, gives back the failure count |
 | `test_finish` | prints the summary, then exits `1` if anything failed, else `0` |
@@ -91,10 +91,10 @@ built-in `arguments` list.
 ```
 use "cli"
 
-show "verbose:" then cli_has_flag arguments and "--verbose"
-show "name:" then cli_flag_value arguments and "--name" and "anonymous"
+show "verbose:" then cli_has_flag(arguments, "--verbose")
+show "name:" then cli_flag_value(arguments, "--name", "anonymous")
 let valued_flags be list of "--name" and "--port"
-show "files:" then cli_positionals arguments and valued_flags
+show "files:" then cli_positionals(arguments, valued_flags)
 ```
 
 ```sh

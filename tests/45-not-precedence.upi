@@ -1,0 +1,6 @@
+show not 1 == 0
+show not 0 == 0
+show not false
+show (not 1) == 0
+show not 1 + 2
+show not "x" == "y"

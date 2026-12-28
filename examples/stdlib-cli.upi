@@ -5,14 +5,14 @@
 use "cli"
 
 show "arguments:" then arguments
-show "verbose:" then cli_has_flag arguments and "--verbose"
-show "name:" then cli_flag_value arguments and "--name" and "anonymous"
-show "port:" then cli_flag_value arguments and "--port" and "8080"
+show "verbose:" then cli_has_flag(arguments, "--verbose")
+show "name:" then cli_flag_value(arguments, "--name", "anonymous")
+show "port:" then cli_flag_value(arguments, "--port", "8080")
 
 # --name and --port take a separate value, so their values are not
 # positional. Everything else that is not a flag is a file to work on.
 let valued_flags be list of "--name" and "--port"
-let files be cli_positionals arguments and valued_flags
+let files be cli_positionals(arguments, valued_flags)
 show "files:" then files
 for each filename in files:
     show "would process" then filename

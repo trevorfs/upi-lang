@@ -12,22 +12,22 @@ to http_response status and body and type:
     give record with status status and body body and type type
 
 to http_html body:
-    give http_response 200 and body and "text/html; charset=utf-8"
+    give http_response(200, body, "text/html; charset=utf-8")
 
 to http_text body:
-    give http_response 200 and body and "text/plain; charset=utf-8"
+    give http_response(200, body, "text/plain; charset=utf-8")
 
 # value is usually a record or list; it is sent as JSON text.
 # Note true/false become 1/0 in records, so send text like "ok"
 # when the JSON must not contain a bare 1.
 to http_json value:
-    give http_response 200 and json of value and "application/json"
+    give http_response(200, json of value, "application/json")
 
 to http_not_found body:
-    give http_response 404 and body and "text/plain; charset=utf-8"
+    give http_response(404, body, "text/plain; charset=utf-8")
 
 to http_method_not_allowed body:
-    give http_response 405 and body and "text/plain; charset=utf-8"
+    give http_response(405, body, "text/plain; charset=utf-8")
 
 to http_redirect location:
     give record with status 302 and body "" and type "text/plain; charset=utf-8" and headers (record with Location location)

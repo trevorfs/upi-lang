@@ -71,7 +71,7 @@ top-level list/record inside a function works on a local shadow
 unless the name is `global`), the `number of`, `text of`, and
 `substring of <text> from <a> to <b>` builtins (1-based, both ends
 inclusive, out-of-range is an error), and errors that carry file,
-line, and a call stack (`error line N in file: message`, then
+line, column, and a call stack (`error line N column C in file: message`, then
 `called from <fn> at line N in file` per frame). Compiled output
 must print exactly what the interpreter prints.
 

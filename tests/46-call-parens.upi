@@ -1,0 +1,12 @@
+to add a and b:
+    give a + b
+to greet name:
+    give "hi " + name
+to tick:
+    give "tock"
+show add(2, 3)
+show greet "lopan"
+show greet("upi")
+show tick
+show tick()
+show add(add(1, 2), 3)

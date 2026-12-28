@@ -30,7 +30,12 @@ show arguments
 `date`, `item`, `text`, `list`, `record`, `field` and friends can
 be variable names when the builtin phrase is not being used
 (`let length be 7` then `show length`), while `length of name`
-still means the builtin.
+still means the builtin. Connector words (`be`, `and`, `then`,
+`times`, `each`, `in`, `with`, `from`, `by`, `many`) and the
+operators `and` / `or` / `not` are also contextual, so they can be
+names when they are not filling that role (`let then be 1`). Core
+statement words (`let`, `show`, `when`, `to`, `give`, …) and the
+literals `true` / `false` stay reserved.
 
 ```
 global counter be 0
@@ -52,11 +57,14 @@ bare call runs a function for its effect: `greet "lopan"`.
 
 `+ - * / %`, comparisons `== != > < >= <=`, parentheses, unary
 minus, `not`, text joined with `+`, and `and` / `or` combining
-conditions (`when score > 80 and score < 90:`). `or` binds loosest, then `and`, then comparisons; the result is
-1 or 0 and both short-circuit, so guarding works:
+conditions (`when score > 80 and score < 90:`). `or` binds loosest,
+then `and`, then `not`, then comparisons, so `not 1 == 0` means
+`not (1 == 0)` and prints `1`. The result is 1 or 0 and both
+`and`/`or` short-circuit, so guarding works:
 `i <= length of xs and item i of xs == 1` only reads the item when
-the index is in range. Precedence is the usual one:
-`show 2 + 1 > 10` prints `0`. Integer arithmetic is exact up to
+the index is in range. Mix `and` and `or` only with parentheses;
+`upi check` warns when they are mixed without them. Precedence is
+the usual one: `show 2 + 1 > 10` prints `0`. Integer arithmetic is exact up to
 9007199254740991; beyond that is a clear error, never a rounded
 value. Division by zero is a clear error.
 
@@ -97,7 +105,7 @@ otherwise error:
 functions it calls) jumps to the `otherwise` block with the error
 message in the named variable (`otherwise:` without a name also
 works). `exit` is not caught. Uncaught errors print the file, line,
-message, and a call stack.
+column, message, and a call stack.
 
 ## Functions
 
@@ -105,9 +113,15 @@ message, and a call stack.
 to add a and b:
     give a + b
 
-show add 2 and 3
 show add(2, 3)
+show greet "lopan"
 ```
+
+Call syntax is unambiguous: a 0-argument call is `tick` or `tick()`,
+a 1-argument call is `greet "lopan"` or `greet("lopan")`, and two or
+more arguments always need parentheses (`add(2, 3)`). The old
+sentence form `add 2 and 3` is a clear error with line and column,
+never a silent guess, because `and` is also the boolean operator.
 
 Up to 8 parameters, recursion, `give` returns immediately. A last
 parameter written `many numbers` is variadic: it collects every
@@ -124,14 +138,13 @@ to greet name and many words:
     give name + ": " + join words with " "
 
 show total
-show total 1 and 2 and 3
-show total(10, 20)
-show greet "lopan" and "hi" and "there"
+show total 5
+show total(1, 2, 3)
+show greet("lopan", "hi", "there")
 ```
 
-Sentence calls collect extra `and` arguments greedily, so nest a
-variadic call in parentheses: `add(total(1, 2), 3)`. Too few fixed
-arguments is a clear error. At most 64 arguments per call.
+Too few fixed arguments is a clear error. At most 64 arguments per
+call.
 Scoping is lexical: parameters and locals never leak, a function
 reads its own locals first, then module (top-level) variables and
 globals, and never a caller's locals. Writes inside a function are
@@ -314,7 +327,7 @@ top-level only.
 
 ## Limits
 
-Exceeding a limit is a clear, line-numbered error, never overflow or
+Exceeding a limit is a clear error with line and column, never overflow or
 silent truncation: 8192 lines, 2048 characters per line, 512 tokens
 per line, 16384 AST nodes, 128 nesting levels per expression, 4096
 variables, 256 functions, 8 parameters, 63-character names,

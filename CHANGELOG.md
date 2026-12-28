@@ -5,6 +5,22 @@ syntax and behavior may change between versions.
 
 ## Unreleased
 
+- Call syntax is unambiguous: 0-argument calls stay `tick` / `tick()`,
+  1-argument calls stay `greet "lopan"` / `greet("lopan")`, and two or
+  more arguments always need parentheses (`add(2, 3)`). The old form
+  `add 2 and 3` is a clear error with line and column, never a silent
+  guess. **Breaking:** rewrite multi-argument sentence calls to
+  parentheses.
+- `not` now binds looser than comparisons, so `not 1 == 0` means
+  `not (1 == 0)`. `upi check` warns when `and` and `or` are mixed
+  without parentheses. **Breaking:** parenthesize old `not x == y`
+  if you meant `(not x) == y`.
+- Connector words (`be`, `then`, `times`, `each`, `in`, `with`,
+  `from`, `by`, `many`) and `and` / `or` / `not` are contextual names
+  when they are not filling their keyword role. Core statement words
+  and `true` / `false` stay reserved.
+- Errors include a column number (`error line 3 column 10 in file:
+  ...`) as well as the line.
 - Language basics: `otherwise when` else-if chains, `break` and
   `continue` in loops, `try:` / `otherwise error:` error handling,
   short-circuit `and`/`or` with conventional precedence (`and`

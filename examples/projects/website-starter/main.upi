@@ -8,9 +8,9 @@ to page title and text:
 
 to handle request:
     when field "path" of request == "/":
-        give page "Hello from Upi" and "This page is served by Upi code. Edit main.upi and restart to change it."
+        give page("Hello from Upi", "This page is served by Upi code. Edit main.upi and restart to change it.")
     when field "path" of request == "/about":
-        give page "About" and "Upi reads like English sentences. This starter shows routing, HTML and JSON."
+        give page("About", "Upi reads like English sentences. This starter shows routing, HTML and JSON.")
     when field "path" of request == "/api":
         give record with status 200 and body "{\"name\":\"upi\",\"ok\":true}" and type "application/json"
     give record with status 404 and body "not here" and type "text/plain; charset=utf-8"

@@ -158,6 +158,8 @@ Value fn_peek_kind(int,Value*);
 Value fn_peek_kind_body(int,Value*);
 Value fn_peek_text(int,Value*);
 Value fn_peek_text_body(int,Value*);
+Value fn_peek_col(int,Value*);
+Value fn_peek_col_body(int,Value*);
 Value fn_peek2_text(int,Value*);
 Value fn_peek2_text_body(int,Value*);
 Value fn_peek2_kind(int,Value*);
@@ -178,6 +180,8 @@ Value fn_escape_c(int,Value*);
 Value fn_escape_c_body(int,Value*);
 Value fn_parse_expr(int,Value*);
 Value fn_parse_expr_body(int,Value*);
+Value fn_parse_not_expr(int,Value*);
+Value fn_parse_not_expr_body(int,Value*);
 Value fn_parse_and_expr(int,Value*);
 Value fn_parse_and_expr_body(int,Value*);
 Value fn_parse_comparison(int,Value*);
@@ -249,10 +253,12 @@ static Value upi_loop_try_stack;
 static Value upi_try_depth;
 static Value upi_try_counter;
 static Value upi_current_file;
+static Value upi_ecol;
 static Value upi_toks;
 static Value upi_i;
 static Value upi_n;
 static Value upi_ch;
+static Value upi_start;
 static Value upi_value;
 static Value upi_closed;
 static Value upi_c;
@@ -295,7 +301,6 @@ static Value upi_encoded;
 static Value upi_fixed;
 static Value upi_is_many;
 static Value upi_args;
-static Value upi_k;
 static Value upi_word;
 static Value upi_escaped_file;
 static Value upi_pops;
@@ -308,6 +313,7 @@ static Value upi_fname;
 static Value upi_names;
 static Value upi_first_word;
 static Value upi_same;
+static Value upi_k;
 static Value upi_params;
 static Value upi_many_name;
 static Value upi_locals;
@@ -331,57 +337,61 @@ static Value upi_chunk;
 Value fn_fail_body(int upi__argc,Value*upi__argv){
 if(upi__argc<1)die("not enough arguments for fail");
 Value upi_message=copyv(upi__argv[0]);int upi__set_message=1;
-upi_line=45;upi_file="selfhost/compiler.upi";
+upi_line=47;upi_file="selfhost/compiler.upi";
 if(truthy(ne(dyn_get("current_file"),str("")))){
-upi_line=46;upi_file="selfhost/compiler.upi";
+upi_line=48;upi_file="selfhost/compiler.upi";
 show_value(str("error line"),0);
 show_value(dyn_get("eline"),1);
+show_value(str("column"),1);
+show_value(dyn_get("ecol"),1);
 show_value(str("in"),1);
 show_value(add(dyn_get("current_file"),str(":")),1);
 show_value((upi__set_message?upi_message:dyn_get("message")),1);
 show_end();
 }
 else{
-upi_line=48;upi_file="selfhost/compiler.upi";
+upi_line=50;upi_file="selfhost/compiler.upi";
 show_value(str("error line"),0);
 show_value(dyn_get("eline"),1);
+show_value(str("column"),1);
+show_value(dyn_get("ecol"),1);
 show_value(str(":"),1);
 show_value((upi__set_message?upi_message:dyn_get("message")),1);
 show_end();
 }
-upi_line=49;upi_file="selfhost/compiler.upi";
+upi_line=51;upi_file="selfhost/compiler.upi";
 exit((int)num_of(num(1)));
 return num(0);}
 Value fn_fail(int upi__argc,Value*upi__argv){enter_call("fail");Value upi__ret=fn_fail_body(upi__argc,upi__argv);leave_call();return upi__ret;}
 Value fn_emit_body(int upi__argc,Value*upi__argv){
 if(upi__argc<1)die("not enough arguments for emit");
 Value upi_code=copyv(upi__argv[0]);int upi__set_code=1;
-upi_line=52;upi_file="selfhost/compiler.upi";
-if(truthy(eq(dyn_get("in_function"),num(1)))){
-upi_line=53;upi_file="selfhost/compiler.upi";
-if(truthy((truthy(ne(dyn_get("func_buf"),str("")))?num(truthy(gt(add(lengthv(dyn_get("func_buf")),lengthv((upi__set_code?upi_code:dyn_get("code")))),num(900)))):num(0)))){
 upi_line=54;upi_file="selfhost/compiler.upi";
+if(truthy(eq(dyn_get("in_function"),num(1)))){
+upi_line=55;upi_file="selfhost/compiler.upi";
+if(truthy((truthy(ne(dyn_get("func_buf"),str("")))?num(truthy(gt(add(lengthv(dyn_get("func_buf")),lengthv((upi__set_code?upi_code:dyn_get("code")))),num(900)))):num(0)))){
+upi_line=56;upi_file="selfhost/compiler.upi";
 upi_func_chunks=add_to(upi_func_chunks,dyn_get("func_buf"));
 global_set("func_chunks",upi_func_chunks);
-upi_line=55;upi_file="selfhost/compiler.upi";
+upi_line=57;upi_file="selfhost/compiler.upi";
 upi_func_buf=copyv(str(""));
 global_set("func_buf",upi_func_buf);
 }
-upi_line=56;upi_file="selfhost/compiler.upi";
+upi_line=58;upi_file="selfhost/compiler.upi";
 upi_func_buf=copyv(add(dyn_get("func_buf"),(upi__set_code?upi_code:dyn_get("code"))));
 global_set("func_buf",upi_func_buf);
 }
 else{
-upi_line=58;upi_file="selfhost/compiler.upi";
+upi_line=60;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(ne(dyn_get("main_buf"),str("")))?num(truthy(gt(add(lengthv(dyn_get("main_buf")),lengthv((upi__set_code?upi_code:dyn_get("code")))),num(900)))):num(0)))){
-upi_line=59;upi_file="selfhost/compiler.upi";
+upi_line=61;upi_file="selfhost/compiler.upi";
 upi_main_chunks=add_to(upi_main_chunks,dyn_get("main_buf"));
 global_set("main_chunks",upi_main_chunks);
-upi_line=60;upi_file="selfhost/compiler.upi";
+upi_line=62;upi_file="selfhost/compiler.upi";
 upi_main_buf=copyv(str(""));
 global_set("main_buf",upi_main_buf);
 }
-upi_line=61;upi_file="selfhost/compiler.upi";
+upi_line=63;upi_file="selfhost/compiler.upi";
 upi_main_buf=copyv(add(dyn_get("main_buf"),(upi__set_code?upi_code:dyn_get("code"))));
 global_set("main_buf",upi_main_buf);
 }
@@ -389,21 +399,21 @@ return num(0);}
 Value fn_emit(int upi__argc,Value*upi__argv){enter_call("emit");Value upi__ret=fn_emit_body(upi__argc,upi__argv);leave_call();return upi__ret;}
 Value fn_flush_chunks_body(int upi__argc,Value*upi__argv){
 if(upi__argc<0)die("not enough arguments for flush_chunks");
-upi_line=64;upi_file="selfhost/compiler.upi";
+upi_line=66;upi_file="selfhost/compiler.upi";
 if(truthy(ne(dyn_get("func_buf"),str("")))){
-upi_line=65;upi_file="selfhost/compiler.upi";
+upi_line=67;upi_file="selfhost/compiler.upi";
 upi_func_chunks=add_to(upi_func_chunks,dyn_get("func_buf"));
 global_set("func_chunks",upi_func_chunks);
-upi_line=66;upi_file="selfhost/compiler.upi";
+upi_line=68;upi_file="selfhost/compiler.upi";
 upi_func_buf=copyv(str(""));
 global_set("func_buf",upi_func_buf);
 }
-upi_line=67;upi_file="selfhost/compiler.upi";
+upi_line=69;upi_file="selfhost/compiler.upi";
 if(truthy(ne(dyn_get("main_buf"),str("")))){
-upi_line=68;upi_file="selfhost/compiler.upi";
+upi_line=70;upi_file="selfhost/compiler.upi";
 upi_main_chunks=add_to(upi_main_chunks,dyn_get("main_buf"));
 global_set("main_chunks",upi_main_chunks);
-upi_line=69;upi_file="selfhost/compiler.upi";
+upi_line=71;upi_file="selfhost/compiler.upi";
 upi_main_buf=copyv(str(""));
 global_set("main_buf",upi_main_buf);
 }
@@ -413,17 +423,17 @@ Value fn_emit_assign_body(int upi__argc,Value*upi__argv){
 if(upi__argc<2)die("not enough arguments for emit_assign");
 Value upi_name=copyv(upi__argv[0]);int upi__set_name=1;
 Value upi_code=copyv(upi__argv[1]);int upi__set_code=1;
-upi_line=72;upi_file="selfhost/compiler.upi";
-fn_emit(1,(Value[]){add(add(add(add(str("upi_"),(upi__set_name?upi_name:dyn_get("name"))),str("=")),(upi__set_code?upi_code:dyn_get("code"))),str(";\n"))});
-upi_line=73;upi_file="selfhost/compiler.upi";
-if(truthy((truthy(eq(dyn_get("in_function"),num(1)))?num(truthy(contains(dyn_get("current_locals"),(upi__set_name?upi_name:dyn_get("name"))))):num(0)))){
 upi_line=74;upi_file="selfhost/compiler.upi";
+fn_emit(1,(Value[]){add(add(add(add(str("upi_"),(upi__set_name?upi_name:dyn_get("name"))),str("=")),(upi__set_code?upi_code:dyn_get("code"))),str(";\n"))});
+upi_line=75;upi_file="selfhost/compiler.upi";
+if(truthy((truthy(eq(dyn_get("in_function"),num(1)))?num(truthy(contains(dyn_get("current_locals"),(upi__set_name?upi_name:dyn_get("name"))))):num(0)))){
+upi_line=76;upi_file="selfhost/compiler.upi";
 fn_emit(1,(Value[]){add(add(str("upi__set_"),(upi__set_name?upi_name:dyn_get("name"))),str("=1;\n"))});
 }
 else{
-upi_line=76;upi_file="selfhost/compiler.upi";
+upi_line=78;upi_file="selfhost/compiler.upi";
 if(truthy((truthy((truthy((truthy(eq(dyn_get("in_function"),num(0)))?num(1):num(truthy(contains(dyn_get("shared_vars"),(upi__set_name?upi_name:dyn_get("name")))))))?num(1):num(truthy(contains(dyn_get("top_vars"),(upi__set_name?upi_name:dyn_get("name")))))))?num(1):num(truthy(contains(dyn_get("main_vars"),(upi__set_name?upi_name:dyn_get("name")))))))){
-upi_line=77;upi_file="selfhost/compiler.upi";
+upi_line=79;upi_file="selfhost/compiler.upi";
 fn_emit(1,(Value[]){add(add(add(add(str("global_set(\""),(upi__set_name?upi_name:dyn_get("name"))),str("\",upi_")),(upi__set_name?upi_name:dyn_get("name"))),str(");\n"))});
 }
 }
@@ -432,9 +442,9 @@ Value fn_emit_assign(int upi__argc,Value*upi__argv){enter_call("emit_assign");Va
 Value fn_check_assignable_body(int upi__argc,Value*upi__argv){
 if(upi__argc<1)die("not enough arguments for check_assignable");
 Value upi_name=copyv(upi__argv[0]);int upi__set_name=1;
-upi_line=80;upi_file="selfhost/compiler.upi";
+upi_line=82;upi_file="selfhost/compiler.upi";
 if(truthy((truthy((truthy((truthy((truthy(eq(dyn_get("in_function"),num(1)))?num(truthy(eq(contains(dyn_get("current_locals"),(upi__set_name?upi_name:dyn_get("name"))),num(0)))):num(0)))?num(truthy(eq(contains(dyn_get("shared_vars"),(upi__set_name?upi_name:dyn_get("name"))),num(0)))):num(0)))?num(truthy(eq(contains(dyn_get("top_vars"),(upi__set_name?upi_name:dyn_get("name"))),num(0)))):num(0)))?num(truthy(eq(contains(dyn_get("main_vars"),(upi__set_name?upi_name:dyn_get("name"))),num(0)))):num(0)))){
-upi_line=81;upi_file="selfhost/compiler.upi";
+upi_line=83;upi_file="selfhost/compiler.upi";
 fn_fail(1,(Value[]){add(add(str("unknown name '"),(upi__set_name?upi_name:dyn_get("name"))),str("'"))});
 }
 return num(0);}
@@ -442,13 +452,13 @@ Value fn_check_assignable(int upi__argc,Value*upi__argv){enter_call("check_assig
 Value fn_shadow_mutation_body(int upi__argc,Value*upi__argv){
 if(upi__argc<1)die("not enough arguments for shadow_mutation");
 Value upi_name=copyv(upi__argv[0]);int upi__set_name=1;
-upi_line=84;upi_file="selfhost/compiler.upi";
-fn_check_assignable(1,(Value[]){(upi__set_name?upi_name:dyn_get("name"))});
-upi_line=85;upi_file="selfhost/compiler.upi";
-if(truthy((truthy(eq(dyn_get("in_function"),num(1)))?num(truthy(eq(contains(dyn_get("shared_vars"),(upi__set_name?upi_name:dyn_get("name"))),num(0)))):num(0)))){
 upi_line=86;upi_file="selfhost/compiler.upi";
-fn_activate_local(1,(Value[]){(upi__set_name?upi_name:dyn_get("name"))});
+fn_check_assignable(1,(Value[]){(upi__set_name?upi_name:dyn_get("name"))});
 upi_line=87;upi_file="selfhost/compiler.upi";
+if(truthy((truthy(eq(dyn_get("in_function"),num(1)))?num(truthy(eq(contains(dyn_get("shared_vars"),(upi__set_name?upi_name:dyn_get("name"))),num(0)))):num(0)))){
+upi_line=88;upi_file="selfhost/compiler.upi";
+fn_activate_local(1,(Value[]){(upi__set_name?upi_name:dyn_get("name"))});
+upi_line=89;upi_file="selfhost/compiler.upi";
 fn_emit(1,(Value[]){add(add(add(add(add(add(add(add(str("if(!upi__set_"),(upi__set_name?upi_name:dyn_get("name"))),str("){upi_")),(upi__set_name?upi_name:dyn_get("name"))),str("=copyv(dyn_get(\"")),(upi__set_name?upi_name:dyn_get("name"))),str("\"));upi__set_")),(upi__set_name?upi_name:dyn_get("name"))),str("=1;}\n"))});
 }
 return num(0);}
@@ -456,9 +466,9 @@ Value fn_shadow_mutation(int upi__argc,Value*upi__argv){enter_call("shadow_mutat
 Value fn_activate_local_body(int upi__argc,Value*upi__argv){
 if(upi__argc<1)die("not enough arguments for activate_local");
 Value upi_name=copyv(upi__argv[0]);int upi__set_name=1;
-upi_line=90;upi_file="selfhost/compiler.upi";
+upi_line=92;upi_file="selfhost/compiler.upi";
 if(truthy((truthy((truthy(eq(dyn_get("in_function"),num(1)))?num(truthy(eq(contains(dyn_get("shared_vars"),(upi__set_name?upi_name:dyn_get("name"))),num(0)))):num(0)))?num(truthy(eq(contains(dyn_get("current_locals"),(upi__set_name?upi_name:dyn_get("name"))),num(0)))):num(0)))){
-upi_line=91;upi_file="selfhost/compiler.upi";
+upi_line=93;upi_file="selfhost/compiler.upi";
 upi_current_locals=add_to(upi_current_locals,(upi__set_name?upi_name:dyn_get("name")));
 global_set("current_locals",upi_current_locals);
 }
@@ -467,14 +477,14 @@ Value fn_activate_local(int upi__argc,Value*upi__argv){enter_call("activate_loca
 Value fn_is_digit_body(int upi__argc,Value*upi__argv){
 if(upi__argc<1)die("not enough arguments for is_digit");
 Value upi_ch=copyv(upi__argv[0]);int upi__set_ch=1;
-upi_line=94;upi_file="selfhost/compiler.upi";
+upi_line=96;upi_file="selfhost/compiler.upi";
 return (truthy(ge((upi__set_ch?upi_ch:dyn_get("ch")),str("0")))?num(truthy(le((upi__set_ch?upi_ch:dyn_get("ch")),str("9")))):num(0));
 return num(0);}
 Value fn_is_digit(int upi__argc,Value*upi__argv){enter_call("is_digit");Value upi__ret=fn_is_digit_body(upi__argc,upi__argv);leave_call();return upi__ret;}
 Value fn_is_alpha_body(int upi__argc,Value*upi__argv){
 if(upi__argc<1)die("not enough arguments for is_alpha");
 Value upi_ch=copyv(upi__argv[0]);int upi__set_ch=1;
-upi_line=97;upi_file="selfhost/compiler.upi";
+upi_line=99;upi_file="selfhost/compiler.upi";
 return (truthy((truthy((truthy(ge((upi__set_ch?upi_ch:dyn_get("ch")),str("a")))?num(truthy(le((upi__set_ch?upi_ch:dyn_get("ch")),str("z")))):num(0)))?num(1):num(truthy((truthy(ge((upi__set_ch?upi_ch:dyn_get("ch")),str("A")))?num(truthy(le((upi__set_ch?upi_ch:dyn_get("ch")),str("Z")))):num(0))))))?num(1):num(truthy(eq((upi__set_ch?upi_ch:dyn_get("ch")),str("_")))));
 return num(0);}
 Value fn_is_alpha(int upi__argc,Value*upi__argv){enter_call("is_alpha");Value upi__ret=fn_is_alpha_body(upi__argc,upi__argv);leave_call();return upi__ret;}
@@ -482,12 +492,12 @@ Value fn_char_at_body(int upi__argc,Value*upi__argv){
 if(upi__argc<2)die("not enough arguments for char_at");
 Value upi_text=copyv(upi__argv[0]);int upi__set_text=1;
 Value upi_i=copyv(upi__argv[1]);int upi__set_i=1;
-upi_line=100;upi_file="selfhost/compiler.upi";
+upi_line=102;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(lt((upi__set_i?upi_i:dyn_get("i")),num(1)))?num(1):num(truthy(gt((upi__set_i?upi_i:dyn_get("i")),lengthv((upi__set_text?upi_text:dyn_get("text"))))))))){
-upi_line=101;upi_file="selfhost/compiler.upi";
+upi_line=103;upi_file="selfhost/compiler.upi";
 return str("");
 }
-upi_line=102;upi_file="selfhost/compiler.upi";
+upi_line=104;upi_file="selfhost/compiler.upi";
 return itemv((upi__set_text?upi_text:dyn_get("text")),(upi__set_i?upi_i:dyn_get("i")));
 return num(0);}
 Value fn_char_at(int upi__argc,Value*upi__argv){enter_call("char_at");Value upi__ret=fn_char_at_body(upi__argc,upi__argv);leave_call();return upi__ret;}
@@ -498,179 +508,192 @@ Value upi_toks=num(0);int upi__set_toks=0;
 Value upi_i=num(0);int upi__set_i=0;
 Value upi_n=num(0);int upi__set_n=0;
 Value upi_ch=num(0);int upi__set_ch=0;
+Value upi_start=num(0);int upi__set_start=0;
 Value upi_value=num(0);int upi__set_value=0;
 Value upi_closed=num(0);int upi__set_closed=0;
 Value upi_c=num(0);int upi__set_c=0;
 Value upi_esc=num(0);int upi__set_esc=0;
 Value upi_two=num(0);int upi__set_two=0;
-upi_line=105;upi_file="selfhost/compiler.upi";
+upi_line=107;upi_file="selfhost/compiler.upi";
 upi_toks=copyv(listv(0,NULL));
 upi__set_toks=1;
-upi_line=106;upi_file="selfhost/compiler.upi";
+upi_line=108;upi_file="selfhost/compiler.upi";
 upi_i=copyv(num(1));
 upi__set_i=1;
-upi_line=107;upi_file="selfhost/compiler.upi";
+upi_line=109;upi_file="selfhost/compiler.upi";
 upi_n=copyv(lengthv((upi__set_text?upi_text:dyn_get("text"))));
 upi__set_n=1;
-upi_line=108;upi_file="selfhost/compiler.upi";
+upi_line=110;upi_file="selfhost/compiler.upi";
 while(truthy(le((upi__set_i?upi_i:dyn_get("i")),(upi__set_n?upi_n:dyn_get("n"))))){
-upi_line=109;upi_file="selfhost/compiler.upi";
+upi_line=111;upi_file="selfhost/compiler.upi";
 upi_ch=copyv(itemv((upi__set_text?upi_text:dyn_get("text")),(upi__set_i?upi_i:dyn_get("i"))));
 upi__set_ch=1;
-upi_line=110;upi_file="selfhost/compiler.upi";
+upi_line=112;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(eq((upi__set_ch?upi_ch:dyn_get("ch")),str(" ")))?num(1):num(truthy(eq((upi__set_ch?upi_ch:dyn_get("ch")),str("\t"))))))){
-upi_line=111;upi_file="selfhost/compiler.upi";
+upi_line=113;upi_file="selfhost/compiler.upi";
 upi_i=copyv(add((upi__set_i?upi_i:dyn_get("i")),num(1)));
 upi__set_i=1;
 }
 else{
-upi_line=113;upi_file="selfhost/compiler.upi";
+upi_line=115;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_ch?upi_ch:dyn_get("ch")),str("#")))){
-upi_line=114;upi_file="selfhost/compiler.upi";
+upi_line=116;upi_file="selfhost/compiler.upi";
 upi_i=copyv(add((upi__set_n?upi_n:dyn_get("n")),num(1)));
 upi__set_i=1;
 }
 else{
-upi_line=116;upi_file="selfhost/compiler.upi";
+upi_line=118;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_ch?upi_ch:dyn_get("ch")),str("\"")))){
-upi_line=117;upi_file="selfhost/compiler.upi";
+upi_line=119;upi_file="selfhost/compiler.upi";
+upi_start=copyv((upi__set_i?upi_i:dyn_get("i")));
+upi__set_start=1;
+upi_line=120;upi_file="selfhost/compiler.upi";
 upi_value=copyv(str(""));
 upi__set_value=1;
-upi_line=118;upi_file="selfhost/compiler.upi";
+upi_line=121;upi_file="selfhost/compiler.upi";
 upi_i=copyv(add((upi__set_i?upi_i:dyn_get("i")),num(1)));
 upi__set_i=1;
-upi_line=119;upi_file="selfhost/compiler.upi";
+upi_line=122;upi_file="selfhost/compiler.upi";
 upi_closed=copyv(num(0));
 upi__set_closed=1;
-upi_line=120;upi_file="selfhost/compiler.upi";
+upi_line=123;upi_file="selfhost/compiler.upi";
 while(truthy((truthy(le((upi__set_i?upi_i:dyn_get("i")),(upi__set_n?upi_n:dyn_get("n"))))?num(truthy(eq((upi__set_closed?upi_closed:dyn_get("closed")),num(0)))):num(0)))){
-upi_line=121;upi_file="selfhost/compiler.upi";
+upi_line=124;upi_file="selfhost/compiler.upi";
 upi_c=copyv(itemv((upi__set_text?upi_text:dyn_get("text")),(upi__set_i?upi_i:dyn_get("i"))));
 upi__set_c=1;
-upi_line=122;upi_file="selfhost/compiler.upi";
+upi_line=125;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_c?upi_c:dyn_get("c")),str("\"")))){
-upi_line=123;upi_file="selfhost/compiler.upi";
+upi_line=126;upi_file="selfhost/compiler.upi";
 upi_closed=copyv(num(1));
 upi__set_closed=1;
-upi_line=124;upi_file="selfhost/compiler.upi";
+upi_line=127;upi_file="selfhost/compiler.upi";
 upi_i=copyv(add((upi__set_i?upi_i:dyn_get("i")),num(1)));
 upi__set_i=1;
 }
 else{
-upi_line=126;upi_file="selfhost/compiler.upi";
+upi_line=129;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(eq((upi__set_c?upi_c:dyn_get("c")),str("\\")))?num(truthy(lt((upi__set_i?upi_i:dyn_get("i")),(upi__set_n?upi_n:dyn_get("n"))))):num(0)))){
-upi_line=127;upi_file="selfhost/compiler.upi";
+upi_line=130;upi_file="selfhost/compiler.upi";
 upi_esc=copyv(itemv((upi__set_text?upi_text:dyn_get("text")),add((upi__set_i?upi_i:dyn_get("i")),num(1))));
 upi__set_esc=1;
-upi_line=128;upi_file="selfhost/compiler.upi";
+upi_line=131;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_esc?upi_esc:dyn_get("esc")),str("n")))){
-upi_line=129;upi_file="selfhost/compiler.upi";
+upi_line=132;upi_file="selfhost/compiler.upi";
 upi_value=copyv(add((upi__set_value?upi_value:dyn_get("value")),str("\n")));
 upi__set_value=1;
 }
 else{
-upi_line=131;upi_file="selfhost/compiler.upi";
+upi_line=134;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_esc?upi_esc:dyn_get("esc")),str("t")))){
-upi_line=132;upi_file="selfhost/compiler.upi";
+upi_line=135;upi_file="selfhost/compiler.upi";
 upi_value=copyv(add((upi__set_value?upi_value:dyn_get("value")),str("\t")));
 upi__set_value=1;
 }
 else{
-upi_line=134;upi_file="selfhost/compiler.upi";
+upi_line=137;upi_file="selfhost/compiler.upi";
 upi_value=copyv(add((upi__set_value?upi_value:dyn_get("value")),(upi__set_esc?upi_esc:dyn_get("esc"))));
 upi__set_value=1;
 }
 }
-upi_line=135;upi_file="selfhost/compiler.upi";
+upi_line=138;upi_file="selfhost/compiler.upi";
 upi_i=copyv(add((upi__set_i?upi_i:dyn_get("i")),num(2)));
 upi__set_i=1;
 }
 else{
-upi_line=137;upi_file="selfhost/compiler.upi";
+upi_line=140;upi_file="selfhost/compiler.upi";
 upi_value=copyv(add((upi__set_value?upi_value:dyn_get("value")),(upi__set_c?upi_c:dyn_get("c"))));
 upi__set_value=1;
-upi_line=138;upi_file="selfhost/compiler.upi";
+upi_line=141;upi_file="selfhost/compiler.upi";
 upi_i=copyv(add((upi__set_i?upi_i:dyn_get("i")),num(1)));
 upi__set_i=1;
 }
 }
 }
-upi_line=139;upi_file="selfhost/compiler.upi";
+upi_line=142;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_closed?upi_closed:dyn_get("closed")),num(0)))){
-upi_line=140;upi_file="selfhost/compiler.upi";
+upi_line=143;upi_file="selfhost/compiler.upi";
 fn_fail(1,(Value[]){str("string is not closed")});
 }
-upi_line=141;upi_file="selfhost/compiler.upi";
-if(!upi__set_toks){upi_toks=copyv(dyn_get("toks"));upi__set_toks=1;}
-upi_toks=add_to(upi_toks,listv(2,(Value[]){str("str"),(upi__set_value?upi_value:dyn_get("value"))}));
-upi__set_toks=1;
-}
-else{
-upi_line=143;upi_file="selfhost/compiler.upi";
-if(truthy(fn_is_digit(1,(Value[]){(upi__set_ch?upi_ch:dyn_get("ch"))}))){
 upi_line=144;upi_file="selfhost/compiler.upi";
-upi_value=copyv(str(""));
-upi__set_value=1;
-upi_line=145;upi_file="selfhost/compiler.upi";
-while(truthy((truthy(fn_is_digit(1,(Value[]){fn_char_at(2,(Value[]){(upi__set_text?upi_text:dyn_get("text")),(upi__set_i?upi_i:dyn_get("i"))})}))?num(1):num(truthy(eq(fn_char_at(2,(Value[]){(upi__set_text?upi_text:dyn_get("text")),(upi__set_i?upi_i:dyn_get("i"))}),str("."))))))){
+if(!upi__set_toks){upi_toks=copyv(dyn_get("toks"));upi__set_toks=1;}
+upi_toks=add_to(upi_toks,listv(3,(Value[]){str("str"),(upi__set_value?upi_value:dyn_get("value")),(upi__set_start?upi_start:dyn_get("start"))}));
+upi__set_toks=1;
+}
+else{
 upi_line=146;upi_file="selfhost/compiler.upi";
-upi_value=copyv(add((upi__set_value?upi_value:dyn_get("value")),itemv((upi__set_text?upi_text:dyn_get("text")),(upi__set_i?upi_i:dyn_get("i")))));
-upi__set_value=1;
+if(truthy(fn_is_digit(1,(Value[]){(upi__set_ch?upi_ch:dyn_get("ch"))}))){
 upi_line=147;upi_file="selfhost/compiler.upi";
-upi_i=copyv(add((upi__set_i?upi_i:dyn_get("i")),num(1)));
-upi__set_i=1;
-}
+upi_start=copyv((upi__set_i?upi_i:dyn_get("i")));
+upi__set_start=1;
 upi_line=148;upi_file="selfhost/compiler.upi";
-if(!upi__set_toks){upi_toks=copyv(dyn_get("toks"));upi__set_toks=1;}
-upi_toks=add_to(upi_toks,listv(2,(Value[]){str("num"),(upi__set_value?upi_value:dyn_get("value"))}));
-upi__set_toks=1;
-}
-else{
-upi_line=150;upi_file="selfhost/compiler.upi";
-if(truthy(fn_is_alpha(1,(Value[]){(upi__set_ch?upi_ch:dyn_get("ch"))}))){
-upi_line=151;upi_file="selfhost/compiler.upi";
 upi_value=copyv(str(""));
 upi__set_value=1;
-upi_line=152;upi_file="selfhost/compiler.upi";
-while(truthy((truthy(fn_is_alpha(1,(Value[]){fn_char_at(2,(Value[]){(upi__set_text?upi_text:dyn_get("text")),(upi__set_i?upi_i:dyn_get("i"))})}))?num(1):num(truthy(fn_is_digit(1,(Value[]){fn_char_at(2,(Value[]){(upi__set_text?upi_text:dyn_get("text")),(upi__set_i?upi_i:dyn_get("i"))})})))))){
-upi_line=153;upi_file="selfhost/compiler.upi";
+upi_line=149;upi_file="selfhost/compiler.upi";
+while(truthy((truthy(fn_is_digit(1,(Value[]){fn_char_at(2,(Value[]){(upi__set_text?upi_text:dyn_get("text")),(upi__set_i?upi_i:dyn_get("i"))})}))?num(1):num(truthy(eq(fn_char_at(2,(Value[]){(upi__set_text?upi_text:dyn_get("text")),(upi__set_i?upi_i:dyn_get("i"))}),str("."))))))){
+upi_line=150;upi_file="selfhost/compiler.upi";
 upi_value=copyv(add((upi__set_value?upi_value:dyn_get("value")),itemv((upi__set_text?upi_text:dyn_get("text")),(upi__set_i?upi_i:dyn_get("i")))));
 upi__set_value=1;
-upi_line=154;upi_file="selfhost/compiler.upi";
+upi_line=151;upi_file="selfhost/compiler.upi";
 upi_i=copyv(add((upi__set_i?upi_i:dyn_get("i")),num(1)));
 upi__set_i=1;
 }
-upi_line=155;upi_file="selfhost/compiler.upi";
+upi_line=152;upi_file="selfhost/compiler.upi";
 if(!upi__set_toks){upi_toks=copyv(dyn_get("toks"));upi__set_toks=1;}
-upi_toks=add_to(upi_toks,listv(2,(Value[]){str("word"),(upi__set_value?upi_value:dyn_get("value"))}));
+upi_toks=add_to(upi_toks,listv(3,(Value[]){str("num"),(upi__set_value?upi_value:dyn_get("value")),(upi__set_start?upi_start:dyn_get("start"))}));
 upi__set_toks=1;
 }
 else{
+upi_line=154;upi_file="selfhost/compiler.upi";
+if(truthy(fn_is_alpha(1,(Value[]){(upi__set_ch?upi_ch:dyn_get("ch"))}))){
+upi_line=155;upi_file="selfhost/compiler.upi";
+upi_start=copyv((upi__set_i?upi_i:dyn_get("i")));
+upi__set_start=1;
+upi_line=156;upi_file="selfhost/compiler.upi";
+upi_value=copyv(str(""));
+upi__set_value=1;
 upi_line=157;upi_file="selfhost/compiler.upi";
+while(truthy((truthy(fn_is_alpha(1,(Value[]){fn_char_at(2,(Value[]){(upi__set_text?upi_text:dyn_get("text")),(upi__set_i?upi_i:dyn_get("i"))})}))?num(1):num(truthy(fn_is_digit(1,(Value[]){fn_char_at(2,(Value[]){(upi__set_text?upi_text:dyn_get("text")),(upi__set_i?upi_i:dyn_get("i"))})})))))){
+upi_line=158;upi_file="selfhost/compiler.upi";
+upi_value=copyv(add((upi__set_value?upi_value:dyn_get("value")),itemv((upi__set_text?upi_text:dyn_get("text")),(upi__set_i?upi_i:dyn_get("i")))));
+upi__set_value=1;
+upi_line=159;upi_file="selfhost/compiler.upi";
+upi_i=copyv(add((upi__set_i?upi_i:dyn_get("i")),num(1)));
+upi__set_i=1;
+}
+upi_line=160;upi_file="selfhost/compiler.upi";
+if(!upi__set_toks){upi_toks=copyv(dyn_get("toks"));upi__set_toks=1;}
+upi_toks=add_to(upi_toks,listv(3,(Value[]){str("word"),(upi__set_value?upi_value:dyn_get("value")),(upi__set_start?upi_start:dyn_get("start"))}));
+upi__set_toks=1;
+}
+else{
+upi_line=162;upi_file="selfhost/compiler.upi";
+upi_start=copyv((upi__set_i?upi_i:dyn_get("i")));
+upi__set_start=1;
+upi_line=163;upi_file="selfhost/compiler.upi";
 upi_two=copyv(str(""));
 upi__set_two=1;
-upi_line=158;upi_file="selfhost/compiler.upi";
+upi_line=164;upi_file="selfhost/compiler.upi";
 if(truthy(lt((upi__set_i?upi_i:dyn_get("i")),(upi__set_n?upi_n:dyn_get("n"))))){
-upi_line=159;upi_file="selfhost/compiler.upi";
+upi_line=165;upi_file="selfhost/compiler.upi";
 upi_two=copyv(add((upi__set_ch?upi_ch:dyn_get("ch")),itemv((upi__set_text?upi_text:dyn_get("text")),add((upi__set_i?upi_i:dyn_get("i")),num(1)))));
 upi__set_two=1;
 }
-upi_line=160;upi_file="selfhost/compiler.upi";
+upi_line=166;upi_file="selfhost/compiler.upi";
 if(truthy((truthy((truthy((truthy(eq((upi__set_two?upi_two:dyn_get("two")),str("==")))?num(1):num(truthy(eq((upi__set_two?upi_two:dyn_get("two")),str("!="))))))?num(1):num(truthy(eq((upi__set_two?upi_two:dyn_get("two")),str(">="))))))?num(1):num(truthy(eq((upi__set_two?upi_two:dyn_get("two")),str("<="))))))){
-upi_line=161;upi_file="selfhost/compiler.upi";
+upi_line=167;upi_file="selfhost/compiler.upi";
 if(!upi__set_toks){upi_toks=copyv(dyn_get("toks"));upi__set_toks=1;}
-upi_toks=add_to(upi_toks,listv(2,(Value[]){str("op"),(upi__set_two?upi_two:dyn_get("two"))}));
+upi_toks=add_to(upi_toks,listv(3,(Value[]){str("op"),(upi__set_two?upi_two:dyn_get("two")),(upi__set_start?upi_start:dyn_get("start"))}));
 upi__set_toks=1;
-upi_line=162;upi_file="selfhost/compiler.upi";
+upi_line=168;upi_file="selfhost/compiler.upi";
 upi_i=copyv(add((upi__set_i?upi_i:dyn_get("i")),num(2)));
 upi__set_i=1;
 }
 else{
-upi_line=164;upi_file="selfhost/compiler.upi";
+upi_line=170;upi_file="selfhost/compiler.upi";
 if(!upi__set_toks){upi_toks=copyv(dyn_get("toks"));upi__set_toks=1;}
-upi_toks=add_to(upi_toks,listv(2,(Value[]){str("op"),(upi__set_ch?upi_ch:dyn_get("ch"))}));
+upi_toks=add_to(upi_toks,listv(3,(Value[]){str("op"),(upi__set_ch?upi_ch:dyn_get("ch")),(upi__set_start?upi_start:dyn_get("start"))}));
 upi__set_toks=1;
-upi_line=165;upi_file="selfhost/compiler.upi";
+upi_line=171;upi_file="selfhost/compiler.upi";
 upi_i=copyv(add((upi__set_i?upi_i:dyn_get("i")),num(1)));
 upi__set_i=1;
 }
@@ -680,85 +703,99 @@ upi__set_i=1;
 }
 }
 }
-upi_line=166;upi_file="selfhost/compiler.upi";
+upi_line=172;upi_file="selfhost/compiler.upi";
 return (upi__set_toks?upi_toks:dyn_get("toks"));
 return num(0);}
 Value fn_lex(int upi__argc,Value*upi__argv){enter_call("lex");Value upi__ret=fn_lex_body(upi__argc,upi__argv);leave_call();return upi__ret;}
 Value fn_peek_kind_body(int upi__argc,Value*upi__argv){
 if(upi__argc<0)die("not enough arguments for peek_kind");
-upi_line=169;upi_file="selfhost/compiler.upi";
+upi_line=175;upi_file="selfhost/compiler.upi";
 if(truthy(gt(dyn_get("epos"),lengthv(dyn_get("etoks"))))){
-upi_line=170;upi_file="selfhost/compiler.upi";
+upi_line=176;upi_file="selfhost/compiler.upi";
 return str("end");
 }
-upi_line=171;upi_file="selfhost/compiler.upi";
+upi_line=177;upi_file="selfhost/compiler.upi";
 return itemv(itemv(dyn_get("etoks"),dyn_get("epos")),num(1));
 return num(0);}
 Value fn_peek_kind(int upi__argc,Value*upi__argv){enter_call("peek_kind");Value upi__ret=fn_peek_kind_body(upi__argc,upi__argv);leave_call();return upi__ret;}
 Value fn_peek_text_body(int upi__argc,Value*upi__argv){
 if(upi__argc<0)die("not enough arguments for peek_text");
-upi_line=174;upi_file="selfhost/compiler.upi";
+upi_line=180;upi_file="selfhost/compiler.upi";
 if(truthy(gt(dyn_get("epos"),lengthv(dyn_get("etoks"))))){
-upi_line=175;upi_file="selfhost/compiler.upi";
+upi_line=181;upi_file="selfhost/compiler.upi";
 return str("");
 }
-upi_line=176;upi_file="selfhost/compiler.upi";
+upi_line=182;upi_file="selfhost/compiler.upi";
 return itemv(itemv(dyn_get("etoks"),dyn_get("epos")),num(2));
 return num(0);}
 Value fn_peek_text(int upi__argc,Value*upi__argv){enter_call("peek_text");Value upi__ret=fn_peek_text_body(upi__argc,upi__argv);leave_call();return upi__ret;}
+Value fn_peek_col_body(int upi__argc,Value*upi__argv){
+if(upi__argc<0)die("not enough arguments for peek_col");
+upi_line=185;upi_file="selfhost/compiler.upi";
+if(truthy(gt(dyn_get("epos"),lengthv(dyn_get("etoks"))))){
+upi_line=186;upi_file="selfhost/compiler.upi";
+return dyn_get("ecol");
+}
+upi_line=187;upi_file="selfhost/compiler.upi";
+return itemv(itemv(dyn_get("etoks"),dyn_get("epos")),num(3));
+return num(0);}
+Value fn_peek_col(int upi__argc,Value*upi__argv){enter_call("peek_col");Value upi__ret=fn_peek_col_body(upi__argc,upi__argv);leave_call();return upi__ret;}
 Value fn_peek2_text_body(int upi__argc,Value*upi__argv){
 if(upi__argc<0)die("not enough arguments for peek2_text");
-upi_line=179;upi_file="selfhost/compiler.upi";
+upi_line=190;upi_file="selfhost/compiler.upi";
 if(truthy(gt(add(dyn_get("epos"),num(1)),lengthv(dyn_get("etoks"))))){
-upi_line=180;upi_file="selfhost/compiler.upi";
+upi_line=191;upi_file="selfhost/compiler.upi";
 return str("");
 }
-upi_line=181;upi_file="selfhost/compiler.upi";
+upi_line=192;upi_file="selfhost/compiler.upi";
 return itemv(itemv(dyn_get("etoks"),add(dyn_get("epos"),num(1))),num(2));
 return num(0);}
 Value fn_peek2_text(int upi__argc,Value*upi__argv){enter_call("peek2_text");Value upi__ret=fn_peek2_text_body(upi__argc,upi__argv);leave_call();return upi__ret;}
 Value fn_peek2_kind_body(int upi__argc,Value*upi__argv){
 if(upi__argc<0)die("not enough arguments for peek2_kind");
-upi_line=184;upi_file="selfhost/compiler.upi";
+upi_line=195;upi_file="selfhost/compiler.upi";
 if(truthy(gt(add(dyn_get("epos"),num(1)),lengthv(dyn_get("etoks"))))){
-upi_line=185;upi_file="selfhost/compiler.upi";
+upi_line=196;upi_file="selfhost/compiler.upi";
 return str("end");
 }
-upi_line=186;upi_file="selfhost/compiler.upi";
+upi_line=197;upi_file="selfhost/compiler.upi";
 return itemv(itemv(dyn_get("etoks"),add(dyn_get("epos"),num(1))),num(1));
 return num(0);}
 Value fn_peek2_kind(int upi__argc,Value*upi__argv){enter_call("peek2_kind");Value upi__ret=fn_peek2_kind_body(upi__argc,upi__argv);leave_call();return upi__ret;}
 Value fn_peek_is_word_body(int upi__argc,Value*upi__argv){
 if(upi__argc<1)die("not enough arguments for peek_is_word");
 Value upi_word=copyv(upi__argv[0]);int upi__set_word=1;
-upi_line=189;upi_file="selfhost/compiler.upi";
+upi_line=200;upi_file="selfhost/compiler.upi";
 return (truthy(eq(fn_peek_kind(0,NULL),str("word")))?num(truthy(eq(fn_peek_text(0,NULL),(upi__set_word?upi_word:dyn_get("word"))))):num(0));
 return num(0);}
 Value fn_peek_is_word(int upi__argc,Value*upi__argv){enter_call("peek_is_word");Value upi__ret=fn_peek_is_word_body(upi__argc,upi__argv);leave_call();return upi__ret;}
 Value fn_peek_is_op_body(int upi__argc,Value*upi__argv){
 if(upi__argc<1)die("not enough arguments for peek_is_op");
 Value upi_op=copyv(upi__argv[0]);int upi__set_op=1;
-upi_line=192;upi_file="selfhost/compiler.upi";
+upi_line=203;upi_file="selfhost/compiler.upi";
 return (truthy(eq(fn_peek_kind(0,NULL),str("op")))?num(truthy(eq(fn_peek_text(0,NULL),(upi__set_op?upi_op:dyn_get("op"))))):num(0));
 return num(0);}
 Value fn_peek_is_op(int upi__argc,Value*upi__argv){enter_call("peek_is_op");Value upi__ret=fn_peek_is_op_body(upi__argc,upi__argv);leave_call();return upi__ret;}
 Value fn_peek2_is_word_body(int upi__argc,Value*upi__argv){
 if(upi__argc<1)die("not enough arguments for peek2_is_word");
 Value upi_word=copyv(upi__argv[0]);int upi__set_word=1;
-upi_line=195;upi_file="selfhost/compiler.upi";
+upi_line=206;upi_file="selfhost/compiler.upi";
 return (truthy(eq(fn_peek2_kind(0,NULL),str("word")))?num(truthy(eq(fn_peek2_text(0,NULL),(upi__set_word?upi_word:dyn_get("word"))))):num(0));
 return num(0);}
 Value fn_peek2_is_word(int upi__argc,Value*upi__argv){enter_call("peek2_is_word");Value upi__ret=fn_peek2_is_word_body(upi__argc,upi__argv);leave_call();return upi__ret;}
 Value fn_next_tok_body(int upi__argc,Value*upi__argv){
 if(upi__argc<0)die("not enough arguments for next_tok");
 Value upi_tok=num(0);int upi__set_tok=0;
-upi_line=198;upi_file="selfhost/compiler.upi";
+upi_line=209;upi_file="selfhost/compiler.upi";
 upi_tok=copyv(itemv(dyn_get("etoks"),dyn_get("epos")));
 upi__set_tok=1;
-upi_line=199;upi_file="selfhost/compiler.upi";
+upi_line=210;upi_file="selfhost/compiler.upi";
+upi_ecol=copyv(fn_peek_col(0,NULL));
+global_set("ecol",upi_ecol);
+upi_line=211;upi_file="selfhost/compiler.upi";
 upi_epos=copyv(add(dyn_get("epos"),num(1)));
 global_set("epos",upi_epos);
-upi_line=200;upi_file="selfhost/compiler.upi";
+upi_line=212;upi_file="selfhost/compiler.upi";
 return (upi__set_tok?upi_tok:dyn_get("tok"));
 return num(0);}
 Value fn_next_tok(int upi__argc,Value*upi__argv){enter_call("next_tok");Value upi__ret=fn_next_tok_body(upi__argc,upi__argv);leave_call();return upi__ret;}
@@ -766,12 +803,12 @@ Value fn_expect_word_body(int upi__argc,Value*upi__argv){
 if(upi__argc<1)die("not enough arguments for expect_word");
 Value upi_word=copyv(upi__argv[0]);int upi__set_word=1;
 Value upi_ignored=num(0);int upi__set_ignored=0;
-upi_line=203;upi_file="selfhost/compiler.upi";
+upi_line=215;upi_file="selfhost/compiler.upi";
 if(truthy(eq(fn_peek_is_word(1,(Value[]){(upi__set_word?upi_word:dyn_get("word"))}),num(0)))){
-upi_line=204;upi_file="selfhost/compiler.upi";
+upi_line=216;upi_file="selfhost/compiler.upi";
 fn_fail(1,(Value[]){add(str("expected "),(upi__set_word?upi_word:dyn_get("word")))});
 }
-upi_line=205;upi_file="selfhost/compiler.upi";
+upi_line=217;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
 return num(0);}
@@ -780,12 +817,12 @@ Value fn_expect_op_body(int upi__argc,Value*upi__argv){
 if(upi__argc<1)die("not enough arguments for expect_op");
 Value upi_op=copyv(upi__argv[0]);int upi__set_op=1;
 Value upi_ignored=num(0);int upi__set_ignored=0;
-upi_line=208;upi_file="selfhost/compiler.upi";
+upi_line=220;upi_file="selfhost/compiler.upi";
 if(truthy(eq(fn_peek_is_op(1,(Value[]){(upi__set_op?upi_op:dyn_get("op"))}),num(0)))){
-upi_line=209;upi_file="selfhost/compiler.upi";
+upi_line=221;upi_file="selfhost/compiler.upi";
 fn_fail(1,(Value[]){add(str("expected "),(upi__set_op?upi_op:dyn_get("op")))});
 }
-upi_line=210;upi_file="selfhost/compiler.upi";
+upi_line=222;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
 return num(0);}
@@ -796,57 +833,57 @@ Value upi_text=copyv(upi__argv[0]);int upi__set_text=1;
 Value upi_out=num(0);int upi__set_out=0;
 Value upi_i=num(0);int upi__set_i=0;
 Value upi_ch=num(0);int upi__set_ch=0;
-upi_line=213;upi_file="selfhost/compiler.upi";
+upi_line=225;upi_file="selfhost/compiler.upi";
 upi_out=copyv(str(""));
 upi__set_out=1;
-upi_line=214;upi_file="selfhost/compiler.upi";
+upi_line=226;upi_file="selfhost/compiler.upi";
 upi_i=copyv(num(1));
 upi__set_i=1;
-upi_line=215;upi_file="selfhost/compiler.upi";
+upi_line=227;upi_file="selfhost/compiler.upi";
 while(truthy(le((upi__set_i?upi_i:dyn_get("i")),lengthv((upi__set_text?upi_text:dyn_get("text")))))){
-upi_line=216;upi_file="selfhost/compiler.upi";
+upi_line=228;upi_file="selfhost/compiler.upi";
 upi_ch=copyv(itemv((upi__set_text?upi_text:dyn_get("text")),(upi__set_i?upi_i:dyn_get("i"))));
 upi__set_ch=1;
-upi_line=217;upi_file="selfhost/compiler.upi";
+upi_line=229;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_ch?upi_ch:dyn_get("ch")),str("\"")))){
-upi_line=218;upi_file="selfhost/compiler.upi";
+upi_line=230;upi_file="selfhost/compiler.upi";
 upi_out=copyv(add((upi__set_out?upi_out:dyn_get("out")),str("\\\"")));
 upi__set_out=1;
 }
 else{
-upi_line=220;upi_file="selfhost/compiler.upi";
+upi_line=232;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_ch?upi_ch:dyn_get("ch")),str("\\")))){
-upi_line=221;upi_file="selfhost/compiler.upi";
+upi_line=233;upi_file="selfhost/compiler.upi";
 upi_out=copyv(add((upi__set_out?upi_out:dyn_get("out")),str("\\\\")));
 upi__set_out=1;
 }
 else{
-upi_line=223;upi_file="selfhost/compiler.upi";
+upi_line=235;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_ch?upi_ch:dyn_get("ch")),str("\n")))){
-upi_line=224;upi_file="selfhost/compiler.upi";
+upi_line=236;upi_file="selfhost/compiler.upi";
 upi_out=copyv(add((upi__set_out?upi_out:dyn_get("out")),str("\\n")));
 upi__set_out=1;
 }
 else{
-upi_line=226;upi_file="selfhost/compiler.upi";
+upi_line=238;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_ch?upi_ch:dyn_get("ch")),str("\t")))){
-upi_line=227;upi_file="selfhost/compiler.upi";
+upi_line=239;upi_file="selfhost/compiler.upi";
 upi_out=copyv(add((upi__set_out?upi_out:dyn_get("out")),str("\\t")));
 upi__set_out=1;
 }
 else{
-upi_line=229;upi_file="selfhost/compiler.upi";
+upi_line=241;upi_file="selfhost/compiler.upi";
 upi_out=copyv(add((upi__set_out?upi_out:dyn_get("out")),(upi__set_ch?upi_ch:dyn_get("ch"))));
 upi__set_out=1;
 }
 }
 }
 }
-upi_line=230;upi_file="selfhost/compiler.upi";
+upi_line=242;upi_file="selfhost/compiler.upi";
 upi_i=copyv(add((upi__set_i?upi_i:dyn_get("i")),num(1)));
 upi__set_i=1;
 }
-upi_line=231;upi_file="selfhost/compiler.upi";
+upi_line=243;upi_file="selfhost/compiler.upi";
 return (upi__set_out?upi_out:dyn_get("out"));
 return num(0);}
 Value fn_escape_c(int upi__argc,Value*upi__argv){enter_call("escape_c");Value upi__ret=fn_escape_c_body(upi__argc,upi__argv);leave_call();return upi__ret;}
@@ -855,46 +892,61 @@ if(upi__argc<0)die("not enough arguments for parse_expr");
 Value upi_left=num(0);int upi__set_left=0;
 Value upi_ignored=num(0);int upi__set_ignored=0;
 Value upi_right=num(0);int upi__set_right=0;
-upi_line=234;upi_file="selfhost/compiler.upi";
+upi_line=246;upi_file="selfhost/compiler.upi";
 upi_left=copyv(fn_parse_and_expr(0,NULL));
 upi__set_left=1;
-upi_line=235;upi_file="selfhost/compiler.upi";
+upi_line=247;upi_file="selfhost/compiler.upi";
 while(truthy(fn_peek_is_word(1,(Value[]){str("or")}))){
-upi_line=236;upi_file="selfhost/compiler.upi";
+upi_line=248;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=237;upi_file="selfhost/compiler.upi";
+upi_line=249;upi_file="selfhost/compiler.upi";
 upi_right=copyv(fn_parse_and_expr(0,NULL));
 upi__set_right=1;
-upi_line=238;upi_file="selfhost/compiler.upi";
+upi_line=250;upi_file="selfhost/compiler.upi";
 upi_left=copyv(add(add(add(add(str("(truthy("),(upi__set_left?upi_left:dyn_get("left"))),str(")?num(1):num(truthy(")),(upi__set_right?upi_right:dyn_get("right"))),str(")))")));
 upi__set_left=1;
 }
-upi_line=239;upi_file="selfhost/compiler.upi";
+upi_line=251;upi_file="selfhost/compiler.upi";
 return (upi__set_left?upi_left:dyn_get("left"));
 return num(0);}
 Value fn_parse_expr(int upi__argc,Value*upi__argv){enter_call("parse_expr");Value upi__ret=fn_parse_expr_body(upi__argc,upi__argv);leave_call();return upi__ret;}
+Value fn_parse_not_expr_body(int upi__argc,Value*upi__argv){
+if(upi__argc<0)die("not enough arguments for parse_not_expr");
+Value upi_ignored=num(0);int upi__set_ignored=0;
+upi_line=254;upi_file="selfhost/compiler.upi";
+if(truthy(fn_peek_is_word(1,(Value[]){str("not")}))){
+upi_line=255;upi_file="selfhost/compiler.upi";
+upi_ignored=copyv(fn_next_tok(0,NULL));
+upi__set_ignored=1;
+upi_line=256;upi_file="selfhost/compiler.upi";
+return add(add(str("notv("),fn_parse_not_expr(0,NULL)),str(")"));
+}
+upi_line=257;upi_file="selfhost/compiler.upi";
+return fn_parse_comparison(0,NULL);
+return num(0);}
+Value fn_parse_not_expr(int upi__argc,Value*upi__argv){enter_call("parse_not_expr");Value upi__ret=fn_parse_not_expr_body(upi__argc,upi__argv);leave_call();return upi__ret;}
 Value fn_parse_and_expr_body(int upi__argc,Value*upi__argv){
 if(upi__argc<0)die("not enough arguments for parse_and_expr");
 Value upi_left=num(0);int upi__set_left=0;
 Value upi_ignored=num(0);int upi__set_ignored=0;
 Value upi_right=num(0);int upi__set_right=0;
-upi_line=242;upi_file="selfhost/compiler.upi";
-upi_left=copyv(fn_parse_comparison(0,NULL));
+upi_line=260;upi_file="selfhost/compiler.upi";
+upi_left=copyv(fn_parse_not_expr(0,NULL));
 upi__set_left=1;
-upi_line=243;upi_file="selfhost/compiler.upi";
+upi_line=261;upi_file="selfhost/compiler.upi";
 while(truthy(fn_peek_is_word(1,(Value[]){str("and")}))){
-upi_line=244;upi_file="selfhost/compiler.upi";
+upi_line=262;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=245;upi_file="selfhost/compiler.upi";
-upi_right=copyv(fn_parse_comparison(0,NULL));
+upi_line=263;upi_file="selfhost/compiler.upi";
+upi_right=copyv(fn_parse_not_expr(0,NULL));
 upi__set_right=1;
-upi_line=246;upi_file="selfhost/compiler.upi";
+upi_line=264;upi_file="selfhost/compiler.upi";
 upi_left=copyv(add(add(add(add(str("(truthy("),(upi__set_left?upi_left:dyn_get("left"))),str(")?num(truthy(")),(upi__set_right?upi_right:dyn_get("right"))),str(")):num(0))")));
 upi__set_left=1;
 }
-upi_line=247;upi_file="selfhost/compiler.upi";
+upi_line=265;upi_file="selfhost/compiler.upi";
 return (upi__set_left?upi_left:dyn_get("left"));
 return num(0);}
 Value fn_parse_and_expr(int upi__argc,Value*upi__argv){enter_call("parse_and_expr");Value upi__ret=fn_parse_and_expr_body(upi__argc,upi__argv);leave_call();return upi__ret;}
@@ -906,64 +958,64 @@ Value upi_op=num(0);int upi__set_op=0;
 Value upi_op_kind=num(0);int upi__set_op_kind=0;
 Value upi_ignored=num(0);int upi__set_ignored=0;
 Value upi_right=num(0);int upi__set_right=0;
-upi_line=250;upi_file="selfhost/compiler.upi";
+upi_line=268;upi_file="selfhost/compiler.upi";
 upi_left=copyv(fn_parse_additive(0,NULL));
 upi__set_left=1;
-upi_line=251;upi_file="selfhost/compiler.upi";
+upi_line=269;upi_file="selfhost/compiler.upi";
 upi_done=copyv(num(0));
 upi__set_done=1;
-upi_line=252;upi_file="selfhost/compiler.upi";
+upi_line=270;upi_file="selfhost/compiler.upi";
 while(truthy(eq((upi__set_done?upi_done:dyn_get("done")),num(0)))){
-upi_line=253;upi_file="selfhost/compiler.upi";
+upi_line=271;upi_file="selfhost/compiler.upi";
 upi_op=copyv(fn_peek_text(0,NULL));
 upi__set_op=1;
-upi_line=254;upi_file="selfhost/compiler.upi";
+upi_line=272;upi_file="selfhost/compiler.upi";
 upi_op_kind=copyv(fn_peek_kind(0,NULL));
 upi__set_op_kind=1;
-upi_line=255;upi_file="selfhost/compiler.upi";
+upi_line=273;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(eq((upi__set_op_kind?upi_op_kind:dyn_get("op_kind")),str("op")))?num(truthy((truthy((truthy((truthy((truthy((truthy(eq((upi__set_op?upi_op:dyn_get("op")),str("==")))?num(1):num(truthy(eq((upi__set_op?upi_op:dyn_get("op")),str("!="))))))?num(1):num(truthy(eq((upi__set_op?upi_op:dyn_get("op")),str(">"))))))?num(1):num(truthy(eq((upi__set_op?upi_op:dyn_get("op")),str("<"))))))?num(1):num(truthy(eq((upi__set_op?upi_op:dyn_get("op")),str(">="))))))?num(1):num(truthy(eq((upi__set_op?upi_op:dyn_get("op")),str("<="))))))):num(0)))){
-upi_line=256;upi_file="selfhost/compiler.upi";
+upi_line=274;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=257;upi_file="selfhost/compiler.upi";
+upi_line=275;upi_file="selfhost/compiler.upi";
 upi_right=copyv(fn_parse_additive(0,NULL));
 upi__set_right=1;
-upi_line=258;upi_file="selfhost/compiler.upi";
+upi_line=276;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_op?upi_op:dyn_get("op")),str("==")))){
-upi_line=259;upi_file="selfhost/compiler.upi";
+upi_line=277;upi_file="selfhost/compiler.upi";
 upi_left=copyv(add(add(add(add(str("eq("),(upi__set_left?upi_left:dyn_get("left"))),str(",")),(upi__set_right?upi_right:dyn_get("right"))),str(")")));
 upi__set_left=1;
 }
 else{
-upi_line=261;upi_file="selfhost/compiler.upi";
+upi_line=279;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_op?upi_op:dyn_get("op")),str("!=")))){
-upi_line=262;upi_file="selfhost/compiler.upi";
+upi_line=280;upi_file="selfhost/compiler.upi";
 upi_left=copyv(add(add(add(add(str("ne("),(upi__set_left?upi_left:dyn_get("left"))),str(",")),(upi__set_right?upi_right:dyn_get("right"))),str(")")));
 upi__set_left=1;
 }
 else{
-upi_line=264;upi_file="selfhost/compiler.upi";
+upi_line=282;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_op?upi_op:dyn_get("op")),str(">")))){
-upi_line=265;upi_file="selfhost/compiler.upi";
+upi_line=283;upi_file="selfhost/compiler.upi";
 upi_left=copyv(add(add(add(add(str("gt("),(upi__set_left?upi_left:dyn_get("left"))),str(",")),(upi__set_right?upi_right:dyn_get("right"))),str(")")));
 upi__set_left=1;
 }
 else{
-upi_line=267;upi_file="selfhost/compiler.upi";
+upi_line=285;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_op?upi_op:dyn_get("op")),str("<")))){
-upi_line=268;upi_file="selfhost/compiler.upi";
+upi_line=286;upi_file="selfhost/compiler.upi";
 upi_left=copyv(add(add(add(add(str("lt("),(upi__set_left?upi_left:dyn_get("left"))),str(",")),(upi__set_right?upi_right:dyn_get("right"))),str(")")));
 upi__set_left=1;
 }
 else{
-upi_line=270;upi_file="selfhost/compiler.upi";
+upi_line=288;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_op?upi_op:dyn_get("op")),str(">=")))){
-upi_line=271;upi_file="selfhost/compiler.upi";
+upi_line=289;upi_file="selfhost/compiler.upi";
 upi_left=copyv(add(add(add(add(str("ge("),(upi__set_left?upi_left:dyn_get("left"))),str(",")),(upi__set_right?upi_right:dyn_get("right"))),str(")")));
 upi__set_left=1;
 }
 else{
-upi_line=273;upi_file="selfhost/compiler.upi";
+upi_line=291;upi_file="selfhost/compiler.upi";
 upi_left=copyv(add(add(add(add(str("le("),(upi__set_left?upi_left:dyn_get("left"))),str(",")),(upi__set_right?upi_right:dyn_get("right"))),str(")")));
 upi__set_left=1;
 }
@@ -973,50 +1025,50 @@ upi__set_left=1;
 }
 }
 else{
-upi_line=275;upi_file="selfhost/compiler.upi";
+upi_line=293;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(eq((upi__set_op_kind?upi_op_kind:dyn_get("op_kind")),str("word")))?num(truthy(eq((upi__set_op?upi_op:dyn_get("op")),str("contains")))):num(0)))){
-upi_line=276;upi_file="selfhost/compiler.upi";
+upi_line=294;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=277;upi_file="selfhost/compiler.upi";
+upi_line=295;upi_file="selfhost/compiler.upi";
 upi_right=copyv(fn_parse_additive(0,NULL));
 upi__set_right=1;
-upi_line=278;upi_file="selfhost/compiler.upi";
+upi_line=296;upi_file="selfhost/compiler.upi";
 upi_left=copyv(add(add(add(add(str("contains("),(upi__set_left?upi_left:dyn_get("left"))),str(",")),(upi__set_right?upi_right:dyn_get("right"))),str(")")));
 upi__set_left=1;
 }
 else{
-upi_line=280;upi_file="selfhost/compiler.upi";
+upi_line=298;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(eq((upi__set_op_kind?upi_op_kind:dyn_get("op_kind")),str("word")))?num(truthy((truthy(eq((upi__set_op?upi_op:dyn_get("op")),str("starts")))?num(1):num(truthy(eq((upi__set_op?upi_op:dyn_get("op")),str("ends"))))))):num(0)))){
-upi_line=281;upi_file="selfhost/compiler.upi";
+upi_line=299;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=282;upi_file="selfhost/compiler.upi";
+upi_line=300;upi_file="selfhost/compiler.upi";
 fn_expect_word(1,(Value[]){str("with")});
-upi_line=283;upi_file="selfhost/compiler.upi";
+upi_line=301;upi_file="selfhost/compiler.upi";
 upi_right=copyv(fn_parse_additive(0,NULL));
 upi__set_right=1;
-upi_line=284;upi_file="selfhost/compiler.upi";
+upi_line=302;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_op?upi_op:dyn_get("op")),str("starts")))){
-upi_line=285;upi_file="selfhost/compiler.upi";
+upi_line=303;upi_file="selfhost/compiler.upi";
 upi_left=copyv(add(add(add(add(str("starts("),(upi__set_left?upi_left:dyn_get("left"))),str(",")),(upi__set_right?upi_right:dyn_get("right"))),str(")")));
 upi__set_left=1;
 }
 else{
-upi_line=287;upi_file="selfhost/compiler.upi";
+upi_line=305;upi_file="selfhost/compiler.upi";
 upi_left=copyv(add(add(add(add(str("ends("),(upi__set_left?upi_left:dyn_get("left"))),str(",")),(upi__set_right?upi_right:dyn_get("right"))),str(")")));
 upi__set_left=1;
 }
 }
 else{
-upi_line=289;upi_file="selfhost/compiler.upi";
+upi_line=307;upi_file="selfhost/compiler.upi";
 upi_done=copyv(num(1));
 upi__set_done=1;
 }
 }
 }
 }
-upi_line=290;upi_file="selfhost/compiler.upi";
+upi_line=308;upi_file="selfhost/compiler.upi";
 return (upi__set_left?upi_left:dyn_get("left"));
 return num(0);}
 Value fn_parse_comparison(int upi__argc,Value*upi__argv){enter_call("parse_comparison");Value upi__ret=fn_parse_comparison_body(upi__argc,upi__argv);leave_call();return upi__ret;}
@@ -1025,30 +1077,30 @@ if(upi__argc<0)die("not enough arguments for parse_additive");
 Value upi_left=num(0);int upi__set_left=0;
 Value upi_op=num(0);int upi__set_op=0;
 Value upi_right=num(0);int upi__set_right=0;
-upi_line=293;upi_file="selfhost/compiler.upi";
+upi_line=311;upi_file="selfhost/compiler.upi";
 upi_left=copyv(fn_parse_multiplicative(0,NULL));
 upi__set_left=1;
-upi_line=294;upi_file="selfhost/compiler.upi";
+upi_line=312;upi_file="selfhost/compiler.upi";
 while(truthy((truthy(fn_peek_is_op(1,(Value[]){str("+")}))?num(1):num(truthy(fn_peek_is_op(1,(Value[]){str("-")})))))){
-upi_line=295;upi_file="selfhost/compiler.upi";
+upi_line=313;upi_file="selfhost/compiler.upi";
 upi_op=copyv(itemv(fn_next_tok(0,NULL),num(2)));
 upi__set_op=1;
-upi_line=296;upi_file="selfhost/compiler.upi";
+upi_line=314;upi_file="selfhost/compiler.upi";
 upi_right=copyv(fn_parse_multiplicative(0,NULL));
 upi__set_right=1;
-upi_line=297;upi_file="selfhost/compiler.upi";
+upi_line=315;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_op?upi_op:dyn_get("op")),str("+")))){
-upi_line=298;upi_file="selfhost/compiler.upi";
+upi_line=316;upi_file="selfhost/compiler.upi";
 upi_left=copyv(add(add(add(add(str("add("),(upi__set_left?upi_left:dyn_get("left"))),str(",")),(upi__set_right?upi_right:dyn_get("right"))),str(")")));
 upi__set_left=1;
 }
 else{
-upi_line=300;upi_file="selfhost/compiler.upi";
+upi_line=318;upi_file="selfhost/compiler.upi";
 upi_left=copyv(add(add(add(add(str("sub("),(upi__set_left?upi_left:dyn_get("left"))),str(",")),(upi__set_right?upi_right:dyn_get("right"))),str(")")));
 upi__set_left=1;
 }
 }
-upi_line=301;upi_file="selfhost/compiler.upi";
+upi_line=319;upi_file="selfhost/compiler.upi";
 return (upi__set_left?upi_left:dyn_get("left"));
 return num(0);}
 Value fn_parse_additive(int upi__argc,Value*upi__argv){enter_call("parse_additive");Value upi__ret=fn_parse_additive_body(upi__argc,upi__argv);leave_call();return upi__ret;}
@@ -1057,69 +1109,69 @@ if(upi__argc<0)die("not enough arguments for parse_multiplicative");
 Value upi_left=num(0);int upi__set_left=0;
 Value upi_op=num(0);int upi__set_op=0;
 Value upi_right=num(0);int upi__set_right=0;
-upi_line=304;upi_file="selfhost/compiler.upi";
+upi_line=322;upi_file="selfhost/compiler.upi";
 upi_left=copyv(fn_parse_unary(0,NULL));
 upi__set_left=1;
-upi_line=305;upi_file="selfhost/compiler.upi";
+upi_line=323;upi_file="selfhost/compiler.upi";
 while(truthy((truthy((truthy(fn_peek_is_op(1,(Value[]){str("*")}))?num(1):num(truthy(fn_peek_is_op(1,(Value[]){str("/")})))))?num(1):num(truthy(fn_peek_is_op(1,(Value[]){str("%")})))))){
-upi_line=306;upi_file="selfhost/compiler.upi";
+upi_line=324;upi_file="selfhost/compiler.upi";
 upi_op=copyv(itemv(fn_next_tok(0,NULL),num(2)));
 upi__set_op=1;
-upi_line=307;upi_file="selfhost/compiler.upi";
+upi_line=325;upi_file="selfhost/compiler.upi";
 upi_right=copyv(fn_parse_unary(0,NULL));
 upi__set_right=1;
-upi_line=308;upi_file="selfhost/compiler.upi";
+upi_line=326;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_op?upi_op:dyn_get("op")),str("*")))){
-upi_line=309;upi_file="selfhost/compiler.upi";
+upi_line=327;upi_file="selfhost/compiler.upi";
 upi_left=copyv(add(add(add(add(str("mul("),(upi__set_left?upi_left:dyn_get("left"))),str(",")),(upi__set_right?upi_right:dyn_get("right"))),str(")")));
 upi__set_left=1;
 }
 else{
-upi_line=311;upi_file="selfhost/compiler.upi";
+upi_line=329;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_op?upi_op:dyn_get("op")),str("/")))){
-upi_line=312;upi_file="selfhost/compiler.upi";
+upi_line=330;upi_file="selfhost/compiler.upi";
 upi_left=copyv(add(add(add(add(str("divv("),(upi__set_left?upi_left:dyn_get("left"))),str(",")),(upi__set_right?upi_right:dyn_get("right"))),str(")")));
 upi__set_left=1;
 }
 else{
-upi_line=314;upi_file="selfhost/compiler.upi";
+upi_line=332;upi_file="selfhost/compiler.upi";
 upi_left=copyv(add(add(add(add(str("modv("),(upi__set_left?upi_left:dyn_get("left"))),str(",")),(upi__set_right?upi_right:dyn_get("right"))),str(")")));
 upi__set_left=1;
 }
 }
 }
-upi_line=315;upi_file="selfhost/compiler.upi";
+upi_line=333;upi_file="selfhost/compiler.upi";
 return (upi__set_left?upi_left:dyn_get("left"));
 return num(0);}
 Value fn_parse_multiplicative(int upi__argc,Value*upi__argv){enter_call("parse_multiplicative");Value upi__ret=fn_parse_multiplicative_body(upi__argc,upi__argv);leave_call();return upi__ret;}
 Value fn_parse_unary_body(int upi__argc,Value*upi__argv){
 if(upi__argc<0)die("not enough arguments for parse_unary");
 Value upi_ignored=num(0);int upi__set_ignored=0;
-upi_line=318;upi_file="selfhost/compiler.upi";
+upi_line=336;upi_file="selfhost/compiler.upi";
 if(truthy(fn_peek_is_op(1,(Value[]){str("-")}))){
-upi_line=319;upi_file="selfhost/compiler.upi";
+upi_line=337;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=320;upi_file="selfhost/compiler.upi";
+upi_line=338;upi_file="selfhost/compiler.upi";
 return add(add(str("neg("),fn_parse_unary(0,NULL)),str(")"));
 }
-upi_line=321;upi_file="selfhost/compiler.upi";
+upi_line=339;upi_file="selfhost/compiler.upi";
 if(truthy(fn_peek_is_op(1,(Value[]){str("+")}))){
-upi_line=322;upi_file="selfhost/compiler.upi";
+upi_line=340;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=323;upi_file="selfhost/compiler.upi";
+upi_line=341;upi_file="selfhost/compiler.upi";
 return fn_parse_unary(0,NULL);
 }
-upi_line=324;upi_file="selfhost/compiler.upi";
+upi_line=342;upi_file="selfhost/compiler.upi";
 if(truthy(fn_peek_is_word(1,(Value[]){str("not")}))){
-upi_line=325;upi_file="selfhost/compiler.upi";
+upi_line=343;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=326;upi_file="selfhost/compiler.upi";
+upi_line=344;upi_file="selfhost/compiler.upi";
 return add(add(str("notv("),fn_parse_unary(0,NULL)),str(")"));
 }
-upi_line=327;upi_file="selfhost/compiler.upi";
+upi_line=345;upi_file="selfhost/compiler.upi";
 return fn_parse_primary(0,NULL);
 return num(0);}
 Value fn_parse_unary(int upi__argc,Value*upi__argv){enter_call("parse_unary");Value upi__ret=fn_parse_unary_body(upi__argc,upi__argv);leave_call();return upi__ret;}
@@ -1127,33 +1179,33 @@ Value fn_can_start_arg_body(int upi__argc,Value*upi__argv){
 if(upi__argc<0)die("not enough arguments for can_start_arg");
 Value upi_kind=num(0);int upi__set_kind=0;
 Value upi_text=num(0);int upi__set_text=0;
-upi_line=330;upi_file="selfhost/compiler.upi";
+upi_line=348;upi_file="selfhost/compiler.upi";
 upi_kind=copyv(fn_peek_kind(0,NULL));
 upi__set_kind=1;
-upi_line=331;upi_file="selfhost/compiler.upi";
+upi_line=349;upi_file="selfhost/compiler.upi";
 upi_text=copyv(fn_peek_text(0,NULL));
 upi__set_text=1;
-upi_line=332;upi_file="selfhost/compiler.upi";
+upi_line=350;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(eq((upi__set_kind?upi_kind:dyn_get("kind")),str("num")))?num(1):num(truthy(eq((upi__set_kind?upi_kind:dyn_get("kind")),str("str"))))))){
-upi_line=333;upi_file="selfhost/compiler.upi";
+upi_line=351;upi_file="selfhost/compiler.upi";
 return num(1);
 }
-upi_line=334;upi_file="selfhost/compiler.upi";
+upi_line=352;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(eq((upi__set_kind?upi_kind:dyn_get("kind")),str("op")))?num(truthy((truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("(")))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("-"))))))):num(0)))){
-upi_line=335;upi_file="selfhost/compiler.upi";
+upi_line=353;upi_file="selfhost/compiler.upi";
 return num(1);
 }
-upi_line=336;upi_file="selfhost/compiler.upi";
+upi_line=354;upi_file="selfhost/compiler.upi";
 if(truthy(ne((upi__set_kind?upi_kind:dyn_get("kind")),str("word")))){
-upi_line=337;upi_file="selfhost/compiler.upi";
+upi_line=355;upi_file="selfhost/compiler.upi";
 return num(0);
 }
-upi_line=338;upi_file="selfhost/compiler.upi";
+upi_line=356;upi_file="selfhost/compiler.upi";
 if(truthy((truthy((truthy((truthy((truthy((truthy((truthy((truthy((truthy((truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("then")))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("and"))))))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("or"))))))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("times"))))))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("to"))))))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("with"))))))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("by"))))))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("in"))))))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("from"))))))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("exists"))))))){
-upi_line=339;upi_file="selfhost/compiler.upi";
+upi_line=357;upi_file="selfhost/compiler.upi";
 return num(0);
 }
-upi_line=340;upi_file="selfhost/compiler.upi";
+upi_line=358;upi_file="selfhost/compiler.upi";
 return num(1);
 return num(0);}
 Value fn_can_start_arg(int upi__argc,Value*upi__argv){enter_call("can_start_arg");Value upi__ret=fn_can_start_arg_body(upi__argc,upi__argv);leave_call();return upi__ret;}
@@ -1190,484 +1242,432 @@ Value upi_encoded=num(0);int upi__set_encoded=0;
 Value upi_fixed=num(0);int upi__set_fixed=0;
 Value upi_is_many=num(0);int upi__set_is_many=0;
 Value upi_args=num(0);int upi__set_args=0;
-Value upi_k=num(0);int upi__set_k=0;
-upi_line=343;upi_file="selfhost/compiler.upi";
+upi_line=361;upi_file="selfhost/compiler.upi";
 upi_kind=copyv(fn_peek_kind(0,NULL));
 upi__set_kind=1;
-upi_line=344;upi_file="selfhost/compiler.upi";
+upi_line=362;upi_file="selfhost/compiler.upi";
 upi_text=copyv(fn_peek_text(0,NULL));
 upi__set_text=1;
-upi_line=345;upi_file="selfhost/compiler.upi";
+upi_line=363;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_kind?upi_kind:dyn_get("kind")),str("num")))){
-upi_line=346;upi_file="selfhost/compiler.upi";
+upi_line=364;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=347;upi_file="selfhost/compiler.upi";
+upi_line=365;upi_file="selfhost/compiler.upi";
 upi_unit=copyv(fn_peek_text(0,NULL));
 upi__set_unit=1;
-upi_line=348;upi_file="selfhost/compiler.upi";
+upi_line=366;upi_file="selfhost/compiler.upi";
 if(truthy((truthy((truthy((truthy((truthy((truthy((truthy((truthy((truthy((truthy(eq((upi__set_unit?upi_unit:dyn_get("unit")),str("second")))?num(1):num(truthy(eq((upi__set_unit?upi_unit:dyn_get("unit")),str("seconds"))))))?num(1):num(truthy(eq((upi__set_unit?upi_unit:dyn_get("unit")),str("minute"))))))?num(1):num(truthy(eq((upi__set_unit?upi_unit:dyn_get("unit")),str("minutes"))))))?num(1):num(truthy(eq((upi__set_unit?upi_unit:dyn_get("unit")),str("hour"))))))?num(1):num(truthy(eq((upi__set_unit?upi_unit:dyn_get("unit")),str("hours"))))))?num(1):num(truthy(eq((upi__set_unit?upi_unit:dyn_get("unit")),str("day"))))))?num(1):num(truthy(eq((upi__set_unit?upi_unit:dyn_get("unit")),str("days"))))))?num(1):num(truthy(eq((upi__set_unit?upi_unit:dyn_get("unit")),str("week"))))))?num(1):num(truthy(eq((upi__set_unit?upi_unit:dyn_get("unit")),str("weeks"))))))){
-upi_line=349;upi_file="selfhost/compiler.upi";
+upi_line=367;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=350;upi_file="selfhost/compiler.upi";
+upi_line=368;upi_file="selfhost/compiler.upi";
 upi_mult=copyv(num(1));
 upi__set_mult=1;
-upi_line=351;upi_file="selfhost/compiler.upi";
+upi_line=369;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(eq((upi__set_unit?upi_unit:dyn_get("unit")),str("minute")))?num(1):num(truthy(eq((upi__set_unit?upi_unit:dyn_get("unit")),str("minutes"))))))){
-upi_line=352;upi_file="selfhost/compiler.upi";
+upi_line=370;upi_file="selfhost/compiler.upi";
 upi_mult=copyv(num(60));
 upi__set_mult=1;
 }
-upi_line=353;upi_file="selfhost/compiler.upi";
+upi_line=371;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(eq((upi__set_unit?upi_unit:dyn_get("unit")),str("hour")))?num(1):num(truthy(eq((upi__set_unit?upi_unit:dyn_get("unit")),str("hours"))))))){
-upi_line=354;upi_file="selfhost/compiler.upi";
+upi_line=372;upi_file="selfhost/compiler.upi";
 upi_mult=copyv(num(3600));
 upi__set_mult=1;
 }
-upi_line=355;upi_file="selfhost/compiler.upi";
+upi_line=373;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(eq((upi__set_unit?upi_unit:dyn_get("unit")),str("day")))?num(1):num(truthy(eq((upi__set_unit?upi_unit:dyn_get("unit")),str("days"))))))){
-upi_line=356;upi_file="selfhost/compiler.upi";
+upi_line=374;upi_file="selfhost/compiler.upi";
 upi_mult=copyv(num(86400));
 upi__set_mult=1;
 }
-upi_line=357;upi_file="selfhost/compiler.upi";
+upi_line=375;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(eq((upi__set_unit?upi_unit:dyn_get("unit")),str("week")))?num(1):num(truthy(eq((upi__set_unit?upi_unit:dyn_get("unit")),str("weeks"))))))){
-upi_line=358;upi_file="selfhost/compiler.upi";
+upi_line=376;upi_file="selfhost/compiler.upi";
 upi_mult=copyv(num(604800));
 upi__set_mult=1;
 }
-upi_line=359;upi_file="selfhost/compiler.upi";
+upi_line=377;upi_file="selfhost/compiler.upi";
 return add(add(add(add(str("num("),(upi__set_text?upi_text:dyn_get("text"))),str("*")),(upi__set_mult?upi_mult:dyn_get("mult"))),str(")"));
 }
-upi_line=360;upi_file="selfhost/compiler.upi";
+upi_line=378;upi_file="selfhost/compiler.upi";
 return add(add(str("num("),(upi__set_text?upi_text:dyn_get("text"))),str(")"));
 }
-upi_line=361;upi_file="selfhost/compiler.upi";
+upi_line=379;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_kind?upi_kind:dyn_get("kind")),str("str")))){
-upi_line=362;upi_file="selfhost/compiler.upi";
+upi_line=380;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=363;upi_file="selfhost/compiler.upi";
+upi_line=381;upi_file="selfhost/compiler.upi";
 upi_escaped=copyv(fn_escape_c(1,(Value[]){(upi__set_text?upi_text:dyn_get("text"))}));
 upi__set_escaped=1;
-upi_line=364;upi_file="selfhost/compiler.upi";
+upi_line=382;upi_file="selfhost/compiler.upi";
 return add(add(str("str(\""),(upi__set_escaped?upi_escaped:dyn_get("escaped"))),str("\")"));
 }
-upi_line=365;upi_file="selfhost/compiler.upi";
+upi_line=383;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("(")))){
-upi_line=366;upi_file="selfhost/compiler.upi";
+upi_line=384;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=367;upi_file="selfhost/compiler.upi";
+upi_line=385;upi_file="selfhost/compiler.upi";
 upi_inner=copyv(fn_parse_expr(0,NULL));
 upi__set_inner=1;
-upi_line=368;upi_file="selfhost/compiler.upi";
+upi_line=386;upi_file="selfhost/compiler.upi";
 fn_expect_op(1,(Value[]){str(")")});
-upi_line=369;upi_file="selfhost/compiler.upi";
+upi_line=387;upi_file="selfhost/compiler.upi";
 return (upi__set_inner?upi_inner:dyn_get("inner"));
 }
-upi_line=370;upi_file="selfhost/compiler.upi";
+upi_line=388;upi_file="selfhost/compiler.upi";
 if(truthy(ne((upi__set_kind?upi_kind:dyn_get("kind")),str("word")))){
-upi_line=371;upi_file="selfhost/compiler.upi";
+upi_line=389;upi_file="selfhost/compiler.upi";
 fn_fail(1,(Value[]){str("expected a value")});
 }
-upi_line=372;upi_file="selfhost/compiler.upi";
-if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("true")))){
-upi_line=373;upi_file="selfhost/compiler.upi";
-upi_ignored=copyv(fn_next_tok(0,NULL));
-upi__set_ignored=1;
-upi_line=374;upi_file="selfhost/compiler.upi";
-return str("num(1)");
-}
-upi_line=375;upi_file="selfhost/compiler.upi";
-if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("false")))){
-upi_line=376;upi_file="selfhost/compiler.upi";
-upi_ignored=copyv(fn_next_tok(0,NULL));
-upi__set_ignored=1;
-upi_line=377;upi_file="selfhost/compiler.upi";
-return str("num(0)");
-}
-upi_line=378;upi_file="selfhost/compiler.upi";
-if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("nothing")))){
-upi_line=379;upi_file="selfhost/compiler.upi";
-upi_ignored=copyv(fn_next_tok(0,NULL));
-upi__set_ignored=1;
-upi_line=380;upi_file="selfhost/compiler.upi";
-return str("nothingv()");
-}
-upi_line=381;upi_file="selfhost/compiler.upi";
-if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("arguments")))){
-upi_line=382;upi_file="selfhost/compiler.upi";
-upi_ignored=copyv(fn_next_tok(0,NULL));
-upi__set_ignored=1;
-upi_line=383;upi_file="selfhost/compiler.upi";
-return str("upi_arguments");
-}
-upi_line=384;upi_file="selfhost/compiler.upi";
-if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("now")))){
-upi_line=385;upi_file="selfhost/compiler.upi";
-upi_ignored=copyv(fn_next_tok(0,NULL));
-upi__set_ignored=1;
-upi_line=386;upi_file="selfhost/compiler.upi";
-return str("nowv()");
-}
-upi_line=387;upi_file="selfhost/compiler.upi";
-if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("today")))){
-upi_line=388;upi_file="selfhost/compiler.upi";
-upi_ignored=copyv(fn_next_tok(0,NULL));
-upi__set_ignored=1;
-upi_line=389;upi_file="selfhost/compiler.upi";
-return str("todayv()");
-}
 upi_line=390;upi_file="selfhost/compiler.upi";
-if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("empty")))){
+if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("true")))){
 upi_line=391;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
 upi_line=392;upi_file="selfhost/compiler.upi";
-if(truthy(fn_peek_is_word(1,(Value[]){str("list")}))){
+return str("num(1)");
+}
 upi_line=393;upi_file="selfhost/compiler.upi";
-upi_ignored=copyv(fn_next_tok(0,NULL));
-upi__set_ignored=1;
+if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("false")))){
 upi_line=394;upi_file="selfhost/compiler.upi";
-return str("listv(0,NULL)");
-}
-upi_line=395;upi_file="selfhost/compiler.upi";
-if(truthy(fn_peek_is_word(1,(Value[]){str("record")}))){
-upi_line=396;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=397;upi_file="selfhost/compiler.upi";
-return str("recordv(0,NULL)");
+upi_line=395;upi_file="selfhost/compiler.upi";
+return str("num(0)");
 }
+upi_line=396;upi_file="selfhost/compiler.upi";
+if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("nothing")))){
+upi_line=397;upi_file="selfhost/compiler.upi";
+upi_ignored=copyv(fn_next_tok(0,NULL));
+upi__set_ignored=1;
 upi_line=398;upi_file="selfhost/compiler.upi";
-fn_fail(1,(Value[]){str("expected list or record after empty")});
+return str("nothingv()");
 }
 upi_line=399;upi_file="selfhost/compiler.upi";
-if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("list")))){
+if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("arguments")))){
 upi_line=400;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
 upi_line=401;upi_file="selfhost/compiler.upi";
-fn_expect_word(1,(Value[]){str("of")});
+return str("upi_arguments");
+}
 upi_line=402;upi_file="selfhost/compiler.upi";
-upi_items=copyv(fn_parse_additive(0,NULL));
-upi__set_items=1;
+if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("now")))){
 upi_line=403;upi_file="selfhost/compiler.upi";
-upi_count=copyv(num(1));
-upi__set_count=1;
-upi_line=404;upi_file="selfhost/compiler.upi";
-while(truthy(fn_peek_is_word(1,(Value[]){str("and")}))){
-upi_line=405;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
+upi_line=404;upi_file="selfhost/compiler.upi";
+return str("nowv()");
+}
+upi_line=405;upi_file="selfhost/compiler.upi";
+if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("today")))){
 upi_line=406;upi_file="selfhost/compiler.upi";
+upi_ignored=copyv(fn_next_tok(0,NULL));
+upi__set_ignored=1;
+upi_line=407;upi_file="selfhost/compiler.upi";
+return str("todayv()");
+}
+upi_line=408;upi_file="selfhost/compiler.upi";
+if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("empty")))){
+upi_line=409;upi_file="selfhost/compiler.upi";
+upi_ignored=copyv(fn_next_tok(0,NULL));
+upi__set_ignored=1;
+upi_line=410;upi_file="selfhost/compiler.upi";
+if(truthy(fn_peek_is_word(1,(Value[]){str("list")}))){
+upi_line=411;upi_file="selfhost/compiler.upi";
+upi_ignored=copyv(fn_next_tok(0,NULL));
+upi__set_ignored=1;
+upi_line=412;upi_file="selfhost/compiler.upi";
+return str("listv(0,NULL)");
+}
+upi_line=413;upi_file="selfhost/compiler.upi";
+if(truthy(fn_peek_is_word(1,(Value[]){str("record")}))){
+upi_line=414;upi_file="selfhost/compiler.upi";
+upi_ignored=copyv(fn_next_tok(0,NULL));
+upi__set_ignored=1;
+upi_line=415;upi_file="selfhost/compiler.upi";
+return str("recordv(0,NULL)");
+}
+upi_line=416;upi_file="selfhost/compiler.upi";
+fn_fail(1,(Value[]){str("expected list or record after empty")});
+}
+upi_line=417;upi_file="selfhost/compiler.upi";
+if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("list")))){
+upi_line=418;upi_file="selfhost/compiler.upi";
+upi_ignored=copyv(fn_next_tok(0,NULL));
+upi__set_ignored=1;
+upi_line=419;upi_file="selfhost/compiler.upi";
+fn_expect_word(1,(Value[]){str("of")});
+upi_line=420;upi_file="selfhost/compiler.upi";
+upi_items=copyv(fn_parse_additive(0,NULL));
+upi__set_items=1;
+upi_line=421;upi_file="selfhost/compiler.upi";
+upi_count=copyv(num(1));
+upi__set_count=1;
+upi_line=422;upi_file="selfhost/compiler.upi";
+while(truthy(fn_peek_is_word(1,(Value[]){str("and")}))){
+upi_line=423;upi_file="selfhost/compiler.upi";
+upi_ignored=copyv(fn_next_tok(0,NULL));
+upi__set_ignored=1;
+upi_line=424;upi_file="selfhost/compiler.upi";
 upi_items=copyv(add(add((upi__set_items?upi_items:dyn_get("items")),str(",")),fn_parse_additive(0,NULL)));
 upi__set_items=1;
-upi_line=407;upi_file="selfhost/compiler.upi";
+upi_line=425;upi_file="selfhost/compiler.upi";
 upi_count=copyv(add((upi__set_count?upi_count:dyn_get("count")),num(1)));
 upi__set_count=1;
 }
-upi_line=408;upi_file="selfhost/compiler.upi";
+upi_line=426;upi_file="selfhost/compiler.upi";
 return add(add(add(add(str("listv("),(upi__set_count?upi_count:dyn_get("count"))),str(",(Value[]){")),(upi__set_items?upi_items:dyn_get("items"))),str("})"));
 }
-upi_line=409;upi_file="selfhost/compiler.upi";
+upi_line=427;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("record")))){
-upi_line=410;upi_file="selfhost/compiler.upi";
+upi_line=428;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=411;upi_file="selfhost/compiler.upi";
+upi_line=429;upi_file="selfhost/compiler.upi";
 fn_expect_word(1,(Value[]){str("with")});
-upi_line=412;upi_file="selfhost/compiler.upi";
+upi_line=430;upi_file="selfhost/compiler.upi";
 upi_pairs=copyv(str(""));
 upi__set_pairs=1;
-upi_line=413;upi_file="selfhost/compiler.upi";
+upi_line=431;upi_file="selfhost/compiler.upi";
 upi_count=copyv(num(0));
 upi__set_count=1;
-upi_line=414;upi_file="selfhost/compiler.upi";
+upi_line=432;upi_file="selfhost/compiler.upi";
 upi_done=copyv(num(0));
 upi__set_done=1;
-upi_line=415;upi_file="selfhost/compiler.upi";
+upi_line=433;upi_file="selfhost/compiler.upi";
 while(truthy(eq((upi__set_done?upi_done:dyn_get("done")),num(0)))){
-upi_line=416;upi_file="selfhost/compiler.upi";
+upi_line=434;upi_file="selfhost/compiler.upi";
 upi_key_kind=copyv(fn_peek_kind(0,NULL));
 upi__set_key_kind=1;
-upi_line=417;upi_file="selfhost/compiler.upi";
+upi_line=435;upi_file="selfhost/compiler.upi";
 upi_key=copyv(itemv(fn_next_tok(0,NULL),num(2)));
 upi__set_key=1;
-upi_line=418;upi_file="selfhost/compiler.upi";
+upi_line=436;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_key_kind?upi_key_kind:dyn_get("key_kind")),str("str")))){
-upi_line=419;upi_file="selfhost/compiler.upi";
+upi_line=437;upi_file="selfhost/compiler.upi";
 upi_key=copyv(fn_escape_c(1,(Value[]){(upi__set_key?upi_key:dyn_get("key"))}));
 upi__set_key=1;
 }
-upi_line=420;upi_file="selfhost/compiler.upi";
+upi_line=438;upi_file="selfhost/compiler.upi";
 if(truthy(gt((upi__set_count?upi_count:dyn_get("count")),num(0)))){
-upi_line=421;upi_file="selfhost/compiler.upi";
+upi_line=439;upi_file="selfhost/compiler.upi";
 upi_pairs=copyv(add((upi__set_pairs?upi_pairs:dyn_get("pairs")),str(",")));
 upi__set_pairs=1;
 }
-upi_line=422;upi_file="selfhost/compiler.upi";
+upi_line=440;upi_file="selfhost/compiler.upi";
 upi_pairs=copyv(add(add(add(add((upi__set_pairs?upi_pairs:dyn_get("pairs")),str("str(\"")),(upi__set_key?upi_key:dyn_get("key"))),str("\"),")),fn_parse_additive(0,NULL)));
 upi__set_pairs=1;
-upi_line=423;upi_file="selfhost/compiler.upi";
+upi_line=441;upi_file="selfhost/compiler.upi";
 upi_count=copyv(add((upi__set_count?upi_count:dyn_get("count")),num(1)));
 upi__set_count=1;
-upi_line=424;upi_file="selfhost/compiler.upi";
+upi_line=442;upi_file="selfhost/compiler.upi";
 if(truthy(fn_peek_is_word(1,(Value[]){str("and")}))){
-upi_line=425;upi_file="selfhost/compiler.upi";
+upi_line=443;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
 }
 else{
-upi_line=427;upi_file="selfhost/compiler.upi";
+upi_line=445;upi_file="selfhost/compiler.upi";
 upi_done=copyv(num(1));
 upi__set_done=1;
 }
 }
-upi_line=428;upi_file="selfhost/compiler.upi";
+upi_line=446;upi_file="selfhost/compiler.upi";
 return add(add(add(add(str("recordv("),(upi__set_count?upi_count:dyn_get("count"))),str(",(Value[]){")),(upi__set_pairs?upi_pairs:dyn_get("pairs"))),str("})"));
 }
-upi_line=429;upi_file="selfhost/compiler.upi";
+upi_line=447;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("parse")))){
-upi_line=430;upi_file="selfhost/compiler.upi";
+upi_line=448;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=431;upi_file="selfhost/compiler.upi";
+upi_line=449;upi_file="selfhost/compiler.upi";
 fn_expect_word(1,(Value[]){str("json")});
-upi_line=432;upi_file="selfhost/compiler.upi";
+upi_line=450;upi_file="selfhost/compiler.upi";
 return add(add(str("parse_json("),fn_parse_unary(0,NULL)),str(")"));
 }
-upi_line=433;upi_file="selfhost/compiler.upi";
-if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("json")))){
-upi_line=434;upi_file="selfhost/compiler.upi";
-upi_ignored=copyv(fn_next_tok(0,NULL));
-upi__set_ignored=1;
-upi_line=435;upi_file="selfhost/compiler.upi";
-fn_expect_word(1,(Value[]){str("of")});
-upi_line=436;upi_file="selfhost/compiler.upi";
-return add(add(str("json_of("),fn_parse_unary(0,NULL)),str(")"));
-}
-upi_line=437;upi_file="selfhost/compiler.upi";
-if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("field")))){
-upi_line=438;upi_file="selfhost/compiler.upi";
-upi_ignored=copyv(fn_next_tok(0,NULL));
-upi__set_ignored=1;
-upi_line=439;upi_file="selfhost/compiler.upi";
-upi_name=copyv(fn_parse_additive(0,NULL));
-upi__set_name=1;
-upi_line=440;upi_file="selfhost/compiler.upi";
-fn_expect_word(1,(Value[]){str("of")});
-upi_line=441;upi_file="selfhost/compiler.upi";
-return add(add(add(add(str("fieldv("),(upi__set_name?upi_name:dyn_get("name"))),str(",")),fn_parse_unary(0,NULL)),str(")"));
-}
-upi_line=442;upi_file="selfhost/compiler.upi";
-if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("fields")))){
-upi_line=443;upi_file="selfhost/compiler.upi";
-upi_ignored=copyv(fn_next_tok(0,NULL));
-upi__set_ignored=1;
-upi_line=444;upi_file="selfhost/compiler.upi";
-fn_expect_word(1,(Value[]){str("of")});
-upi_line=445;upi_file="selfhost/compiler.upi";
-return add(add(str("fieldsv("),fn_parse_unary(0,NULL)),str(")"));
-}
-upi_line=446;upi_file="selfhost/compiler.upi";
-if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("split")))){
-upi_line=447;upi_file="selfhost/compiler.upi";
-upi_ignored=copyv(fn_next_tok(0,NULL));
-upi__set_ignored=1;
-upi_line=448;upi_file="selfhost/compiler.upi";
-upi_inner=copyv(fn_parse_additive(0,NULL));
-upi__set_inner=1;
-upi_line=449;upi_file="selfhost/compiler.upi";
-fn_expect_word(1,(Value[]){str("by")});
-upi_line=450;upi_file="selfhost/compiler.upi";
-return add(add(add(add(str("splitv("),(upi__set_inner?upi_inner:dyn_get("inner"))),str(",")),fn_parse_unary(0,NULL)),str(")"));
-}
 upi_line=451;upi_file="selfhost/compiler.upi";
-if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("join")))){
+if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("json")))){
 upi_line=452;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
 upi_line=453;upi_file="selfhost/compiler.upi";
+fn_expect_word(1,(Value[]){str("of")});
+upi_line=454;upi_file="selfhost/compiler.upi";
+return add(add(str("json_of("),fn_parse_unary(0,NULL)),str(")"));
+}
+upi_line=455;upi_file="selfhost/compiler.upi";
+if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("field")))){
+upi_line=456;upi_file="selfhost/compiler.upi";
+upi_ignored=copyv(fn_next_tok(0,NULL));
+upi__set_ignored=1;
+upi_line=457;upi_file="selfhost/compiler.upi";
+upi_name=copyv(fn_parse_additive(0,NULL));
+upi__set_name=1;
+upi_line=458;upi_file="selfhost/compiler.upi";
+fn_expect_word(1,(Value[]){str("of")});
+upi_line=459;upi_file="selfhost/compiler.upi";
+return add(add(add(add(str("fieldv("),(upi__set_name?upi_name:dyn_get("name"))),str(",")),fn_parse_unary(0,NULL)),str(")"));
+}
+upi_line=460;upi_file="selfhost/compiler.upi";
+if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("fields")))){
+upi_line=461;upi_file="selfhost/compiler.upi";
+upi_ignored=copyv(fn_next_tok(0,NULL));
+upi__set_ignored=1;
+upi_line=462;upi_file="selfhost/compiler.upi";
+fn_expect_word(1,(Value[]){str("of")});
+upi_line=463;upi_file="selfhost/compiler.upi";
+return add(add(str("fieldsv("),fn_parse_unary(0,NULL)),str(")"));
+}
+upi_line=464;upi_file="selfhost/compiler.upi";
+if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("split")))){
+upi_line=465;upi_file="selfhost/compiler.upi";
+upi_ignored=copyv(fn_next_tok(0,NULL));
+upi__set_ignored=1;
+upi_line=466;upi_file="selfhost/compiler.upi";
 upi_inner=copyv(fn_parse_additive(0,NULL));
 upi__set_inner=1;
-upi_line=454;upi_file="selfhost/compiler.upi";
+upi_line=467;upi_file="selfhost/compiler.upi";
+fn_expect_word(1,(Value[]){str("by")});
+upi_line=468;upi_file="selfhost/compiler.upi";
+return add(add(add(add(str("splitv("),(upi__set_inner?upi_inner:dyn_get("inner"))),str(",")),fn_parse_unary(0,NULL)),str(")"));
+}
+upi_line=469;upi_file="selfhost/compiler.upi";
+if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("join")))){
+upi_line=470;upi_file="selfhost/compiler.upi";
+upi_ignored=copyv(fn_next_tok(0,NULL));
+upi__set_ignored=1;
+upi_line=471;upi_file="selfhost/compiler.upi";
+upi_inner=copyv(fn_parse_additive(0,NULL));
+upi__set_inner=1;
+upi_line=472;upi_file="selfhost/compiler.upi";
 fn_expect_word(1,(Value[]){str("with")});
-upi_line=455;upi_file="selfhost/compiler.upi";
+upi_line=473;upi_file="selfhost/compiler.upi";
 return add(add(add(add(str("joinv("),(upi__set_inner?upi_inner:dyn_get("inner"))),str(",")),fn_parse_unary(0,NULL)),str(")"));
 }
-upi_line=456;upi_file="selfhost/compiler.upi";
+upi_line=474;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("replace")))){
-upi_line=457;upi_file="selfhost/compiler.upi";
+upi_line=475;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=458;upi_file="selfhost/compiler.upi";
+upi_line=476;upi_file="selfhost/compiler.upi";
 upi_old=copyv(fn_parse_additive(0,NULL));
 upi__set_old=1;
-upi_line=459;upi_file="selfhost/compiler.upi";
+upi_line=477;upi_file="selfhost/compiler.upi";
 fn_expect_word(1,(Value[]){str("with")});
-upi_line=460;upi_file="selfhost/compiler.upi";
+upi_line=478;upi_file="selfhost/compiler.upi";
 upi_new=copyv(fn_parse_additive(0,NULL));
 upi__set_new=1;
-upi_line=461;upi_file="selfhost/compiler.upi";
+upi_line=479;upi_file="selfhost/compiler.upi";
 fn_expect_word(1,(Value[]){str("in")});
-upi_line=462;upi_file="selfhost/compiler.upi";
+upi_line=480;upi_file="selfhost/compiler.upi";
 return add(add(add(add(add(add(str("replacev("),(upi__set_old?upi_old:dyn_get("old"))),str(",")),(upi__set_new?upi_new:dyn_get("new"))),str(",")),fn_parse_unary(0,NULL)),str(")"));
 }
-upi_line=463;upi_file="selfhost/compiler.upi";
+upi_line=481;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("read")))){
-upi_line=464;upi_file="selfhost/compiler.upi";
+upi_line=482;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=465;upi_file="selfhost/compiler.upi";
+upi_line=483;upi_file="selfhost/compiler.upi";
 if(truthy(fn_peek_is_word(1,(Value[]){str("lines")}))){
-upi_line=466;upi_file="selfhost/compiler.upi";
+upi_line=484;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=467;upi_file="selfhost/compiler.upi";
+upi_line=485;upi_file="selfhost/compiler.upi";
 fn_expect_word(1,(Value[]){str("from")});
-upi_line=468;upi_file="selfhost/compiler.upi";
+upi_line=486;upi_file="selfhost/compiler.upi";
 fn_expect_word(1,(Value[]){str("file")});
-upi_line=469;upi_file="selfhost/compiler.upi";
+upi_line=487;upi_file="selfhost/compiler.upi";
 return add(add(str("read_linesv("),fn_parse_unary(0,NULL)),str(")"));
 }
-upi_line=470;upi_file="selfhost/compiler.upi";
+upi_line=488;upi_file="selfhost/compiler.upi";
 fn_expect_word(1,(Value[]){str("file")});
-upi_line=471;upi_file="selfhost/compiler.upi";
+upi_line=489;upi_file="selfhost/compiler.upi";
 return add(add(str("read_filev("),fn_parse_unary(0,NULL)),str(")"));
 }
-upi_line=472;upi_file="selfhost/compiler.upi";
+upi_line=490;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("file")))){
-upi_line=473;upi_file="selfhost/compiler.upi";
+upi_line=491;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=474;upi_file="selfhost/compiler.upi";
+upi_line=492;upi_file="selfhost/compiler.upi";
 upi_path=copyv(fn_parse_additive(0,NULL));
 upi__set_path=1;
-upi_line=475;upi_file="selfhost/compiler.upi";
+upi_line=493;upi_file="selfhost/compiler.upi";
 fn_expect_word(1,(Value[]){str("exists")});
-upi_line=476;upi_file="selfhost/compiler.upi";
+upi_line=494;upi_file="selfhost/compiler.upi";
 return add(add(str("file_existsv("),(upi__set_path?upi_path:dyn_get("path"))),str(")"));
 }
-upi_line=477;upi_file="selfhost/compiler.upi";
-if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("http")))){
-upi_line=478;upi_file="selfhost/compiler.upi";
-upi_ignored=copyv(fn_next_tok(0,NULL));
-upi__set_ignored=1;
-upi_line=479;upi_file="selfhost/compiler.upi";
-upi_uses_http=copyv(num(1));
-global_set("uses_http",upi_uses_http);
-upi_line=480;upi_file="selfhost/compiler.upi";
-upi_method=copyv(itemv(fn_next_tok(0,NULL),num(2)));
-upi__set_method=1;
-upi_line=481;upi_file="selfhost/compiler.upi";
-if(truthy((truthy(ne((upi__set_method?upi_method:dyn_get("method")),str("get")))?num(truthy(ne((upi__set_method?upi_method:dyn_get("method")),str("post")))):num(0)))){
-upi_line=482;upi_file="selfhost/compiler.upi";
-fn_fail(1,(Value[]){str("expected http get or http post")});
-}
-upi_line=483;upi_file="selfhost/compiler.upi";
-upi_is_json=copyv(num(0));
-upi__set_is_json=1;
-upi_line=484;upi_file="selfhost/compiler.upi";
-if(truthy((truthy(eq((upi__set_method?upi_method:dyn_get("method")),str("post")))?num(truthy(fn_peek_is_word(1,(Value[]){str("json")}))):num(0)))){
-upi_line=485;upi_file="selfhost/compiler.upi";
-upi_ignored=copyv(fn_next_tok(0,NULL));
-upi__set_ignored=1;
-upi_line=486;upi_file="selfhost/compiler.upi";
-upi_is_json=copyv(num(1));
-upi__set_is_json=1;
-}
-upi_line=487;upi_file="selfhost/compiler.upi";
-upi_url=copyv(fn_parse_unary(0,NULL));
-upi__set_url=1;
-upi_line=488;upi_file="selfhost/compiler.upi";
-upi_body=copyv(str("nothingv()"));
-upi__set_body=1;
-upi_line=489;upi_file="selfhost/compiler.upi";
-upi_has_body=copyv(num(0));
-upi__set_has_body=1;
-upi_line=490;upi_file="selfhost/compiler.upi";
-upi_hdrs=copyv(str("nothingv()"));
-upi__set_hdrs=1;
-upi_line=491;upi_file="selfhost/compiler.upi";
-if(truthy(eq((upi__set_method?upi_method:dyn_get("method")),str("post")))){
-upi_line=492;upi_file="selfhost/compiler.upi";
-fn_expect_word(1,(Value[]){str("with")});
-upi_line=493;upi_file="selfhost/compiler.upi";
-upi_body=copyv(fn_parse_additive(0,NULL));
-upi__set_body=1;
-upi_line=494;upi_file="selfhost/compiler.upi";
-upi_has_body=copyv(num(1));
-upi__set_has_body=1;
 upi_line=495;upi_file="selfhost/compiler.upi";
-if(truthy((truthy(fn_peek_is_word(1,(Value[]){str("and")}))?num(truthy(fn_peek2_is_word(1,(Value[]){str("headers")}))):num(0)))){
+if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("http")))){
 upi_line=496;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
 upi_line=497;upi_file="selfhost/compiler.upi";
+upi_uses_http=copyv(num(1));
+global_set("uses_http",upi_uses_http);
+upi_line=498;upi_file="selfhost/compiler.upi";
+upi_method=copyv(itemv(fn_next_tok(0,NULL),num(2)));
+upi__set_method=1;
+upi_line=499;upi_file="selfhost/compiler.upi";
+if(truthy((truthy(ne((upi__set_method?upi_method:dyn_get("method")),str("get")))?num(truthy(ne((upi__set_method?upi_method:dyn_get("method")),str("post")))):num(0)))){
+upi_line=500;upi_file="selfhost/compiler.upi";
+fn_fail(1,(Value[]){str("expected http get or http post")});
+}
+upi_line=501;upi_file="selfhost/compiler.upi";
+upi_is_json=copyv(num(0));
+upi__set_is_json=1;
+upi_line=502;upi_file="selfhost/compiler.upi";
+if(truthy((truthy(eq((upi__set_method?upi_method:dyn_get("method")),str("post")))?num(truthy(fn_peek_is_word(1,(Value[]){str("json")}))):num(0)))){
+upi_line=503;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=498;upi_file="selfhost/compiler.upi";
+upi_line=504;upi_file="selfhost/compiler.upi";
+upi_is_json=copyv(num(1));
+upi__set_is_json=1;
+}
+upi_line=505;upi_file="selfhost/compiler.upi";
+upi_url=copyv(fn_parse_unary(0,NULL));
+upi__set_url=1;
+upi_line=506;upi_file="selfhost/compiler.upi";
+upi_body=copyv(str("nothingv()"));
+upi__set_body=1;
+upi_line=507;upi_file="selfhost/compiler.upi";
+upi_has_body=copyv(num(0));
+upi__set_has_body=1;
+upi_line=508;upi_file="selfhost/compiler.upi";
+upi_hdrs=copyv(str("nothingv()"));
+upi__set_hdrs=1;
+upi_line=509;upi_file="selfhost/compiler.upi";
+if(truthy(eq((upi__set_method?upi_method:dyn_get("method")),str("post")))){
+upi_line=510;upi_file="selfhost/compiler.upi";
+fn_expect_word(1,(Value[]){str("with")});
+upi_line=511;upi_file="selfhost/compiler.upi";
+upi_body=copyv(fn_parse_additive(0,NULL));
+upi__set_body=1;
+upi_line=512;upi_file="selfhost/compiler.upi";
+upi_has_body=copyv(num(1));
+upi__set_has_body=1;
+upi_line=513;upi_file="selfhost/compiler.upi";
+if(truthy((truthy(fn_peek_is_word(1,(Value[]){str("and")}))?num(truthy(fn_peek2_is_word(1,(Value[]){str("headers")}))):num(0)))){
+upi_line=514;upi_file="selfhost/compiler.upi";
+upi_ignored=copyv(fn_next_tok(0,NULL));
+upi__set_ignored=1;
+upi_line=515;upi_file="selfhost/compiler.upi";
+upi_ignored=copyv(fn_next_tok(0,NULL));
+upi__set_ignored=1;
+upi_line=516;upi_file="selfhost/compiler.upi";
 upi_hdrs=copyv(fn_parse_unary(0,NULL));
 upi__set_hdrs=1;
 }
 }
 else{
-upi_line=500;upi_file="selfhost/compiler.upi";
-if(truthy((truthy(fn_peek_is_word(1,(Value[]){str("with")}))?num(truthy(fn_peek2_is_word(1,(Value[]){str("headers")}))):num(0)))){
-upi_line=501;upi_file="selfhost/compiler.upi";
-upi_ignored=copyv(fn_next_tok(0,NULL));
-upi__set_ignored=1;
-upi_line=502;upi_file="selfhost/compiler.upi";
-upi_ignored=copyv(fn_next_tok(0,NULL));
-upi__set_ignored=1;
-upi_line=503;upi_file="selfhost/compiler.upi";
-upi_hdrs=copyv(fn_parse_unary(0,NULL));
-upi__set_hdrs=1;
-}
-}
-upi_line=504;upi_file="selfhost/compiler.upi";
-if(truthy(eq((upi__set_method?upi_method:dyn_get("method")),str("get")))){
-upi_line=505;upi_file="selfhost/compiler.upi";
-return add(add(add(add(add(add(add(add(add(add(str("httpv(\"GET\","),(upi__set_url?upi_url:dyn_get("url"))),str(",")),(upi__set_body?upi_body:dyn_get("body"))),str(",")),(upi__set_has_body?upi_has_body:dyn_get("has_body"))),str(",")),(upi__set_is_json?upi_is_json:dyn_get("is_json"))),str(",")),(upi__set_hdrs?upi_hdrs:dyn_get("hdrs"))),str(")"));
-}
-upi_line=506;upi_file="selfhost/compiler.upi";
-return add(add(add(add(add(add(add(add(add(add(str("httpv(\"POST\","),(upi__set_url?upi_url:dyn_get("url"))),str(",")),(upi__set_body?upi_body:dyn_get("body"))),str(",")),(upi__set_has_body?upi_has_body:dyn_get("has_body"))),str(",")),(upi__set_is_json?upi_is_json:dyn_get("is_json"))),str(",")),(upi__set_hdrs?upi_hdrs:dyn_get("hdrs"))),str(")"));
-}
-upi_line=507;upi_file="selfhost/compiler.upi";
-if(truthy((truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("date")))?num(truthy(fn_peek2_is_word(1,(Value[]){str("of")}))):num(0)))){
-upi_line=508;upi_file="selfhost/compiler.upi";
-upi_ignored=copyv(fn_next_tok(0,NULL));
-upi__set_ignored=1;
-upi_line=509;upi_file="selfhost/compiler.upi";
-upi_ignored=copyv(fn_next_tok(0,NULL));
-upi__set_ignored=1;
-upi_line=510;upi_file="selfhost/compiler.upi";
-return add(add(str("date_ofv("),fn_parse_unary(0,NULL)),str(")"));
-}
-upi_line=511;upi_file="selfhost/compiler.upi";
-if(truthy((truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("time")))?num(truthy(fn_peek2_is_word(1,(Value[]){str("of")}))):num(0)))){
-upi_line=512;upi_file="selfhost/compiler.upi";
-upi_ignored=copyv(fn_next_tok(0,NULL));
-upi__set_ignored=1;
-upi_line=513;upi_file="selfhost/compiler.upi";
-upi_ignored=copyv(fn_next_tok(0,NULL));
-upi__set_ignored=1;
-upi_line=514;upi_file="selfhost/compiler.upi";
-return add(add(str("time_ofv("),fn_parse_unary(0,NULL)),str(")"));
-}
-upi_line=515;upi_file="selfhost/compiler.upi";
-if(truthy((truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("date")))?num(truthy((truthy(eq(fn_peek2_kind(0,NULL),str("str")))?num(1):num(truthy(eq(fn_peek2_text(0,NULL),str("("))))))):num(0)))){
-upi_line=516;upi_file="selfhost/compiler.upi";
-upi_ignored=copyv(fn_next_tok(0,NULL));
-upi__set_ignored=1;
-upi_line=517;upi_file="selfhost/compiler.upi";
-return add(add(str("datev("),fn_parse_unary(0,NULL)),str(")"));
-}
 upi_line=518;upi_file="selfhost/compiler.upi";
-if(truthy((truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("moment")))?num(truthy(fn_peek2_is_word(1,(Value[]){str("at")}))):num(0)))){
+if(truthy((truthy(fn_peek_is_word(1,(Value[]){str("with")}))?num(truthy(fn_peek2_is_word(1,(Value[]){str("headers")}))):num(0)))){
 upi_line=519;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
@@ -1675,409 +1675,446 @@ upi_line=520;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
 upi_line=521;upi_file="selfhost/compiler.upi";
-fn_expect_word(1,(Value[]){str("timestamp")});
-upi_line=522;upi_file="selfhost/compiler.upi";
-return add(add(str("moment_atv("),fn_parse_unary(0,NULL)),str(")"));
+upi_hdrs=copyv(fn_parse_unary(0,NULL));
+upi__set_hdrs=1;
 }
+}
+upi_line=522;upi_file="selfhost/compiler.upi";
+if(truthy(eq((upi__set_method?upi_method:dyn_get("method")),str("get")))){
 upi_line=523;upi_file="selfhost/compiler.upi";
-if(truthy((truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("moment")))?num(truthy((truthy(eq(fn_peek2_kind(0,NULL),str("str")))?num(1):num(truthy(eq(fn_peek2_text(0,NULL),str("("))))))):num(0)))){
+return add(add(add(add(add(add(add(add(add(add(str("httpv(\"GET\","),(upi__set_url?upi_url:dyn_get("url"))),str(",")),(upi__set_body?upi_body:dyn_get("body"))),str(",")),(upi__set_has_body?upi_has_body:dyn_get("has_body"))),str(",")),(upi__set_is_json?upi_is_json:dyn_get("is_json"))),str(",")),(upi__set_hdrs?upi_hdrs:dyn_get("hdrs"))),str(")"));
+}
 upi_line=524;upi_file="selfhost/compiler.upi";
+return add(add(add(add(add(add(add(add(add(add(str("httpv(\"POST\","),(upi__set_url?upi_url:dyn_get("url"))),str(",")),(upi__set_body?upi_body:dyn_get("body"))),str(",")),(upi__set_has_body?upi_has_body:dyn_get("has_body"))),str(",")),(upi__set_is_json?upi_is_json:dyn_get("is_json"))),str(",")),(upi__set_hdrs?upi_hdrs:dyn_get("hdrs"))),str(")"));
+}
+upi_line=525;upi_file="selfhost/compiler.upi";
+if(truthy((truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("date")))?num(truthy(fn_peek2_is_word(1,(Value[]){str("of")}))):num(0)))){
+upi_line=526;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=525;upi_file="selfhost/compiler.upi";
-return add(add(str("momentv("),fn_parse_unary(0,NULL)),str(")"));
-}
-upi_line=526;upi_file="selfhost/compiler.upi";
-if(truthy((truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("weekday")))?num(truthy(fn_peek2_is_word(1,(Value[]){str("of")}))):num(0)))){
 upi_line=527;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
 upi_line=528;upi_file="selfhost/compiler.upi";
+return add(add(str("date_ofv("),fn_parse_unary(0,NULL)),str(")"));
+}
+upi_line=529;upi_file="selfhost/compiler.upi";
+if(truthy((truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("time")))?num(truthy(fn_peek2_is_word(1,(Value[]){str("of")}))):num(0)))){
+upi_line=530;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=529;upi_file="selfhost/compiler.upi";
-return add(add(str("weekdayv("),fn_parse_unary(0,NULL)),str(")"));
-}
-upi_line=530;upi_file="selfhost/compiler.upi";
-if(truthy((truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("month")))?num(truthy(fn_peek2_is_word(1,(Value[]){str("name")}))):num(0)))){
 upi_line=531;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
 upi_line=532;upi_file="selfhost/compiler.upi";
-upi_ignored=copyv(fn_next_tok(0,NULL));
-upi__set_ignored=1;
-upi_line=533;upi_file="selfhost/compiler.upi";
-fn_expect_word(1,(Value[]){str("of")});
-upi_line=534;upi_file="selfhost/compiler.upi";
-return add(add(str("month_namev("),fn_parse_unary(0,NULL)),str(")"));
+return add(add(str("time_ofv("),fn_parse_unary(0,NULL)),str(")"));
 }
-upi_line=535;upi_file="selfhost/compiler.upi";
-if(truthy((truthy((truthy((truthy((truthy((truthy((truthy((truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("year")))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("month"))))))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("day"))))))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("hour"))))))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("minute"))))))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("second"))))))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("timestamp"))))))?num(truthy(fn_peek2_is_word(1,(Value[]){str("of")}))):num(0)))){
-upi_line=536;upi_file="selfhost/compiler.upi";
+upi_line=533;upi_file="selfhost/compiler.upi";
+if(truthy((truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("date")))?num(truthy((truthy(eq(fn_peek2_kind(0,NULL),str("str")))?num(1):num(truthy(eq(fn_peek2_text(0,NULL),str("("))))))):num(0)))){
+upi_line=534;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
+upi_line=535;upi_file="selfhost/compiler.upi";
+return add(add(str("datev("),fn_parse_unary(0,NULL)),str(")"));
+}
+upi_line=536;upi_file="selfhost/compiler.upi";
+if(truthy((truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("moment")))?num(truthy(fn_peek2_is_word(1,(Value[]){str("at")}))):num(0)))){
 upi_line=537;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
 upi_line=538;upi_file="selfhost/compiler.upi";
-upi_inner=copyv(fn_parse_unary(0,NULL));
-upi__set_inner=1;
-upi_line=539;upi_file="selfhost/compiler.upi";
-if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("year")))){
-upi_line=540;upi_file="selfhost/compiler.upi";
-return add(add(str("yearv("),(upi__set_inner?upi_inner:dyn_get("inner"))),str(")"));
-}
-upi_line=541;upi_file="selfhost/compiler.upi";
-if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("month")))){
-upi_line=542;upi_file="selfhost/compiler.upi";
-return add(add(str("monthv("),(upi__set_inner?upi_inner:dyn_get("inner"))),str(")"));
-}
-upi_line=543;upi_file="selfhost/compiler.upi";
-if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("day")))){
-upi_line=544;upi_file="selfhost/compiler.upi";
-return add(add(str("dayv("),(upi__set_inner?upi_inner:dyn_get("inner"))),str(")"));
-}
-upi_line=545;upi_file="selfhost/compiler.upi";
-if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("hour")))){
-upi_line=546;upi_file="selfhost/compiler.upi";
-return add(add(str("hourv("),(upi__set_inner?upi_inner:dyn_get("inner"))),str(")"));
-}
-upi_line=547;upi_file="selfhost/compiler.upi";
-if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("minute")))){
-upi_line=548;upi_file="selfhost/compiler.upi";
-return add(add(str("minutev("),(upi__set_inner?upi_inner:dyn_get("inner"))),str(")"));
-}
-upi_line=549;upi_file="selfhost/compiler.upi";
-if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("second")))){
-upi_line=550;upi_file="selfhost/compiler.upi";
-return add(add(str("secondv("),(upi__set_inner?upi_inner:dyn_get("inner"))),str(")"));
-}
-upi_line=551;upi_file="selfhost/compiler.upi";
-return add(add(str("timestampv("),(upi__set_inner?upi_inner:dyn_get("inner"))),str(")"));
-}
-upi_line=552;upi_file="selfhost/compiler.upi";
-if(truthy((truthy((truthy((truthy((truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("days")))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("hours"))))))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("minutes"))))))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("seconds"))))))?num(truthy(fn_peek2_is_word(1,(Value[]){str("between")}))):num(0)))){
-upi_line=553;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
+upi_line=539;upi_file="selfhost/compiler.upi";
+fn_expect_word(1,(Value[]){str("timestamp")});
+upi_line=540;upi_file="selfhost/compiler.upi";
+return add(add(str("moment_atv("),fn_parse_unary(0,NULL)),str(")"));
+}
+upi_line=541;upi_file="selfhost/compiler.upi";
+if(truthy((truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("moment")))?num(truthy((truthy(eq(fn_peek2_kind(0,NULL),str("str")))?num(1):num(truthy(eq(fn_peek2_text(0,NULL),str("("))))))):num(0)))){
+upi_line=542;upi_file="selfhost/compiler.upi";
+upi_ignored=copyv(fn_next_tok(0,NULL));
+upi__set_ignored=1;
+upi_line=543;upi_file="selfhost/compiler.upi";
+return add(add(str("momentv("),fn_parse_unary(0,NULL)),str(")"));
+}
+upi_line=544;upi_file="selfhost/compiler.upi";
+if(truthy((truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("weekday")))?num(truthy(fn_peek2_is_word(1,(Value[]){str("of")}))):num(0)))){
+upi_line=545;upi_file="selfhost/compiler.upi";
+upi_ignored=copyv(fn_next_tok(0,NULL));
+upi__set_ignored=1;
+upi_line=546;upi_file="selfhost/compiler.upi";
+upi_ignored=copyv(fn_next_tok(0,NULL));
+upi__set_ignored=1;
+upi_line=547;upi_file="selfhost/compiler.upi";
+return add(add(str("weekdayv("),fn_parse_unary(0,NULL)),str(")"));
+}
+upi_line=548;upi_file="selfhost/compiler.upi";
+if(truthy((truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("month")))?num(truthy(fn_peek2_is_word(1,(Value[]){str("name")}))):num(0)))){
+upi_line=549;upi_file="selfhost/compiler.upi";
+upi_ignored=copyv(fn_next_tok(0,NULL));
+upi__set_ignored=1;
+upi_line=550;upi_file="selfhost/compiler.upi";
+upi_ignored=copyv(fn_next_tok(0,NULL));
+upi__set_ignored=1;
+upi_line=551;upi_file="selfhost/compiler.upi";
+fn_expect_word(1,(Value[]){str("of")});
+upi_line=552;upi_file="selfhost/compiler.upi";
+return add(add(str("month_namev("),fn_parse_unary(0,NULL)),str(")"));
+}
+upi_line=553;upi_file="selfhost/compiler.upi";
+if(truthy((truthy((truthy((truthy((truthy((truthy((truthy((truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("year")))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("month"))))))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("day"))))))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("hour"))))))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("minute"))))))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("second"))))))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("timestamp"))))))?num(truthy(fn_peek2_is_word(1,(Value[]){str("of")}))):num(0)))){
 upi_line=554;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
 upi_line=555;upi_file="selfhost/compiler.upi";
+upi_ignored=copyv(fn_next_tok(0,NULL));
+upi__set_ignored=1;
+upi_line=556;upi_file="selfhost/compiler.upi";
+upi_inner=copyv(fn_parse_unary(0,NULL));
+upi__set_inner=1;
+upi_line=557;upi_file="selfhost/compiler.upi";
+if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("year")))){
+upi_line=558;upi_file="selfhost/compiler.upi";
+return add(add(str("yearv("),(upi__set_inner?upi_inner:dyn_get("inner"))),str(")"));
+}
+upi_line=559;upi_file="selfhost/compiler.upi";
+if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("month")))){
+upi_line=560;upi_file="selfhost/compiler.upi";
+return add(add(str("monthv("),(upi__set_inner?upi_inner:dyn_get("inner"))),str(")"));
+}
+upi_line=561;upi_file="selfhost/compiler.upi";
+if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("day")))){
+upi_line=562;upi_file="selfhost/compiler.upi";
+return add(add(str("dayv("),(upi__set_inner?upi_inner:dyn_get("inner"))),str(")"));
+}
+upi_line=563;upi_file="selfhost/compiler.upi";
+if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("hour")))){
+upi_line=564;upi_file="selfhost/compiler.upi";
+return add(add(str("hourv("),(upi__set_inner?upi_inner:dyn_get("inner"))),str(")"));
+}
+upi_line=565;upi_file="selfhost/compiler.upi";
+if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("minute")))){
+upi_line=566;upi_file="selfhost/compiler.upi";
+return add(add(str("minutev("),(upi__set_inner?upi_inner:dyn_get("inner"))),str(")"));
+}
+upi_line=567;upi_file="selfhost/compiler.upi";
+if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("second")))){
+upi_line=568;upi_file="selfhost/compiler.upi";
+return add(add(str("secondv("),(upi__set_inner?upi_inner:dyn_get("inner"))),str(")"));
+}
+upi_line=569;upi_file="selfhost/compiler.upi";
+return add(add(str("timestampv("),(upi__set_inner?upi_inner:dyn_get("inner"))),str(")"));
+}
+upi_line=570;upi_file="selfhost/compiler.upi";
+if(truthy((truthy((truthy((truthy((truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("days")))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("hours"))))))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("minutes"))))))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("seconds"))))))?num(truthy(fn_peek2_is_word(1,(Value[]){str("between")}))):num(0)))){
+upi_line=571;upi_file="selfhost/compiler.upi";
+upi_ignored=copyv(fn_next_tok(0,NULL));
+upi__set_ignored=1;
+upi_line=572;upi_file="selfhost/compiler.upi";
+upi_ignored=copyv(fn_next_tok(0,NULL));
+upi__set_ignored=1;
+upi_line=573;upi_file="selfhost/compiler.upi";
 upi_startv=copyv(fn_parse_additive(0,NULL));
 upi__set_startv=1;
-upi_line=556;upi_file="selfhost/compiler.upi";
+upi_line=574;upi_file="selfhost/compiler.upi";
 fn_expect_word(1,(Value[]){str("and")});
-upi_line=557;upi_file="selfhost/compiler.upi";
+upi_line=575;upi_file="selfhost/compiler.upi";
 upi_endv=copyv(fn_parse_additive(0,NULL));
 upi__set_endv=1;
-upi_line=558;upi_file="selfhost/compiler.upi";
+upi_line=576;upi_file="selfhost/compiler.upi";
 upi_unit=copyv(num(1));
 upi__set_unit=1;
-upi_line=559;upi_file="selfhost/compiler.upi";
+upi_line=577;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("minutes")))){
-upi_line=560;upi_file="selfhost/compiler.upi";
+upi_line=578;upi_file="selfhost/compiler.upi";
 upi_unit=copyv(num(60));
 upi__set_unit=1;
 }
-upi_line=561;upi_file="selfhost/compiler.upi";
+upi_line=579;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("hours")))){
-upi_line=562;upi_file="selfhost/compiler.upi";
+upi_line=580;upi_file="selfhost/compiler.upi";
 upi_unit=copyv(num(3600));
 upi__set_unit=1;
 }
-upi_line=563;upi_file="selfhost/compiler.upi";
+upi_line=581;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("days")))){
-upi_line=564;upi_file="selfhost/compiler.upi";
+upi_line=582;upi_file="selfhost/compiler.upi";
 upi_unit=copyv(num(86400));
 upi__set_unit=1;
 }
-upi_line=565;upi_file="selfhost/compiler.upi";
+upi_line=583;upi_file="selfhost/compiler.upi";
 return add(add(add(add(add(add(str("betweenv("),(upi__set_startv?upi_startv:dyn_get("startv"))),str(",")),(upi__set_endv?upi_endv:dyn_get("endv"))),str(",")),(upi__set_unit?upi_unit:dyn_get("unit"))),str(")"));
 }
-upi_line=566;upi_file="selfhost/compiler.upi";
+upi_line=584;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("substring")))?num(truthy(fn_peek2_is_word(1,(Value[]){str("of")}))):num(0)))){
-upi_line=567;upi_file="selfhost/compiler.upi";
+upi_line=585;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=568;upi_file="selfhost/compiler.upi";
+upi_line=586;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=569;upi_file="selfhost/compiler.upi";
+upi_line=587;upi_file="selfhost/compiler.upi";
 upi_inner=copyv(fn_parse_unary(0,NULL));
 upi__set_inner=1;
-upi_line=570;upi_file="selfhost/compiler.upi";
+upi_line=588;upi_file="selfhost/compiler.upi";
 fn_expect_word(1,(Value[]){str("from")});
-upi_line=571;upi_file="selfhost/compiler.upi";
+upi_line=589;upi_file="selfhost/compiler.upi";
 upi_fromv=copyv(fn_parse_additive(0,NULL));
 upi__set_fromv=1;
-upi_line=572;upi_file="selfhost/compiler.upi";
+upi_line=590;upi_file="selfhost/compiler.upi";
 fn_expect_word(1,(Value[]){str("to")});
-upi_line=573;upi_file="selfhost/compiler.upi";
+upi_line=591;upi_file="selfhost/compiler.upi";
 return add(add(add(add(add(add(str("substringv("),(upi__set_inner?upi_inner:dyn_get("inner"))),str(",")),(upi__set_fromv?upi_fromv:dyn_get("fromv"))),str(",")),fn_parse_additive(0,NULL)),str(")"));
 }
-upi_line=574;upi_file="selfhost/compiler.upi";
+upi_line=592;upi_file="selfhost/compiler.upi";
 if(truthy((truthy((truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("number")))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("text"))))))?num(truthy(fn_peek2_is_word(1,(Value[]){str("of")}))):num(0)))){
-upi_line=575;upi_file="selfhost/compiler.upi";
+upi_line=593;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=576;upi_file="selfhost/compiler.upi";
+upi_line=594;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=577;upi_file="selfhost/compiler.upi";
+upi_line=595;upi_file="selfhost/compiler.upi";
 upi_inner=copyv(fn_parse_unary(0,NULL));
 upi__set_inner=1;
-upi_line=578;upi_file="selfhost/compiler.upi";
+upi_line=596;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("number")))){
-upi_line=579;upi_file="selfhost/compiler.upi";
+upi_line=597;upi_file="selfhost/compiler.upi";
 return add(add(str("number_ofv("),(upi__set_inner?upi_inner:dyn_get("inner"))),str(")"));
 }
-upi_line=580;upi_file="selfhost/compiler.upi";
+upi_line=598;upi_file="selfhost/compiler.upi";
 return add(add(str("text_ofv("),(upi__set_inner?upi_inner:dyn_get("inner"))),str(")"));
 }
-upi_line=581;upi_file="selfhost/compiler.upi";
-if(truthy((truthy((truthy((truthy((truthy((truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("length")))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("uppercase"))))))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("lowercase"))))))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("trim"))))))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("first"))))))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("last"))))))){
-upi_line=582;upi_file="selfhost/compiler.upi";
-upi_ignored=copyv(fn_next_tok(0,NULL));
-upi__set_ignored=1;
-upi_line=583;upi_file="selfhost/compiler.upi";
-if(truthy(fn_peek_is_word(1,(Value[]){str("of")}))){
-upi_line=584;upi_file="selfhost/compiler.upi";
-upi_ignored=copyv(fn_next_tok(0,NULL));
-upi__set_ignored=1;
-}
-upi_line=585;upi_file="selfhost/compiler.upi";
-upi_inner=copyv(fn_parse_unary(0,NULL));
-upi__set_inner=1;
-upi_line=586;upi_file="selfhost/compiler.upi";
-if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("length")))){
-upi_line=587;upi_file="selfhost/compiler.upi";
-return add(add(str("lengthv("),(upi__set_inner?upi_inner:dyn_get("inner"))),str(")"));
-}
-upi_line=588;upi_file="selfhost/compiler.upi";
-if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("uppercase")))){
-upi_line=589;upi_file="selfhost/compiler.upi";
-return add(add(str("upper("),(upi__set_inner?upi_inner:dyn_get("inner"))),str(")"));
-}
-upi_line=590;upi_file="selfhost/compiler.upi";
-if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("lowercase")))){
-upi_line=591;upi_file="selfhost/compiler.upi";
-return add(add(str("lower("),(upi__set_inner?upi_inner:dyn_get("inner"))),str(")"));
-}
-upi_line=592;upi_file="selfhost/compiler.upi";
-if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("trim")))){
-upi_line=593;upi_file="selfhost/compiler.upi";
-return add(add(str("trimv("),(upi__set_inner?upi_inner:dyn_get("inner"))),str(")"));
-}
-upi_line=594;upi_file="selfhost/compiler.upi";
-if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("first")))){
-upi_line=595;upi_file="selfhost/compiler.upi";
-return add(add(str("firstv("),(upi__set_inner?upi_inner:dyn_get("inner"))),str(")"));
-}
-upi_line=596;upi_file="selfhost/compiler.upi";
-return add(add(str("lastv("),(upi__set_inner?upi_inner:dyn_get("inner"))),str(")"));
-}
-upi_line=597;upi_file="selfhost/compiler.upi";
-if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("item")))){
-upi_line=598;upi_file="selfhost/compiler.upi";
-upi_ignored=copyv(fn_next_tok(0,NULL));
-upi__set_ignored=1;
 upi_line=599;upi_file="selfhost/compiler.upi";
-upi_index=copyv(fn_parse_additive(0,NULL));
-upi__set_index=1;
+if(truthy((truthy((truthy((truthy((truthy((truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("length")))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("uppercase"))))))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("lowercase"))))))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("trim"))))))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("first"))))))?num(1):num(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("last"))))))){
 upi_line=600;upi_file="selfhost/compiler.upi";
-fn_expect_word(1,(Value[]){str("of")});
+upi_ignored=copyv(fn_next_tok(0,NULL));
+upi__set_ignored=1;
 upi_line=601;upi_file="selfhost/compiler.upi";
-upi_inner=copyv(fn_parse_unary(0,NULL));
-upi__set_inner=1;
+if(truthy(fn_peek_is_word(1,(Value[]){str("of")}))){
 upi_line=602;upi_file="selfhost/compiler.upi";
-return add(add(add(add(str("itemv("),(upi__set_inner?upi_inner:dyn_get("inner"))),str(",")),(upi__set_index?upi_index:dyn_get("index"))),str(")"));
+upi_ignored=copyv(fn_next_tok(0,NULL));
+upi__set_ignored=1;
 }
 upi_line=603;upi_file="selfhost/compiler.upi";
-if(truthy(contains(dyn_get("funcs"),(upi__set_text?upi_text:dyn_get("text"))))){
+upi_inner=copyv(fn_parse_unary(0,NULL));
+upi__set_inner=1;
 upi_line=604;upi_file="selfhost/compiler.upi";
-upi_ignored=copyv(fn_next_tok(0,NULL));
-upi__set_ignored=1;
+if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("length")))){
 upi_line=605;upi_file="selfhost/compiler.upi";
-upi_encoded=copyv(fieldv((upi__set_text?upi_text:dyn_get("text")),dyn_get("funcs")));
-upi__set_encoded=1;
+return add(add(str("lengthv("),(upi__set_inner?upi_inner:dyn_get("inner"))),str(")"));
+}
 upi_line=606;upi_file="selfhost/compiler.upi";
-upi_fixed=copyv(modv((upi__set_encoded?upi_encoded:dyn_get("encoded")),num(100)));
-upi__set_fixed=1;
+if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("uppercase")))){
 upi_line=607;upi_file="selfhost/compiler.upi";
-upi_is_many=copyv(num(0));
-upi__set_is_many=1;
+return add(add(str("upper("),(upi__set_inner?upi_inner:dyn_get("inner"))),str(")"));
+}
 upi_line=608;upi_file="selfhost/compiler.upi";
-if(truthy(ge((upi__set_encoded?upi_encoded:dyn_get("encoded")),num(100)))){
+if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("lowercase")))){
 upi_line=609;upi_file="selfhost/compiler.upi";
-upi_is_many=copyv(num(1));
-upi__set_is_many=1;
+return add(add(str("lower("),(upi__set_inner?upi_inner:dyn_get("inner"))),str(")"));
 }
 upi_line=610;upi_file="selfhost/compiler.upi";
-upi_args=copyv(listv(0,NULL));
-upi__set_args=1;
+if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("trim")))){
 upi_line=611;upi_file="selfhost/compiler.upi";
-if(truthy(fn_peek_is_op(1,(Value[]){str("(")}))){
+return add(add(str("trimv("),(upi__set_inner?upi_inner:dyn_get("inner"))),str(")"));
+}
 upi_line=612;upi_file="selfhost/compiler.upi";
-upi_ignored=copyv(fn_next_tok(0,NULL));
-upi__set_ignored=1;
+if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("first")))){
 upi_line=613;upi_file="selfhost/compiler.upi";
-if(truthy(eq(fn_peek_is_op(1,(Value[]){str(")")}),num(0)))){
+return add(add(str("firstv("),(upi__set_inner?upi_inner:dyn_get("inner"))),str(")"));
+}
 upi_line=614;upi_file="selfhost/compiler.upi";
-if(!upi__set_args){upi_args=copyv(dyn_get("args"));upi__set_args=1;}
-upi_args=add_to(upi_args,fn_parse_expr(0,NULL));
-upi__set_args=1;
+return add(add(str("lastv("),(upi__set_inner?upi_inner:dyn_get("inner"))),str(")"));
+}
 upi_line=615;upi_file="selfhost/compiler.upi";
-while(truthy(fn_peek_is_op(1,(Value[]){str(",")}))){
+if(truthy(eq((upi__set_text?upi_text:dyn_get("text")),str("item")))){
 upi_line=616;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
 upi_line=617;upi_file="selfhost/compiler.upi";
+upi_index=copyv(fn_parse_additive(0,NULL));
+upi__set_index=1;
+upi_line=618;upi_file="selfhost/compiler.upi";
+fn_expect_word(1,(Value[]){str("of")});
+upi_line=619;upi_file="selfhost/compiler.upi";
+upi_inner=copyv(fn_parse_unary(0,NULL));
+upi__set_inner=1;
+upi_line=620;upi_file="selfhost/compiler.upi";
+return add(add(add(add(str("itemv("),(upi__set_inner?upi_inner:dyn_get("inner"))),str(",")),(upi__set_index?upi_index:dyn_get("index"))),str(")"));
+}
+upi_line=621;upi_file="selfhost/compiler.upi";
+if(truthy(contains(dyn_get("funcs"),(upi__set_text?upi_text:dyn_get("text"))))){
+upi_line=622;upi_file="selfhost/compiler.upi";
+upi_ignored=copyv(fn_next_tok(0,NULL));
+upi__set_ignored=1;
+upi_line=623;upi_file="selfhost/compiler.upi";
+upi_encoded=copyv(fieldv((upi__set_text?upi_text:dyn_get("text")),dyn_get("funcs")));
+upi__set_encoded=1;
+upi_line=624;upi_file="selfhost/compiler.upi";
+upi_fixed=copyv(modv((upi__set_encoded?upi_encoded:dyn_get("encoded")),num(100)));
+upi__set_fixed=1;
+upi_line=625;upi_file="selfhost/compiler.upi";
+upi_is_many=copyv(num(0));
+upi__set_is_many=1;
+upi_line=626;upi_file="selfhost/compiler.upi";
+if(truthy(ge((upi__set_encoded?upi_encoded:dyn_get("encoded")),num(100)))){
+upi_line=627;upi_file="selfhost/compiler.upi";
+upi_is_many=copyv(num(1));
+upi__set_is_many=1;
+}
+upi_line=628;upi_file="selfhost/compiler.upi";
+upi_args=copyv(listv(0,NULL));
+upi__set_args=1;
+upi_line=629;upi_file="selfhost/compiler.upi";
+if(truthy(fn_peek_is_op(1,(Value[]){str("(")}))){
+upi_line=630;upi_file="selfhost/compiler.upi";
+upi_ignored=copyv(fn_next_tok(0,NULL));
+upi__set_ignored=1;
+upi_line=631;upi_file="selfhost/compiler.upi";
+if(truthy(eq(fn_peek_is_op(1,(Value[]){str(")")}),num(0)))){
+upi_line=632;upi_file="selfhost/compiler.upi";
+if(!upi__set_args){upi_args=copyv(dyn_get("args"));upi__set_args=1;}
+upi_args=add_to(upi_args,fn_parse_expr(0,NULL));
+upi__set_args=1;
+upi_line=633;upi_file="selfhost/compiler.upi";
+while(truthy(fn_peek_is_op(1,(Value[]){str(",")}))){
+upi_line=634;upi_file="selfhost/compiler.upi";
+upi_ignored=copyv(fn_next_tok(0,NULL));
+upi__set_ignored=1;
+upi_line=635;upi_file="selfhost/compiler.upi";
 if(!upi__set_args){upi_args=copyv(dyn_get("args"));upi__set_args=1;}
 upi_args=add_to(upi_args,fn_parse_expr(0,NULL));
 upi__set_args=1;
 }
 }
-upi_line=618;upi_file="selfhost/compiler.upi";
+upi_line=636;upi_file="selfhost/compiler.upi";
 fn_expect_op(1,(Value[]){str(")")});
 }
 else{
-upi_line=620;upi_file="selfhost/compiler.upi";
-upi_k=copyv(num(1));
-upi__set_k=1;
-upi_line=621;upi_file="selfhost/compiler.upi";
-while(truthy(le((upi__set_k?upi_k:dyn_get("k")),(upi__set_fixed?upi_fixed:dyn_get("fixed"))))){
-upi_line=622;upi_file="selfhost/compiler.upi";
-if(truthy(gt((upi__set_k?upi_k:dyn_get("k")),num(1)))){
-upi_line=623;upi_file="selfhost/compiler.upi";
-fn_expect_word(1,(Value[]){str("and")});
+upi_line=638;upi_file="selfhost/compiler.upi";
+if(truthy(ge((upi__set_fixed?upi_fixed:dyn_get("fixed")),num(2)))){
+upi_line=639;upi_file="selfhost/compiler.upi";
+fn_fail(1,(Value[]){add(add(add(add(str("function '"),(upi__set_text?upi_text:dyn_get("text"))),str("' needs parentheses for its arguments, like ")),(upi__set_text?upi_text:dyn_get("text"))),str("(...)"))});
 }
-upi_line=624;upi_file="selfhost/compiler.upi";
+upi_line=640;upi_file="selfhost/compiler.upi";
+if(truthy((truthy(eq((upi__set_fixed?upi_fixed:dyn_get("fixed")),num(1)))?num(1):num(truthy((truthy((truthy(eq((upi__set_is_many?upi_is_many:dyn_get("is_many")),num(1)))?num(truthy(eq((upi__set_fixed?upi_fixed:dyn_get("fixed")),num(0)))):num(0)))?num(truthy(eq(fn_can_start_arg(0,NULL),num(1)))):num(0))))))){
+upi_line=641;upi_file="selfhost/compiler.upi";
 if(!upi__set_args){upi_args=copyv(dyn_get("args"));upi__set_args=1;}
 upi_args=add_to(upi_args,fn_parse_additive(0,NULL));
 upi__set_args=1;
-upi_line=625;upi_file="selfhost/compiler.upi";
-upi_k=copyv(add((upi__set_k?upi_k:dyn_get("k")),num(1)));
-upi__set_k=1;
-}
-upi_line=626;upi_file="selfhost/compiler.upi";
-if(truthy(eq((upi__set_is_many?upi_is_many:dyn_get("is_many")),num(1)))){
-upi_line=627;upi_file="selfhost/compiler.upi";
-if(truthy((truthy(eq((upi__set_fixed?upi_fixed:dyn_get("fixed")),num(0)))?num(truthy(eq(fn_can_start_arg(0,NULL),num(1)))):num(0)))){
-upi_line=628;upi_file="selfhost/compiler.upi";
-if(!upi__set_args){upi_args=copyv(dyn_get("args"));upi__set_args=1;}
-upi_args=add_to(upi_args,fn_parse_additive(0,NULL));
-upi__set_args=1;
-}
-upi_line=629;upi_file="selfhost/compiler.upi";
-while(truthy(fn_peek_is_word(1,(Value[]){str("and")}))){
-upi_line=630;upi_file="selfhost/compiler.upi";
-upi_ignored=copyv(fn_next_tok(0,NULL));
-upi__set_ignored=1;
-upi_line=631;upi_file="selfhost/compiler.upi";
-if(!upi__set_args){upi_args=copyv(dyn_get("args"));upi__set_args=1;}
-upi_args=add_to(upi_args,fn_parse_additive(0,NULL));
-upi__set_args=1;
+upi_line=642;upi_file="selfhost/compiler.upi";
+if(truthy((truthy(eq((upi__set_is_many?upi_is_many:dyn_get("is_many")),num(1)))?num(truthy(fn_peek_is_word(1,(Value[]){str("and")}))):num(0)))){
+upi_line=643;upi_file="selfhost/compiler.upi";
+fn_fail(1,(Value[]){add(add(add(add(str("function '"),(upi__set_text?upi_text:dyn_get("text"))),str("' needs parentheses for several arguments, like ")),(upi__set_text?upi_text:dyn_get("text"))),str("(...)"))});
 }
 }
-}
-upi_line=632;upi_file="selfhost/compiler.upi";
-if(truthy(lt(lengthv((upi__set_args?upi_args:dyn_get("args"))),(upi__set_fixed?upi_fixed:dyn_get("fixed"))))){
-upi_line=633;upi_file="selfhost/compiler.upi";
+else{
+upi_line=645;upi_file="selfhost/compiler.upi";
+if(truthy(gt((upi__set_fixed?upi_fixed:dyn_get("fixed")),num(0)))){
+upi_line=646;upi_file="selfhost/compiler.upi";
 fn_fail(1,(Value[]){add(str("not enough arguments for "),(upi__set_text?upi_text:dyn_get("text")))});
 }
-upi_line=634;upi_file="selfhost/compiler.upi";
+}
+}
+upi_line=647;upi_file="selfhost/compiler.upi";
+if(truthy(lt(lengthv((upi__set_args?upi_args:dyn_get("args"))),(upi__set_fixed?upi_fixed:dyn_get("fixed"))))){
+upi_line=648;upi_file="selfhost/compiler.upi";
+fn_fail(1,(Value[]){add(str("not enough arguments for "),(upi__set_text?upi_text:dyn_get("text")))});
+}
+upi_line=649;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(eq((upi__set_is_many?upi_is_many:dyn_get("is_many")),num(0)))?num(truthy(gt(lengthv((upi__set_args?upi_args:dyn_get("args"))),(upi__set_fixed?upi_fixed:dyn_get("fixed"))))):num(0)))){
-upi_line=635;upi_file="selfhost/compiler.upi";
+upi_line=650;upi_file="selfhost/compiler.upi";
 fn_fail(1,(Value[]){add(str("too many arguments for "),(upi__set_text?upi_text:dyn_get("text")))});
 }
-upi_line=636;upi_file="selfhost/compiler.upi";
+upi_line=651;upi_file="selfhost/compiler.upi";
 if(truthy(eq(lengthv((upi__set_args?upi_args:dyn_get("args"))),num(0)))){
-upi_line=637;upi_file="selfhost/compiler.upi";
+upi_line=652;upi_file="selfhost/compiler.upi";
 return add(add(str("fn_"),(upi__set_text?upi_text:dyn_get("text"))),str("(0,NULL)"));
 }
-upi_line=638;upi_file="selfhost/compiler.upi";
+upi_line=653;upi_file="selfhost/compiler.upi";
 return add(add(add(add(add(add(str("fn_"),(upi__set_text?upi_text:dyn_get("text"))),str("(")),lengthv((upi__set_args?upi_args:dyn_get("args")))),str(",(Value[]){")),joinv((upi__set_args?upi_args:dyn_get("args")),str(","))),str("})"));
 }
-upi_line=639;upi_file="selfhost/compiler.upi";
+upi_line=654;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=640;upi_file="selfhost/compiler.upi";
+upi_line=655;upi_file="selfhost/compiler.upi";
 if(truthy(contains(dyn_get("current_locals"),(upi__set_text?upi_text:dyn_get("text"))))){
-upi_line=641;upi_file="selfhost/compiler.upi";
+upi_line=656;upi_file="selfhost/compiler.upi";
 return add(add(add(add(add(add(str("(upi__set_"),(upi__set_text?upi_text:dyn_get("text"))),str("?upi_")),(upi__set_text?upi_text:dyn_get("text"))),str(":dyn_get(\"")),(upi__set_text?upi_text:dyn_get("text"))),str("\"))"));
 }
-upi_line=642;upi_file="selfhost/compiler.upi";
+upi_line=657;upi_file="selfhost/compiler.upi";
 if(truthy((truthy((truthy(contains(dyn_get("shared_vars"),(upi__set_text?upi_text:dyn_get("text"))))?num(1):num(truthy(contains(dyn_get("top_vars"),(upi__set_text?upi_text:dyn_get("text")))))))?num(1):num(truthy(contains(dyn_get("main_vars"),(upi__set_text?upi_text:dyn_get("text")))))))){
-upi_line=643;upi_file="selfhost/compiler.upi";
+upi_line=658;upi_file="selfhost/compiler.upi";
 return add(add(str("dyn_get(\""),(upi__set_text?upi_text:dyn_get("text"))),str("\")"));
 }
-upi_line=644;upi_file="selfhost/compiler.upi";
+upi_line=659;upi_file="selfhost/compiler.upi";
 fn_fail(1,(Value[]){add(add(str("unknown name '"),(upi__set_text?upi_text:dyn_get("text"))),str("'"))});
 return num(0);}
 Value fn_parse_primary(int upi__argc,Value*upi__argv){enter_call("parse_primary");Value upi__ret=fn_parse_primary_body(upi__argc,upi__argv);leave_call();return upi__ret;}
 Value fn_line_indent_body(int upi__argc,Value*upi__argv){
 if(upi__argc<1)die("not enough arguments for line_indent");
 Value upi_index=copyv(upi__argv[0]);int upi__set_index=1;
-upi_line=647;upi_file="selfhost/compiler.upi";
+upi_line=662;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(lt((upi__set_index?upi_index:dyn_get("index")),num(1)))?num(1):num(truthy(gt((upi__set_index?upi_index:dyn_get("index")),lengthv(dyn_get("src_lines")))))))){
-upi_line=648;upi_file="selfhost/compiler.upi";
+upi_line=663;upi_file="selfhost/compiler.upi";
 return neg(num(1));
 }
-upi_line=649;upi_file="selfhost/compiler.upi";
+upi_line=664;upi_file="selfhost/compiler.upi";
 return itemv(itemv(dyn_get("src_lines"),(upi__set_index?upi_index:dyn_get("index"))),num(1));
 return num(0);}
 Value fn_line_indent(int upi__argc,Value*upi__argv){enter_call("line_indent");Value upi__ret=fn_line_indent_body(upi__argc,upi__argv);leave_call();return upi__ret;}
 Value fn_line_text_body(int upi__argc,Value*upi__argv){
 if(upi__argc<1)die("not enough arguments for line_text");
 Value upi_index=copyv(upi__argv[0]);int upi__set_index=1;
-upi_line=652;upi_file="selfhost/compiler.upi";
+upi_line=667;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(lt((upi__set_index?upi_index:dyn_get("index")),num(1)))?num(1):num(truthy(gt((upi__set_index?upi_index:dyn_get("index")),lengthv(dyn_get("src_lines")))))))){
-upi_line=653;upi_file="selfhost/compiler.upi";
+upi_line=668;upi_file="selfhost/compiler.upi";
 return str("");
 }
-upi_line=654;upi_file="selfhost/compiler.upi";
+upi_line=669;upi_file="selfhost/compiler.upi";
 return itemv(itemv(dyn_get("src_lines"),(upi__set_index?upi_index:dyn_get("index"))),num(2));
 return num(0);}
 Value fn_line_text(int upi__argc,Value*upi__argv){enter_call("line_text");Value upi__ret=fn_line_text_body(upi__argc,upi__argv);leave_call();return upi__ret;}
 Value fn_line_file_body(int upi__argc,Value*upi__argv){
 if(upi__argc<1)die("not enough arguments for line_file");
 Value upi_index=copyv(upi__argv[0]);int upi__set_index=1;
-upi_line=657;upi_file="selfhost/compiler.upi";
+upi_line=672;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(lt((upi__set_index?upi_index:dyn_get("index")),num(1)))?num(1):num(truthy(gt((upi__set_index?upi_index:dyn_get("index")),lengthv(dyn_get("src_lines")))))))){
-upi_line=658;upi_file="selfhost/compiler.upi";
+upi_line=673;upi_file="selfhost/compiler.upi";
 return str("");
 }
-upi_line=659;upi_file="selfhost/compiler.upi";
+upi_line=674;upi_file="selfhost/compiler.upi";
 return itemv(itemv(dyn_get("src_lines"),(upi__set_index?upi_index:dyn_get("index"))),num(4));
 return num(0);}
 Value fn_line_file(int upi__argc,Value*upi__argv){enter_call("line_file");Value upi__ret=fn_line_file_body(upi__argc,upi__argv);leave_call();return upi__ret;}
 Value fn_line_no_body(int upi__argc,Value*upi__argv){
 if(upi__argc<1)die("not enough arguments for line_no");
 Value upi_index=copyv(upi__argv[0]);int upi__set_index=1;
-upi_line=662;upi_file="selfhost/compiler.upi";
+upi_line=677;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(lt((upi__set_index?upi_index:dyn_get("index")),num(1)))?num(1):num(truthy(gt((upi__set_index?upi_index:dyn_get("index")),lengthv(dyn_get("src_lines")))))))){
-upi_line=663;upi_file="selfhost/compiler.upi";
+upi_line=678;upi_file="selfhost/compiler.upi";
 return num(0);
 }
-upi_line=664;upi_file="selfhost/compiler.upi";
+upi_line=679;upi_file="selfhost/compiler.upi";
 return itemv(itemv(dyn_get("src_lines"),(upi__set_index?upi_index:dyn_get("index"))),num(3));
 return num(0);}
 Value fn_line_no(int upi__argc,Value*upi__argv){enter_call("line_no");Value upi__ret=fn_line_no_body(upi__argc,upi__argv);leave_call();return upi__ret;}
 Value fn_parse_block_body(int upi__argc,Value*upi__argv){
 if(upi__argc<1)die("not enough arguments for parse_block");
 Value upi_indent=copyv(upi__argv[0]);int upi__set_indent=1;
-upi_line=667;upi_file="selfhost/compiler.upi";
+upi_line=682;upi_file="selfhost/compiler.upi";
 while(truthy((truthy(le(dyn_get("lpos"),lengthv(dyn_get("src_lines"))))?num(truthy(eq(fn_line_indent(1,(Value[]){dyn_get("lpos")}),(upi__set_indent?upi_indent:dyn_get("indent"))))):num(0)))){
-upi_line=668;upi_file="selfhost/compiler.upi";
+upi_line=683;upi_file="selfhost/compiler.upi";
 fn_parse_stmt(1,(Value[]){(upi__set_indent?upi_indent:dyn_get("indent"))});
 }
-upi_line=669;upi_file="selfhost/compiler.upi";
+upi_line=684;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(le(dyn_get("lpos"),lengthv(dyn_get("src_lines"))))?num(truthy(gt(fn_line_indent(1,(Value[]){dyn_get("lpos")}),(upi__set_indent?upi_indent:dyn_get("indent"))))):num(0)))){
-upi_line=670;upi_file="selfhost/compiler.upi";
+upi_line=685;upi_file="selfhost/compiler.upi";
 upi_eline=copyv(fn_line_no(1,(Value[]){dyn_get("lpos")}));
 global_set("eline",upi_eline);
-upi_line=671;upi_file="selfhost/compiler.upi";
+upi_line=686;upi_file="selfhost/compiler.upi";
 fn_fail(1,(Value[]){str("unexpected indentation")});
 }
 return num(0);}
@@ -2085,19 +2122,19 @@ Value fn_parse_block(int upi__argc,Value*upi__argv){enter_call("parse_block");Va
 Value fn_body_indent_body(int upi__argc,Value*upi__argv){
 if(upi__argc<1)die("not enough arguments for body_indent");
 Value upi_parent=copyv(upi__argv[0]);int upi__set_parent=1;
-upi_line=674;upi_file="selfhost/compiler.upi";
+upi_line=689;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(gt(dyn_get("lpos"),lengthv(dyn_get("src_lines"))))?num(1):num(truthy(le(fn_line_indent(1,(Value[]){dyn_get("lpos")}),(upi__set_parent?upi_parent:dyn_get("parent")))))))){
-upi_line=675;upi_file="selfhost/compiler.upi";
+upi_line=690;upi_file="selfhost/compiler.upi";
 fn_fail(1,(Value[]){str("expected an indented block")});
 }
-upi_line=676;upi_file="selfhost/compiler.upi";
+upi_line=691;upi_file="selfhost/compiler.upi";
 return fn_line_indent(1,(Value[]){dyn_get("lpos")});
 return num(0);}
 Value fn_body_indent(int upi__argc,Value*upi__argv){enter_call("body_indent");Value upi__ret=fn_body_indent_body(upi__argc,upi__argv);leave_call();return upi__ret;}
 Value fn_unsupported_body(int upi__argc,Value*upi__argv){
 if(upi__argc<1)die("not enough arguments for unsupported");
 Value upi_word=copyv(upi__argv[0]);int upi__set_word=1;
-upi_line=679;upi_file="selfhost/compiler.upi";
+upi_line=694;upi_file="selfhost/compiler.upi";
 fn_fail(1,(Value[]){add((upi__set_word?upi_word:dyn_get("word")),str(" is not supported by the self-hosting compiler yet"))});
 return num(0);}
 Value fn_unsupported(int upi__argc,Value*upi__argv){enter_call("unsupported");Value upi__ret=fn_unsupported_body(upi__argc,upi__argv);leave_call();return upi__ret;}
@@ -2122,378 +2159,342 @@ Value upi_inner=num(0);int upi__set_inner=0;
 Value upi_path=num(0);int upi__set_path=0;
 Value upi_index=num(0);int upi__set_index=0;
 Value upi_fname=num(0);int upi__set_fname=0;
-upi_line=682;upi_file="selfhost/compiler.upi";
+upi_line=697;upi_file="selfhost/compiler.upi";
 upi_text=copyv(fn_line_text(1,(Value[]){dyn_get("lpos")}));
 upi__set_text=1;
-upi_line=683;upi_file="selfhost/compiler.upi";
+upi_line=698;upi_file="selfhost/compiler.upi";
 upi_eline=copyv(fn_line_no(1,(Value[]){dyn_get("lpos")}));
 global_set("eline",upi_eline);
-upi_line=684;upi_file="selfhost/compiler.upi";
+upi_line=699;upi_file="selfhost/compiler.upi";
 upi_current_file=copyv(fn_line_file(1,(Value[]){dyn_get("lpos")}));
 global_set("current_file",upi_current_file);
-upi_line=685;upi_file="selfhost/compiler.upi";
+upi_line=700;upi_file="selfhost/compiler.upi";
 upi_etoks=copyv(fn_lex(1,(Value[]){(upi__set_text?upi_text:dyn_get("text"))}));
 global_set("etoks",upi_etoks);
-upi_line=686;upi_file="selfhost/compiler.upi";
+upi_line=701;upi_file="selfhost/compiler.upi";
 upi_epos=copyv(num(1));
 global_set("epos",upi_epos);
-upi_line=687;upi_file="selfhost/compiler.upi";
+upi_line=702;upi_file="selfhost/compiler.upi";
+upi_ecol=copyv(num(1));
+global_set("ecol",upi_ecol);
+upi_line=703;upi_file="selfhost/compiler.upi";
 upi_lpos=copyv(add(dyn_get("lpos"),num(1)));
 global_set("lpos",upi_lpos);
-upi_line=688;upi_file="selfhost/compiler.upi";
+upi_line=704;upi_file="selfhost/compiler.upi";
 upi_word=copyv(fn_peek_text(0,NULL));
 upi__set_word=1;
-upi_line=689;upi_file="selfhost/compiler.upi";
+upi_line=705;upi_file="selfhost/compiler.upi";
 upi_escaped_file=copyv(fn_escape_c(1,(Value[]){dyn_get("current_file")}));
 upi__set_escaped_file=1;
-upi_line=690;upi_file="selfhost/compiler.upi";
+upi_line=706;upi_file="selfhost/compiler.upi";
 fn_emit(1,(Value[]){add(add(add(add(str("upi_line="),dyn_get("eline")),str(";upi_file=\"")),(upi__set_escaped_file?upi_escaped_file:dyn_get("escaped_file"))),str("\";\n"))});
-upi_line=691;upi_file="selfhost/compiler.upi";
+upi_line=707;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("break")))?num(1):num(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("continue"))))))){
-upi_line=692;upi_file="selfhost/compiler.upi";
+upi_line=708;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=693;upi_file="selfhost/compiler.upi";
+upi_line=709;upi_file="selfhost/compiler.upi";
 if(truthy(le(dyn_get("epos"),lengthv(dyn_get("etoks"))))){
-upi_line=694;upi_file="selfhost/compiler.upi";
+upi_line=710;upi_file="selfhost/compiler.upi";
 fn_fail(1,(Value[]){add(str("unexpected extra words after "),(upi__set_word?upi_word:dyn_get("word")))});
 }
-upi_line=695;upi_file="selfhost/compiler.upi";
+upi_line=711;upi_file="selfhost/compiler.upi";
 if(truthy(eq(lengthv(dyn_get("loop_try_stack")),num(0)))){
-upi_line=696;upi_file="selfhost/compiler.upi";
+upi_line=712;upi_file="selfhost/compiler.upi";
 fn_fail(1,(Value[]){str("break/continue outside a loop")});
 }
-upi_line=697;upi_file="selfhost/compiler.upi";
+upi_line=713;upi_file="selfhost/compiler.upi";
 upi_pops=copyv(sub(dyn_get("try_depth"),lastv(dyn_get("loop_try_stack"))));
 upi__set_pops=1;
-upi_line=698;upi_file="selfhost/compiler.upi";
+upi_line=714;upi_file="selfhost/compiler.upi";
 if(truthy(gt((upi__set_pops?upi_pops:dyn_get("pops")),num(0)))){
-upi_line=699;upi_file="selfhost/compiler.upi";
+upi_line=715;upi_file="selfhost/compiler.upi";
 fn_emit(1,(Value[]){add(add(str("upi_handler_len-="),(upi__set_pops?upi_pops:dyn_get("pops"))),str(";\n"))});
 }
-upi_line=700;upi_file="selfhost/compiler.upi";
+upi_line=716;upi_file="selfhost/compiler.upi";
 fn_emit(1,(Value[]){add((upi__set_word?upi_word:dyn_get("word")),str(";\n"))});
-upi_line=701;upi_file="selfhost/compiler.upi";
+upi_line=717;upi_file="selfhost/compiler.upi";
 return num(0);
 }
-upi_line=702;upi_file="selfhost/compiler.upi";
+upi_line=718;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("otherwise")))){
-upi_line=703;upi_file="selfhost/compiler.upi";
+upi_line=719;upi_file="selfhost/compiler.upi";
 fn_fail(1,(Value[]){str("otherwise without a matching when or try")});
 }
-upi_line=704;upi_file="selfhost/compiler.upi";
+upi_line=720;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("try")))){
-upi_line=705;upi_file="selfhost/compiler.upi";
+upi_line=721;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=706;upi_file="selfhost/compiler.upi";
+upi_line=722;upi_file="selfhost/compiler.upi";
 fn_expect_op(1,(Value[]){str(":")});
-upi_line=707;upi_file="selfhost/compiler.upi";
+upi_line=723;upi_file="selfhost/compiler.upi";
 if(truthy(le(dyn_get("epos"),lengthv(dyn_get("etoks"))))){
-upi_line=708;upi_file="selfhost/compiler.upi";
+upi_line=724;upi_file="selfhost/compiler.upi";
 fn_fail(1,(Value[]){str("unexpected extra words after try:")});
 }
-upi_line=709;upi_file="selfhost/compiler.upi";
+upi_line=725;upi_file="selfhost/compiler.upi";
 upi_try_counter=copyv(add(dyn_get("try_counter"),num(1)));
 global_set("try_counter",upi_try_counter);
-upi_line=710;upi_file="selfhost/compiler.upi";
+upi_line=726;upi_file="selfhost/compiler.upi";
 upi_tnum=copyv(dyn_get("try_counter"));
 upi__set_tnum=1;
-upi_line=711;upi_file="selfhost/compiler.upi";
+upi_line=727;upi_file="selfhost/compiler.upi";
 fn_emit(1,(Value[]){add(add(str("{int upi__try"),(upi__set_tnum?upi_tnum:dyn_get("tnum"))),str("_depth=upi_depth;if(upi_handler_len>=64){fprintf(stderr,\"error: try nested too deep\\n\");exit(1);}upi_handler_len++;if(setjmp(upi_handlers[upi_handler_len-1])==0){\n"))});
-upi_line=712;upi_file="selfhost/compiler.upi";
+upi_line=728;upi_file="selfhost/compiler.upi";
 upi_try_depth=copyv(add(dyn_get("try_depth"),num(1)));
 global_set("try_depth",upi_try_depth);
-upi_line=713;upi_file="selfhost/compiler.upi";
+upi_line=729;upi_file="selfhost/compiler.upi";
 fn_parse_block(1,(Value[]){fn_body_indent(1,(Value[]){(upi__set_indent?upi_indent:dyn_get("indent"))})});
-upi_line=714;upi_file="selfhost/compiler.upi";
+upi_line=730;upi_file="selfhost/compiler.upi";
 upi_try_depth=copyv(sub(dyn_get("try_depth"),num(1)));
 global_set("try_depth",upi_try_depth);
-upi_line=715;upi_file="selfhost/compiler.upi";
+upi_line=731;upi_file="selfhost/compiler.upi";
 fn_emit(1,(Value[]){add(add(str("upi_handler_len--;}else{upi_depth=upi__try"),(upi__set_tnum?upi_tnum:dyn_get("tnum"))),str("_depth;\n"))});
-upi_line=716;upi_file="selfhost/compiler.upi";
+upi_line=732;upi_file="selfhost/compiler.upi";
 if(truthy((truthy((truthy(gt(dyn_get("lpos"),lengthv(dyn_get("src_lines"))))?num(1):num(truthy(ne(fn_line_indent(1,(Value[]){dyn_get("lpos")}),(upi__set_indent?upi_indent:dyn_get("indent")))))))?num(1):num(truthy(eq(starts(fn_line_text(1,(Value[]){dyn_get("lpos")}),str("otherwise")),num(0))))))){
-upi_line=717;upi_file="selfhost/compiler.upi";
+upi_line=733;upi_file="selfhost/compiler.upi";
 fn_fail(1,(Value[]){str("try needs an otherwise block after it")});
 }
-upi_line=718;upi_file="selfhost/compiler.upi";
+upi_line=734;upi_file="selfhost/compiler.upi";
 upi_eline=copyv(fn_line_no(1,(Value[]){dyn_get("lpos")}));
 global_set("eline",upi_eline);
-upi_line=719;upi_file="selfhost/compiler.upi";
+upi_line=735;upi_file="selfhost/compiler.upi";
 upi_current_file=copyv(fn_line_file(1,(Value[]){dyn_get("lpos")}));
 global_set("current_file",upi_current_file);
-upi_line=720;upi_file="selfhost/compiler.upi";
+upi_line=736;upi_file="selfhost/compiler.upi";
 upi_etoks=copyv(fn_lex(1,(Value[]){fn_line_text(1,(Value[]){dyn_get("lpos")})}));
 global_set("etoks",upi_etoks);
-upi_line=721;upi_file="selfhost/compiler.upi";
+upi_line=737;upi_file="selfhost/compiler.upi";
 upi_epos=copyv(num(1));
 global_set("epos",upi_epos);
-upi_line=722;upi_file="selfhost/compiler.upi";
+upi_line=738;upi_file="selfhost/compiler.upi";
 upi_lpos=copyv(add(dyn_get("lpos"),num(1)));
 global_set("lpos",upi_lpos);
-upi_line=723;upi_file="selfhost/compiler.upi";
+upi_line=739;upi_file="selfhost/compiler.upi";
 fn_expect_word(1,(Value[]){str("otherwise")});
-upi_line=724;upi_file="selfhost/compiler.upi";
+upi_line=740;upi_file="selfhost/compiler.upi";
 upi_error_name=copyv(str(""));
 upi__set_error_name=1;
-upi_line=725;upi_file="selfhost/compiler.upi";
+upi_line=741;upi_file="selfhost/compiler.upi";
 if(truthy(eq(fn_peek_kind(0,NULL),str("word")))){
-upi_line=726;upi_file="selfhost/compiler.upi";
+upi_line=742;upi_file="selfhost/compiler.upi";
 upi_error_name=copyv(itemv(fn_next_tok(0,NULL),num(2)));
 upi__set_error_name=1;
 }
-upi_line=727;upi_file="selfhost/compiler.upi";
+upi_line=743;upi_file="selfhost/compiler.upi";
 fn_expect_op(1,(Value[]){str(":")});
-upi_line=728;upi_file="selfhost/compiler.upi";
+upi_line=744;upi_file="selfhost/compiler.upi";
 if(truthy(le(dyn_get("epos"),lengthv(dyn_get("etoks"))))){
-upi_line=729;upi_file="selfhost/compiler.upi";
+upi_line=745;upi_file="selfhost/compiler.upi";
 fn_fail(1,(Value[]){str("unexpected extra words after otherwise:")});
 }
-upi_line=730;upi_file="selfhost/compiler.upi";
+upi_line=746;upi_file="selfhost/compiler.upi";
 upi_escaped_file=copyv(fn_escape_c(1,(Value[]){dyn_get("current_file")}));
 upi__set_escaped_file=1;
-upi_line=731;upi_file="selfhost/compiler.upi";
+upi_line=747;upi_file="selfhost/compiler.upi";
 fn_emit(1,(Value[]){add(add(add(add(str("upi_line="),dyn_get("eline")),str(";upi_file=\"")),(upi__set_escaped_file?upi_escaped_file:dyn_get("escaped_file"))),str("\";\n"))});
-upi_line=732;upi_file="selfhost/compiler.upi";
+upi_line=748;upi_file="selfhost/compiler.upi";
 if(truthy(ne((upi__set_error_name?upi_error_name:dyn_get("error_name")),str("")))){
-upi_line=733;upi_file="selfhost/compiler.upi";
+upi_line=749;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(eq(dyn_get("in_function"),num(1)))?num(truthy(eq(contains(dyn_get("current_locals"),(upi__set_error_name?upi_error_name:dyn_get("error_name"))),num(0)))):num(0)))){
-upi_line=734;upi_file="selfhost/compiler.upi";
+upi_line=750;upi_file="selfhost/compiler.upi";
 upi_current_locals=add_to(upi_current_locals,(upi__set_error_name?upi_error_name:dyn_get("error_name")));
 global_set("current_locals",upi_current_locals);
 }
-upi_line=735;upi_file="selfhost/compiler.upi";
+upi_line=751;upi_file="selfhost/compiler.upi";
 fn_emit_assign(2,(Value[]){(upi__set_error_name?upi_error_name:dyn_get("error_name")),str("str(upi_error_msg)")});
 }
-upi_line=736;upi_file="selfhost/compiler.upi";
+upi_line=752;upi_file="selfhost/compiler.upi";
 fn_parse_block(1,(Value[]){fn_body_indent(1,(Value[]){(upi__set_indent?upi_indent:dyn_get("indent"))})});
-upi_line=737;upi_file="selfhost/compiler.upi";
+upi_line=753;upi_file="selfhost/compiler.upi";
 fn_emit(1,(Value[]){str("}}\n")});
-upi_line=738;upi_file="selfhost/compiler.upi";
+upi_line=754;upi_file="selfhost/compiler.upi";
 return num(0);
 }
-upi_line=739;upi_file="selfhost/compiler.upi";
+upi_line=755;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("let")))?num(1):num(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("global"))))))){
-upi_line=740;upi_file="selfhost/compiler.upi";
+upi_line=756;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=741;upi_file="selfhost/compiler.upi";
+upi_line=757;upi_file="selfhost/compiler.upi";
 upi_name=copyv(itemv(fn_next_tok(0,NULL),num(2)));
 upi__set_name=1;
-upi_line=742;upi_file="selfhost/compiler.upi";
+upi_line=758;upi_file="selfhost/compiler.upi";
 fn_expect_word(1,(Value[]){str("be")});
-upi_line=743;upi_file="selfhost/compiler.upi";
+upi_line=759;upi_file="selfhost/compiler.upi";
 upi_value=copyv(fn_parse_expr(0,NULL));
 upi__set_value=1;
-upi_line=744;upi_file="selfhost/compiler.upi";
+upi_line=760;upi_file="selfhost/compiler.upi";
 fn_activate_local(1,(Value[]){(upi__set_name?upi_name:dyn_get("name"))});
-upi_line=745;upi_file="selfhost/compiler.upi";
+upi_line=761;upi_file="selfhost/compiler.upi";
 fn_emit_assign(2,(Value[]){(upi__set_name?upi_name:dyn_get("name")),add(add(str("copyv("),(upi__set_value?upi_value:dyn_get("value"))),str(")"))});
 }
 else{
-upi_line=747;upi_file="selfhost/compiler.upi";
+upi_line=763;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("show")))){
-upi_line=748;upi_file="selfhost/compiler.upi";
+upi_line=764;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=749;upi_file="selfhost/compiler.upi";
+upi_line=765;upi_file="selfhost/compiler.upi";
 upi_is_first=copyv(num(1));
 upi__set_is_first=1;
-upi_line=750;upi_file="selfhost/compiler.upi";
+upi_line=766;upi_file="selfhost/compiler.upi";
 upi_done=copyv(num(0));
 upi__set_done=1;
-upi_line=751;upi_file="selfhost/compiler.upi";
+upi_line=767;upi_file="selfhost/compiler.upi";
 while(truthy(eq((upi__set_done?upi_done:dyn_get("done")),num(0)))){
-upi_line=752;upi_file="selfhost/compiler.upi";
+upi_line=768;upi_file="selfhost/compiler.upi";
 upi_value=copyv(fn_parse_expr(0,NULL));
 upi__set_value=1;
-upi_line=753;upi_file="selfhost/compiler.upi";
+upi_line=769;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_is_first?upi_is_first:dyn_get("is_first")),num(1)))){
-upi_line=754;upi_file="selfhost/compiler.upi";
+upi_line=770;upi_file="selfhost/compiler.upi";
 fn_emit(1,(Value[]){add(add(str("show_value("),(upi__set_value?upi_value:dyn_get("value"))),str(",0);\n"))});
 }
 else{
-upi_line=756;upi_file="selfhost/compiler.upi";
+upi_line=772;upi_file="selfhost/compiler.upi";
 fn_emit(1,(Value[]){add(add(str("show_value("),(upi__set_value?upi_value:dyn_get("value"))),str(",1);\n"))});
 }
-upi_line=757;upi_file="selfhost/compiler.upi";
+upi_line=773;upi_file="selfhost/compiler.upi";
 upi_is_first=copyv(num(0));
 upi__set_is_first=1;
-upi_line=758;upi_file="selfhost/compiler.upi";
+upi_line=774;upi_file="selfhost/compiler.upi";
 if(truthy(fn_peek_is_word(1,(Value[]){str("then")}))){
-upi_line=759;upi_file="selfhost/compiler.upi";
+upi_line=775;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
 }
 else{
-upi_line=761;upi_file="selfhost/compiler.upi";
+upi_line=777;upi_file="selfhost/compiler.upi";
 upi_done=copyv(num(1));
 upi__set_done=1;
 }
 }
-upi_line=762;upi_file="selfhost/compiler.upi";
+upi_line=778;upi_file="selfhost/compiler.upi";
 fn_emit(1,(Value[]){str("show_end();\n")});
 }
 else{
-upi_line=764;upi_file="selfhost/compiler.upi";
+upi_line=780;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("when")))){
-upi_line=765;upi_file="selfhost/compiler.upi";
+upi_line=781;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=766;upi_file="selfhost/compiler.upi";
+upi_line=782;upi_file="selfhost/compiler.upi";
 upi_cond=copyv(fn_parse_expr(0,NULL));
 upi__set_cond=1;
-upi_line=767;upi_file="selfhost/compiler.upi";
+upi_line=783;upi_file="selfhost/compiler.upi";
 fn_expect_op(1,(Value[]){str(":")});
-upi_line=768;upi_file="selfhost/compiler.upi";
+upi_line=784;upi_file="selfhost/compiler.upi";
 if(truthy(le(dyn_get("epos"),lengthv(dyn_get("etoks"))))){
-upi_line=769;upi_file="selfhost/compiler.upi";
+upi_line=785;upi_file="selfhost/compiler.upi";
 fn_fail(1,(Value[]){str("unexpected extra words")});
 }
-upi_line=770;upi_file="selfhost/compiler.upi";
+upi_line=786;upi_file="selfhost/compiler.upi";
 fn_emit(1,(Value[]){add(add(str("if(truthy("),(upi__set_cond?upi_cond:dyn_get("cond"))),str(")){\n"))});
-upi_line=771;upi_file="selfhost/compiler.upi";
+upi_line=787;upi_file="selfhost/compiler.upi";
 fn_parse_block(1,(Value[]){fn_body_indent(1,(Value[]){(upi__set_indent?upi_indent:dyn_get("indent"))})});
-upi_line=772;upi_file="selfhost/compiler.upi";
+upi_line=788;upi_file="selfhost/compiler.upi";
 fn_emit(1,(Value[]){str("}\n")});
-upi_line=773;upi_file="selfhost/compiler.upi";
+upi_line=789;upi_file="selfhost/compiler.upi";
 upi_chain_done=copyv(num(0));
 upi__set_chain_done=1;
-upi_line=774;upi_file="selfhost/compiler.upi";
-while(truthy((truthy((truthy((truthy(eq((upi__set_chain_done?upi_chain_done:dyn_get("chain_done")),num(0)))?num(truthy(le(dyn_get("lpos"),lengthv(dyn_get("src_lines"))))):num(0)))?num(truthy(eq(fn_line_indent(1,(Value[]){dyn_get("lpos")}),(upi__set_indent?upi_indent:dyn_get("indent"))))):num(0)))?num(truthy((truthy(eq(fn_line_text(1,(Value[]){dyn_get("lpos")}),str("otherwise:")))?num(1):num(truthy(starts(fn_line_text(1,(Value[]){dyn_get("lpos")}),str("otherwise when "))))))):num(0)))){
-upi_line=775;upi_file="selfhost/compiler.upi";
-if(truthy(eq(fn_line_text(1,(Value[]){dyn_get("lpos")}),str("otherwise:")))){
-upi_line=776;upi_file="selfhost/compiler.upi";
-upi_lpos=copyv(add(dyn_get("lpos"),num(1)));
-global_set("lpos",upi_lpos);
-upi_line=777;upi_file="selfhost/compiler.upi";
-fn_emit(1,(Value[]){str("else{\n")});
-upi_line=778;upi_file="selfhost/compiler.upi";
-fn_parse_block(1,(Value[]){fn_body_indent(1,(Value[]){(upi__set_indent?upi_indent:dyn_get("indent"))})});
-upi_line=779;upi_file="selfhost/compiler.upi";
-fn_emit(1,(Value[]){str("}\n")});
-upi_line=780;upi_file="selfhost/compiler.upi";
-upi_chain_done=copyv(num(1));
-upi__set_chain_done=1;
-}
-else{
-upi_line=782;upi_file="selfhost/compiler.upi";
-upi_eline=copyv(fn_line_no(1,(Value[]){dyn_get("lpos")}));
-global_set("eline",upi_eline);
-upi_line=783;upi_file="selfhost/compiler.upi";
-upi_current_file=copyv(fn_line_file(1,(Value[]){dyn_get("lpos")}));
-global_set("current_file",upi_current_file);
-upi_line=784;upi_file="selfhost/compiler.upi";
-upi_etoks=copyv(fn_lex(1,(Value[]){fn_line_text(1,(Value[]){dyn_get("lpos")})}));
-global_set("etoks",upi_etoks);
-upi_line=785;upi_file="selfhost/compiler.upi";
-upi_epos=copyv(num(1));
-global_set("epos",upi_epos);
-upi_line=786;upi_file="selfhost/compiler.upi";
-upi_lpos=copyv(add(dyn_get("lpos"),num(1)));
-global_set("lpos",upi_lpos);
-upi_line=787;upi_file="selfhost/compiler.upi";
-fn_expect_word(1,(Value[]){str("otherwise")});
-upi_line=788;upi_file="selfhost/compiler.upi";
-fn_expect_word(1,(Value[]){str("when")});
-upi_line=789;upi_file="selfhost/compiler.upi";
-upi_cond=copyv(fn_parse_expr(0,NULL));
-upi__set_cond=1;
 upi_line=790;upi_file="selfhost/compiler.upi";
-fn_expect_op(1,(Value[]){str(":")});
+while(truthy((truthy((truthy((truthy(eq((upi__set_chain_done?upi_chain_done:dyn_get("chain_done")),num(0)))?num(truthy(le(dyn_get("lpos"),lengthv(dyn_get("src_lines"))))):num(0)))?num(truthy(eq(fn_line_indent(1,(Value[]){dyn_get("lpos")}),(upi__set_indent?upi_indent:dyn_get("indent"))))):num(0)))?num(truthy((truthy(eq(fn_line_text(1,(Value[]){dyn_get("lpos")}),str("otherwise:")))?num(1):num(truthy(starts(fn_line_text(1,(Value[]){dyn_get("lpos")}),str("otherwise when "))))))):num(0)))){
 upi_line=791;upi_file="selfhost/compiler.upi";
-if(truthy(le(dyn_get("epos"),lengthv(dyn_get("etoks"))))){
+if(truthy(eq(fn_line_text(1,(Value[]){dyn_get("lpos")}),str("otherwise:")))){
 upi_line=792;upi_file="selfhost/compiler.upi";
-fn_fail(1,(Value[]){str("unexpected extra words")});
-}
+upi_lpos=copyv(add(dyn_get("lpos"),num(1)));
+global_set("lpos",upi_lpos);
 upi_line=793;upi_file="selfhost/compiler.upi";
-fn_emit(1,(Value[]){add(add(str("else if(truthy("),(upi__set_cond?upi_cond:dyn_get("cond"))),str(")){\n"))});
+fn_emit(1,(Value[]){str("else{\n")});
 upi_line=794;upi_file="selfhost/compiler.upi";
 fn_parse_block(1,(Value[]){fn_body_indent(1,(Value[]){(upi__set_indent?upi_indent:dyn_get("indent"))})});
 upi_line=795;upi_file="selfhost/compiler.upi";
 fn_emit(1,(Value[]){str("}\n")});
-}
-}
+upi_line=796;upi_file="selfhost/compiler.upi";
+upi_chain_done=copyv(num(1));
+upi__set_chain_done=1;
 }
 else{
-upi_line=797;upi_file="selfhost/compiler.upi";
-if(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("while")))){
 upi_line=798;upi_file="selfhost/compiler.upi";
-upi_ignored=copyv(fn_next_tok(0,NULL));
-upi__set_ignored=1;
+upi_eline=copyv(fn_line_no(1,(Value[]){dyn_get("lpos")}));
+global_set("eline",upi_eline);
 upi_line=799;upi_file="selfhost/compiler.upi";
+upi_current_file=copyv(fn_line_file(1,(Value[]){dyn_get("lpos")}));
+global_set("current_file",upi_current_file);
+upi_line=800;upi_file="selfhost/compiler.upi";
+upi_etoks=copyv(fn_lex(1,(Value[]){fn_line_text(1,(Value[]){dyn_get("lpos")})}));
+global_set("etoks",upi_etoks);
+upi_line=801;upi_file="selfhost/compiler.upi";
+upi_epos=copyv(num(1));
+global_set("epos",upi_epos);
+upi_line=802;upi_file="selfhost/compiler.upi";
+upi_lpos=copyv(add(dyn_get("lpos"),num(1)));
+global_set("lpos",upi_lpos);
+upi_line=803;upi_file="selfhost/compiler.upi";
+fn_expect_word(1,(Value[]){str("otherwise")});
+upi_line=804;upi_file="selfhost/compiler.upi";
+fn_expect_word(1,(Value[]){str("when")});
+upi_line=805;upi_file="selfhost/compiler.upi";
 upi_cond=copyv(fn_parse_expr(0,NULL));
 upi__set_cond=1;
-upi_line=800;upi_file="selfhost/compiler.upi";
+upi_line=806;upi_file="selfhost/compiler.upi";
 fn_expect_op(1,(Value[]){str(":")});
-upi_line=801;upi_file="selfhost/compiler.upi";
+upi_line=807;upi_file="selfhost/compiler.upi";
 if(truthy(le(dyn_get("epos"),lengthv(dyn_get("etoks"))))){
-upi_line=802;upi_file="selfhost/compiler.upi";
+upi_line=808;upi_file="selfhost/compiler.upi";
 fn_fail(1,(Value[]){str("unexpected extra words")});
 }
-upi_line=803;upi_file="selfhost/compiler.upi";
-fn_emit(1,(Value[]){add(add(str("while(truthy("),(upi__set_cond?upi_cond:dyn_get("cond"))),str(")){\n"))});
-upi_line=804;upi_file="selfhost/compiler.upi";
-upi_loop_try_stack=add_to(upi_loop_try_stack,dyn_get("try_depth"));
-global_set("loop_try_stack",upi_loop_try_stack);
-upi_line=805;upi_file="selfhost/compiler.upi";
+upi_line=809;upi_file="selfhost/compiler.upi";
+fn_emit(1,(Value[]){add(add(str("else if(truthy("),(upi__set_cond?upi_cond:dyn_get("cond"))),str(")){\n"))});
+upi_line=810;upi_file="selfhost/compiler.upi";
 fn_parse_block(1,(Value[]){fn_body_indent(1,(Value[]){(upi__set_indent?upi_indent:dyn_get("indent"))})});
-upi_line=806;upi_file="selfhost/compiler.upi";
-upi_loop_try_stack=remove_last(upi_loop_try_stack);
-global_set("loop_try_stack",upi_loop_try_stack);
-upi_line=807;upi_file="selfhost/compiler.upi";
+upi_line=811;upi_file="selfhost/compiler.upi";
 fn_emit(1,(Value[]){str("}\n")});
 }
+}
+}
 else{
-upi_line=809;upi_file="selfhost/compiler.upi";
-if(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("repeat")))){
-upi_line=810;upi_file="selfhost/compiler.upi";
+upi_line=813;upi_file="selfhost/compiler.upi";
+if(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("while")))){
+upi_line=814;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=811;upi_file="selfhost/compiler.upi";
-upi_count=copyv(fn_parse_expr(0,NULL));
-upi__set_count=1;
-upi_line=812;upi_file="selfhost/compiler.upi";
-fn_expect_word(1,(Value[]){str("times")});
-upi_line=813;upi_file="selfhost/compiler.upi";
-fn_expect_op(1,(Value[]){str(":")});
-upi_line=814;upi_file="selfhost/compiler.upi";
-if(truthy(le(dyn_get("epos"),lengthv(dyn_get("etoks"))))){
 upi_line=815;upi_file="selfhost/compiler.upi";
+upi_cond=copyv(fn_parse_expr(0,NULL));
+upi__set_cond=1;
+upi_line=816;upi_file="selfhost/compiler.upi";
+fn_expect_op(1,(Value[]){str(":")});
+upi_line=817;upi_file="selfhost/compiler.upi";
+if(truthy(le(dyn_get("epos"),lengthv(dyn_get("etoks"))))){
+upi_line=818;upi_file="selfhost/compiler.upi";
 fn_fail(1,(Value[]){str("unexpected extra words")});
 }
-upi_line=816;upi_file="selfhost/compiler.upi";
-upi_loop_counter=copyv(add(dyn_get("loop_counter"),num(1)));
-global_set("loop_counter",upi_loop_counter);
-upi_line=817;upi_file="selfhost/compiler.upi";
-fn_emit(1,(Value[]){add(add(add(add(add(add(add(add(str("for(long long upi__i"),dyn_get("loop_counter")),str("=0;upi__i")),dyn_get("loop_counter")),str("<(long long)num_of(")),(upi__set_count?upi_count:dyn_get("count"))),str(");upi__i")),dyn_get("loop_counter")),str("++){\n"))});
-upi_line=818;upi_file="selfhost/compiler.upi";
-upi_loop_try_stack=add_to(upi_loop_try_stack,dyn_get("try_depth"));
-global_set("loop_try_stack",upi_loop_try_stack);
 upi_line=819;upi_file="selfhost/compiler.upi";
-fn_parse_block(1,(Value[]){fn_body_indent(1,(Value[]){(upi__set_indent?upi_indent:dyn_get("indent"))})});
+fn_emit(1,(Value[]){add(add(str("while(truthy("),(upi__set_cond?upi_cond:dyn_get("cond"))),str(")){\n"))});
 upi_line=820;upi_file="selfhost/compiler.upi";
-upi_loop_try_stack=remove_last(upi_loop_try_stack);
+upi_loop_try_stack=add_to(upi_loop_try_stack,dyn_get("try_depth"));
 global_set("loop_try_stack",upi_loop_try_stack);
 upi_line=821;upi_file="selfhost/compiler.upi";
+fn_parse_block(1,(Value[]){fn_body_indent(1,(Value[]){(upi__set_indent?upi_indent:dyn_get("indent"))})});
+upi_line=822;upi_file="selfhost/compiler.upi";
+upi_loop_try_stack=remove_last(upi_loop_try_stack);
+global_set("loop_try_stack",upi_loop_try_stack);
+upi_line=823;upi_file="selfhost/compiler.upi";
 fn_emit(1,(Value[]){str("}\n")});
 }
 else{
-upi_line=823;upi_file="selfhost/compiler.upi";
-if(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("for")))){
-upi_line=824;upi_file="selfhost/compiler.upi";
+upi_line=825;upi_file="selfhost/compiler.upi";
+if(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("repeat")))){
+upi_line=826;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=825;upi_file="selfhost/compiler.upi";
-fn_expect_word(1,(Value[]){str("each")});
-upi_line=826;upi_file="selfhost/compiler.upi";
-upi_name=copyv(itemv(fn_next_tok(0,NULL),num(2)));
-upi__set_name=1;
 upi_line=827;upi_file="selfhost/compiler.upi";
-fn_expect_word(1,(Value[]){str("in")});
+upi_count=copyv(fn_parse_expr(0,NULL));
+upi__set_count=1;
 upi_line=828;upi_file="selfhost/compiler.upi";
-upi_inner=copyv(fn_parse_expr(0,NULL));
-upi__set_inner=1;
+fn_expect_word(1,(Value[]){str("times")});
 upi_line=829;upi_file="selfhost/compiler.upi";
 fn_expect_op(1,(Value[]){str(":")});
 upi_line=830;upi_file="selfhost/compiler.upi";
@@ -2505,263 +2506,302 @@ upi_line=832;upi_file="selfhost/compiler.upi";
 upi_loop_counter=copyv(add(dyn_get("loop_counter"),num(1)));
 global_set("loop_counter",upi_loop_counter);
 upi_line=833;upi_file="selfhost/compiler.upi";
-fn_activate_local(1,(Value[]){(upi__set_name?upi_name:dyn_get("name"))});
+fn_emit(1,(Value[]){add(add(add(add(add(add(add(add(str("for(long long upi__i"),dyn_get("loop_counter")),str("=0;upi__i")),dyn_get("loop_counter")),str("<(long long)num_of(")),(upi__set_count?upi_count:dyn_get("count"))),str(");upi__i")),dyn_get("loop_counter")),str("++){\n"))});
 upi_line=834;upi_file="selfhost/compiler.upi";
-fn_emit(1,(Value[]){add(add(add(add(add(add(add(add(add(add(add(add(str("{Value upi__iter"),dyn_get("loop_counter")),str("=copyv(")),(upi__set_inner?upi_inner:dyn_get("inner"))),str(");for(int upi__i")),dyn_get("loop_counter")),str("=0;upi__i")),dyn_get("loop_counter")),str("<iter_len(upi__iter")),dyn_get("loop_counter")),str(");upi__i")),dyn_get("loop_counter")),str("++){\n"))});
-upi_line=835;upi_file="selfhost/compiler.upi";
-fn_emit_assign(2,(Value[]){(upi__set_name?upi_name:dyn_get("name")),add(add(add(add(str("iter_item(upi__iter"),dyn_get("loop_counter")),str(",upi__i")),dyn_get("loop_counter")),str(")"))});
-upi_line=836;upi_file="selfhost/compiler.upi";
 upi_loop_try_stack=add_to(upi_loop_try_stack,dyn_get("try_depth"));
 global_set("loop_try_stack",upi_loop_try_stack);
-upi_line=837;upi_file="selfhost/compiler.upi";
+upi_line=835;upi_file="selfhost/compiler.upi";
 fn_parse_block(1,(Value[]){fn_body_indent(1,(Value[]){(upi__set_indent?upi_indent:dyn_get("indent"))})});
-upi_line=838;upi_file="selfhost/compiler.upi";
+upi_line=836;upi_file="selfhost/compiler.upi";
 upi_loop_try_stack=remove_last(upi_loop_try_stack);
 global_set("loop_try_stack",upi_loop_try_stack);
+upi_line=837;upi_file="selfhost/compiler.upi";
+fn_emit(1,(Value[]){str("}\n")});
+}
+else{
 upi_line=839;upi_file="selfhost/compiler.upi";
+if(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("for")))){
+upi_line=840;upi_file="selfhost/compiler.upi";
+upi_ignored=copyv(fn_next_tok(0,NULL));
+upi__set_ignored=1;
+upi_line=841;upi_file="selfhost/compiler.upi";
+fn_expect_word(1,(Value[]){str("each")});
+upi_line=842;upi_file="selfhost/compiler.upi";
+upi_name=copyv(itemv(fn_next_tok(0,NULL),num(2)));
+upi__set_name=1;
+upi_line=843;upi_file="selfhost/compiler.upi";
+fn_expect_word(1,(Value[]){str("in")});
+upi_line=844;upi_file="selfhost/compiler.upi";
+upi_inner=copyv(fn_parse_expr(0,NULL));
+upi__set_inner=1;
+upi_line=845;upi_file="selfhost/compiler.upi";
+fn_expect_op(1,(Value[]){str(":")});
+upi_line=846;upi_file="selfhost/compiler.upi";
+if(truthy(le(dyn_get("epos"),lengthv(dyn_get("etoks"))))){
+upi_line=847;upi_file="selfhost/compiler.upi";
+fn_fail(1,(Value[]){str("unexpected extra words")});
+}
+upi_line=848;upi_file="selfhost/compiler.upi";
+upi_loop_counter=copyv(add(dyn_get("loop_counter"),num(1)));
+global_set("loop_counter",upi_loop_counter);
+upi_line=849;upi_file="selfhost/compiler.upi";
+fn_activate_local(1,(Value[]){(upi__set_name?upi_name:dyn_get("name"))});
+upi_line=850;upi_file="selfhost/compiler.upi";
+fn_emit(1,(Value[]){add(add(add(add(add(add(add(add(add(add(add(add(str("{Value upi__iter"),dyn_get("loop_counter")),str("=copyv(")),(upi__set_inner?upi_inner:dyn_get("inner"))),str(");for(int upi__i")),dyn_get("loop_counter")),str("=0;upi__i")),dyn_get("loop_counter")),str("<iter_len(upi__iter")),dyn_get("loop_counter")),str(");upi__i")),dyn_get("loop_counter")),str("++){\n"))});
+upi_line=851;upi_file="selfhost/compiler.upi";
+fn_emit_assign(2,(Value[]){(upi__set_name?upi_name:dyn_get("name")),add(add(add(add(str("iter_item(upi__iter"),dyn_get("loop_counter")),str(",upi__i")),dyn_get("loop_counter")),str(")"))});
+upi_line=852;upi_file="selfhost/compiler.upi";
+upi_loop_try_stack=add_to(upi_loop_try_stack,dyn_get("try_depth"));
+global_set("loop_try_stack",upi_loop_try_stack);
+upi_line=853;upi_file="selfhost/compiler.upi";
+fn_parse_block(1,(Value[]){fn_body_indent(1,(Value[]){(upi__set_indent?upi_indent:dyn_get("indent"))})});
+upi_line=854;upi_file="selfhost/compiler.upi";
+upi_loop_try_stack=remove_last(upi_loop_try_stack);
+global_set("loop_try_stack",upi_loop_try_stack);
+upi_line=855;upi_file="selfhost/compiler.upi";
 fn_emit(1,(Value[]){str("}}\n")});
 }
 else{
-upi_line=841;upi_file="selfhost/compiler.upi";
+upi_line=857;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("to")))){
-upi_line=842;upi_file="selfhost/compiler.upi";
+upi_line=858;upi_file="selfhost/compiler.upi";
 fn_parse_function(1,(Value[]){(upi__set_indent?upi_indent:dyn_get("indent"))});
 }
 else{
-upi_line=844;upi_file="selfhost/compiler.upi";
+upi_line=860;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("give")))){
-upi_line=845;upi_file="selfhost/compiler.upi";
+upi_line=861;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=846;upi_file="selfhost/compiler.upi";
+upi_line=862;upi_file="selfhost/compiler.upi";
 upi_value=copyv(fn_parse_expr(0,NULL));
 upi__set_value=1;
-upi_line=847;upi_file="selfhost/compiler.upi";
+upi_line=863;upi_file="selfhost/compiler.upi";
 if(truthy(gt(dyn_get("try_depth"),num(0)))){
-upi_line=848;upi_file="selfhost/compiler.upi";
+upi_line=864;upi_file="selfhost/compiler.upi";
 fn_emit(1,(Value[]){add(add(str("upi_handler_len-="),dyn_get("try_depth")),str(";\n"))});
 }
-upi_line=849;upi_file="selfhost/compiler.upi";
+upi_line=865;upi_file="selfhost/compiler.upi";
 fn_emit(1,(Value[]){add(add(str("return "),(upi__set_value?upi_value:dyn_get("value"))),str(";\n"))});
 }
 else{
-upi_line=851;upi_file="selfhost/compiler.upi";
+upi_line=867;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("exit")))){
-upi_line=852;upi_file="selfhost/compiler.upi";
+upi_line=868;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=853;upi_file="selfhost/compiler.upi";
+upi_line=869;upi_file="selfhost/compiler.upi";
 if(truthy(fn_peek_is_word(1,(Value[]){str("with")}))){
-upi_line=854;upi_file="selfhost/compiler.upi";
+upi_line=870;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=855;upi_file="selfhost/compiler.upi";
+upi_line=871;upi_file="selfhost/compiler.upi";
 fn_emit(1,(Value[]){add(add(str("exit((int)num_of("),fn_parse_expr(0,NULL)),str("));\n"))});
 }
 else{
-upi_line=857;upi_file="selfhost/compiler.upi";
+upi_line=873;upi_file="selfhost/compiler.upi";
 fn_emit(1,(Value[]){str("exit(0);\n")});
 }
 }
 else{
-upi_line=859;upi_file="selfhost/compiler.upi";
+upi_line=875;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("ask")))){
-upi_line=860;upi_file="selfhost/compiler.upi";
+upi_line=876;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=861;upi_file="selfhost/compiler.upi";
+upi_line=877;upi_file="selfhost/compiler.upi";
 upi_name=copyv(itemv(fn_next_tok(0,NULL),num(2)));
 upi__set_name=1;
-upi_line=862;upi_file="selfhost/compiler.upi";
+upi_line=878;upi_file="selfhost/compiler.upi";
 fn_activate_local(1,(Value[]){(upi__set_name?upi_name:dyn_get("name"))});
-upi_line=863;upi_file="selfhost/compiler.upi";
+upi_line=879;upi_file="selfhost/compiler.upi";
 fn_emit_assign(2,(Value[]){(upi__set_name?upi_name:dyn_get("name")),str("ask_value()")});
 }
 else{
-upi_line=865;upi_file="selfhost/compiler.upi";
+upi_line=881;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("add")))){
-upi_line=866;upi_file="selfhost/compiler.upi";
+upi_line=882;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=867;upi_file="selfhost/compiler.upi";
+upi_line=883;upi_file="selfhost/compiler.upi";
 upi_value=copyv(fn_parse_expr(0,NULL));
 upi__set_value=1;
-upi_line=868;upi_file="selfhost/compiler.upi";
+upi_line=884;upi_file="selfhost/compiler.upi";
 fn_expect_word(1,(Value[]){str("to")});
-upi_line=869;upi_file="selfhost/compiler.upi";
+upi_line=885;upi_file="selfhost/compiler.upi";
 upi_name=copyv(itemv(fn_next_tok(0,NULL),num(2)));
 upi__set_name=1;
-upi_line=870;upi_file="selfhost/compiler.upi";
+upi_line=886;upi_file="selfhost/compiler.upi";
 fn_shadow_mutation(1,(Value[]){(upi__set_name?upi_name:dyn_get("name"))});
-upi_line=871;upi_file="selfhost/compiler.upi";
+upi_line=887;upi_file="selfhost/compiler.upi";
 fn_emit_assign(2,(Value[]){(upi__set_name?upi_name:dyn_get("name")),add(add(add(add(str("add_to(upi_"),(upi__set_name?upi_name:dyn_get("name"))),str(",")),(upi__set_value?upi_value:dyn_get("value"))),str(")"))});
 }
 else{
-upi_line=873;upi_file="selfhost/compiler.upi";
+upi_line=889;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("write")))?num(1):num(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("append"))))))){
-upi_line=874;upi_file="selfhost/compiler.upi";
+upi_line=890;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=875;upi_file="selfhost/compiler.upi";
+upi_line=891;upi_file="selfhost/compiler.upi";
 upi_value=copyv(fn_parse_expr(0,NULL));
 upi__set_value=1;
-upi_line=876;upi_file="selfhost/compiler.upi";
+upi_line=892;upi_file="selfhost/compiler.upi";
 fn_expect_word(1,(Value[]){str("to")});
-upi_line=877;upi_file="selfhost/compiler.upi";
+upi_line=893;upi_file="selfhost/compiler.upi";
 fn_expect_word(1,(Value[]){str("file")});
-upi_line=878;upi_file="selfhost/compiler.upi";
+upi_line=894;upi_file="selfhost/compiler.upi";
 upi_path=copyv(fn_parse_expr(0,NULL));
 upi__set_path=1;
-upi_line=879;upi_file="selfhost/compiler.upi";
+upi_line=895;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("write")))){
-upi_line=880;upi_file="selfhost/compiler.upi";
+upi_line=896;upi_file="selfhost/compiler.upi";
 fn_emit(1,(Value[]){add(add(add(add(str("write_filev("),(upi__set_value?upi_value:dyn_get("value"))),str(",")),(upi__set_path?upi_path:dyn_get("path"))),str(",0);\n"))});
 }
 else{
-upi_line=882;upi_file="selfhost/compiler.upi";
+upi_line=898;upi_file="selfhost/compiler.upi";
 fn_emit(1,(Value[]){add(add(add(add(str("write_filev("),(upi__set_value?upi_value:dyn_get("value"))),str(",")),(upi__set_path?upi_path:dyn_get("path"))),str(",1);\n"))});
 }
 }
 else{
-upi_line=884;upi_file="selfhost/compiler.upi";
-if(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("remove")))){
-upi_line=885;upi_file="selfhost/compiler.upi";
-upi_ignored=copyv(fn_next_tok(0,NULL));
-upi__set_ignored=1;
-upi_line=886;upi_file="selfhost/compiler.upi";
-if(truthy(fn_peek_is_word(1,(Value[]){str("first")}))){
-upi_line=887;upi_file="selfhost/compiler.upi";
-upi_ignored=copyv(fn_next_tok(0,NULL));
-upi__set_ignored=1;
-upi_line=888;upi_file="selfhost/compiler.upi";
-fn_expect_word(1,(Value[]){str("from")});
-upi_line=889;upi_file="selfhost/compiler.upi";
-upi_name=copyv(itemv(fn_next_tok(0,NULL),num(2)));
-upi__set_name=1;
-upi_line=890;upi_file="selfhost/compiler.upi";
-fn_shadow_mutation(1,(Value[]){(upi__set_name?upi_name:dyn_get("name"))});
-upi_line=891;upi_file="selfhost/compiler.upi";
-fn_emit_assign(2,(Value[]){(upi__set_name?upi_name:dyn_get("name")),add(add(str("remove_first(upi_"),(upi__set_name?upi_name:dyn_get("name"))),str(")"))});
-}
-else{
-upi_line=893;upi_file="selfhost/compiler.upi";
-if(truthy(fn_peek_is_word(1,(Value[]){str("last")}))){
-upi_line=894;upi_file="selfhost/compiler.upi";
-upi_ignored=copyv(fn_next_tok(0,NULL));
-upi__set_ignored=1;
-upi_line=895;upi_file="selfhost/compiler.upi";
-fn_expect_word(1,(Value[]){str("from")});
-upi_line=896;upi_file="selfhost/compiler.upi";
-upi_name=copyv(itemv(fn_next_tok(0,NULL),num(2)));
-upi__set_name=1;
-upi_line=897;upi_file="selfhost/compiler.upi";
-fn_shadow_mutation(1,(Value[]){(upi__set_name?upi_name:dyn_get("name"))});
-upi_line=898;upi_file="selfhost/compiler.upi";
-fn_emit_assign(2,(Value[]){(upi__set_name?upi_name:dyn_get("name")),add(add(str("remove_last(upi_"),(upi__set_name?upi_name:dyn_get("name"))),str(")"))});
-}
-else{
 upi_line=900;upi_file="selfhost/compiler.upi";
-if(truthy(fn_peek_is_word(1,(Value[]){str("item")}))){
+if(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("remove")))){
 upi_line=901;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
 upi_line=902;upi_file="selfhost/compiler.upi";
-upi_index=copyv(fn_parse_additive(0,NULL));
-upi__set_index=1;
+if(truthy(fn_peek_is_word(1,(Value[]){str("first")}))){
 upi_line=903;upi_file="selfhost/compiler.upi";
-fn_expect_word(1,(Value[]){str("from")});
+upi_ignored=copyv(fn_next_tok(0,NULL));
+upi__set_ignored=1;
 upi_line=904;upi_file="selfhost/compiler.upi";
+fn_expect_word(1,(Value[]){str("from")});
+upi_line=905;upi_file="selfhost/compiler.upi";
 upi_name=copyv(itemv(fn_next_tok(0,NULL),num(2)));
 upi__set_name=1;
-upi_line=905;upi_file="selfhost/compiler.upi";
-fn_shadow_mutation(1,(Value[]){(upi__set_name?upi_name:dyn_get("name"))});
 upi_line=906;upi_file="selfhost/compiler.upi";
+fn_shadow_mutation(1,(Value[]){(upi__set_name?upi_name:dyn_get("name"))});
+upi_line=907;upi_file="selfhost/compiler.upi";
+fn_emit_assign(2,(Value[]){(upi__set_name?upi_name:dyn_get("name")),add(add(str("remove_first(upi_"),(upi__set_name?upi_name:dyn_get("name"))),str(")"))});
+}
+else{
+upi_line=909;upi_file="selfhost/compiler.upi";
+if(truthy(fn_peek_is_word(1,(Value[]){str("last")}))){
+upi_line=910;upi_file="selfhost/compiler.upi";
+upi_ignored=copyv(fn_next_tok(0,NULL));
+upi__set_ignored=1;
+upi_line=911;upi_file="selfhost/compiler.upi";
+fn_expect_word(1,(Value[]){str("from")});
+upi_line=912;upi_file="selfhost/compiler.upi";
+upi_name=copyv(itemv(fn_next_tok(0,NULL),num(2)));
+upi__set_name=1;
+upi_line=913;upi_file="selfhost/compiler.upi";
+fn_shadow_mutation(1,(Value[]){(upi__set_name?upi_name:dyn_get("name"))});
+upi_line=914;upi_file="selfhost/compiler.upi";
+fn_emit_assign(2,(Value[]){(upi__set_name?upi_name:dyn_get("name")),add(add(str("remove_last(upi_"),(upi__set_name?upi_name:dyn_get("name"))),str(")"))});
+}
+else{
+upi_line=916;upi_file="selfhost/compiler.upi";
+if(truthy(fn_peek_is_word(1,(Value[]){str("item")}))){
+upi_line=917;upi_file="selfhost/compiler.upi";
+upi_ignored=copyv(fn_next_tok(0,NULL));
+upi__set_ignored=1;
+upi_line=918;upi_file="selfhost/compiler.upi";
+upi_index=copyv(fn_parse_additive(0,NULL));
+upi__set_index=1;
+upi_line=919;upi_file="selfhost/compiler.upi";
+fn_expect_word(1,(Value[]){str("from")});
+upi_line=920;upi_file="selfhost/compiler.upi";
+upi_name=copyv(itemv(fn_next_tok(0,NULL),num(2)));
+upi__set_name=1;
+upi_line=921;upi_file="selfhost/compiler.upi";
+fn_shadow_mutation(1,(Value[]){(upi__set_name?upi_name:dyn_get("name"))});
+upi_line=922;upi_file="selfhost/compiler.upi";
 fn_emit_assign(2,(Value[]){(upi__set_name?upi_name:dyn_get("name")),add(add(add(add(str("remove_item(upi_"),(upi__set_name?upi_name:dyn_get("name"))),str(",")),(upi__set_index?upi_index:dyn_get("index"))),str(")"))});
 }
 else{
-upi_line=908;upi_file="selfhost/compiler.upi";
+upi_line=924;upi_file="selfhost/compiler.upi";
 fn_expect_word(1,(Value[]){str("field")});
-upi_line=909;upi_file="selfhost/compiler.upi";
+upi_line=925;upi_file="selfhost/compiler.upi";
 upi_fname=copyv(fn_parse_additive(0,NULL));
 upi__set_fname=1;
-upi_line=910;upi_file="selfhost/compiler.upi";
+upi_line=926;upi_file="selfhost/compiler.upi";
 fn_expect_word(1,(Value[]){str("from")});
-upi_line=911;upi_file="selfhost/compiler.upi";
+upi_line=927;upi_file="selfhost/compiler.upi";
 upi_name=copyv(itemv(fn_next_tok(0,NULL),num(2)));
 upi__set_name=1;
-upi_line=912;upi_file="selfhost/compiler.upi";
+upi_line=928;upi_file="selfhost/compiler.upi";
 fn_shadow_mutation(1,(Value[]){(upi__set_name?upi_name:dyn_get("name"))});
-upi_line=913;upi_file="selfhost/compiler.upi";
+upi_line=929;upi_file="selfhost/compiler.upi";
 fn_emit_assign(2,(Value[]){(upi__set_name?upi_name:dyn_get("name")),add(add(add(add(str("remove_field(upi_"),(upi__set_name?upi_name:dyn_get("name"))),str(",")),(upi__set_fname?upi_fname:dyn_get("fname"))),str(")"))});
 }
 }
 }
 }
 else{
-upi_line=915;upi_file="selfhost/compiler.upi";
+upi_line=931;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("set")))){
-upi_line=916;upi_file="selfhost/compiler.upi";
+upi_line=932;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=917;upi_file="selfhost/compiler.upi";
+upi_line=933;upi_file="selfhost/compiler.upi";
 if(truthy(fn_peek_is_word(1,(Value[]){str("item")}))){
-upi_line=918;upi_file="selfhost/compiler.upi";
+upi_line=934;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
-upi_line=919;upi_file="selfhost/compiler.upi";
+upi_line=935;upi_file="selfhost/compiler.upi";
 upi_index=copyv(fn_parse_additive(0,NULL));
 upi__set_index=1;
-upi_line=920;upi_file="selfhost/compiler.upi";
+upi_line=936;upi_file="selfhost/compiler.upi";
 fn_expect_word(1,(Value[]){str("of")});
-upi_line=921;upi_file="selfhost/compiler.upi";
+upi_line=937;upi_file="selfhost/compiler.upi";
 upi_name=copyv(itemv(fn_next_tok(0,NULL),num(2)));
 upi__set_name=1;
-upi_line=922;upi_file="selfhost/compiler.upi";
+upi_line=938;upi_file="selfhost/compiler.upi";
 fn_expect_word(1,(Value[]){str("to")});
-upi_line=923;upi_file="selfhost/compiler.upi";
+upi_line=939;upi_file="selfhost/compiler.upi";
 upi_value=copyv(fn_parse_expr(0,NULL));
 upi__set_value=1;
-upi_line=924;upi_file="selfhost/compiler.upi";
+upi_line=940;upi_file="selfhost/compiler.upi";
 fn_shadow_mutation(1,(Value[]){(upi__set_name?upi_name:dyn_get("name"))});
-upi_line=925;upi_file="selfhost/compiler.upi";
+upi_line=941;upi_file="selfhost/compiler.upi";
 fn_emit_assign(2,(Value[]){(upi__set_name?upi_name:dyn_get("name")),add(add(add(add(add(add(str("set_item(upi_"),(upi__set_name?upi_name:dyn_get("name"))),str(",")),(upi__set_index?upi_index:dyn_get("index"))),str(",")),(upi__set_value?upi_value:dyn_get("value"))),str(")"))});
 }
 else{
-upi_line=927;upi_file="selfhost/compiler.upi";
+upi_line=943;upi_file="selfhost/compiler.upi";
 fn_expect_word(1,(Value[]){str("field")});
-upi_line=928;upi_file="selfhost/compiler.upi";
+upi_line=944;upi_file="selfhost/compiler.upi";
 upi_fname=copyv(fn_parse_additive(0,NULL));
 upi__set_fname=1;
-upi_line=929;upi_file="selfhost/compiler.upi";
+upi_line=945;upi_file="selfhost/compiler.upi";
 fn_expect_word(1,(Value[]){str("of")});
-upi_line=930;upi_file="selfhost/compiler.upi";
+upi_line=946;upi_file="selfhost/compiler.upi";
 upi_name=copyv(itemv(fn_next_tok(0,NULL),num(2)));
 upi__set_name=1;
-upi_line=931;upi_file="selfhost/compiler.upi";
+upi_line=947;upi_file="selfhost/compiler.upi";
 fn_expect_word(1,(Value[]){str("to")});
-upi_line=932;upi_file="selfhost/compiler.upi";
+upi_line=948;upi_file="selfhost/compiler.upi";
 upi_value=copyv(fn_parse_expr(0,NULL));
 upi__set_value=1;
-upi_line=933;upi_file="selfhost/compiler.upi";
+upi_line=949;upi_file="selfhost/compiler.upi";
 fn_shadow_mutation(1,(Value[]){(upi__set_name?upi_name:dyn_get("name"))});
-upi_line=934;upi_file="selfhost/compiler.upi";
+upi_line=950;upi_file="selfhost/compiler.upi";
 fn_emit_assign(2,(Value[]){(upi__set_name?upi_name:dyn_get("name")),add(add(add(add(add(add(str("set_field(upi_"),(upi__set_name?upi_name:dyn_get("name"))),str(",")),(upi__set_fname?upi_fname:dyn_get("fname"))),str(",")),(upi__set_value?upi_value:dyn_get("value"))),str(")"))});
 }
 }
 else{
-upi_line=936;upi_file="selfhost/compiler.upi";
+upi_line=952;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("use")))){
-upi_line=937;upi_file="selfhost/compiler.upi";
+upi_line=953;upi_file="selfhost/compiler.upi";
 fn_fail(1,(Value[]){str("use must be at the top level")});
 }
 else{
-upi_line=939;upi_file="selfhost/compiler.upi";
+upi_line=955;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("serve")))){
-upi_line=940;upi_file="selfhost/compiler.upi";
+upi_line=956;upi_file="selfhost/compiler.upi";
 fn_unsupported(1,(Value[]){str("serve website")});
 }
 else{
-upi_line=942;upi_file="selfhost/compiler.upi";
+upi_line=958;upi_file="selfhost/compiler.upi";
 fn_emit(1,(Value[]){add(fn_parse_expr(0,NULL),str(";\n"))});
 }
 }
@@ -2779,9 +2819,9 @@ fn_emit(1,(Value[]){add(fn_parse_expr(0,NULL),str(";\n"))});
 }
 }
 }
-upi_line=943;upi_file="selfhost/compiler.upi";
+upi_line=959;upi_file="selfhost/compiler.upi";
 if(truthy((truthy((truthy((truthy((truthy((truthy(ne((upi__set_word?upi_word:dyn_get("word")),str("when")))?num(truthy(ne((upi__set_word?upi_word:dyn_get("word")),str("while")))):num(0)))?num(truthy(ne((upi__set_word?upi_word:dyn_get("word")),str("repeat")))):num(0)))?num(truthy(ne((upi__set_word?upi_word:dyn_get("word")),str("for")))):num(0)))?num(truthy(ne((upi__set_word?upi_word:dyn_get("word")),str("to")))):num(0)))?num(truthy(le(dyn_get("epos"),lengthv(dyn_get("etoks"))))):num(0)))){
-upi_line=944;upi_file="selfhost/compiler.upi";
+upi_line=960;upi_file="selfhost/compiler.upi";
 fn_fail(1,(Value[]){str("unexpected extra words")});
 }
 return num(0);}
@@ -2797,130 +2837,130 @@ Value upi_first_word=num(0);int upi__set_first_word=0;
 Value upi_name=num(0);int upi__set_name=0;
 Value upi_same=num(0);int upi__set_same=0;
 Value upi_k=num(0);int upi__set_k=0;
-upi_line=947;upi_file="selfhost/compiler.upi";
+upi_line=963;upi_file="selfhost/compiler.upi";
 upi_names=copyv(listv(0,NULL));
 upi__set_names=1;
-upi_line=948;upi_file="selfhost/compiler.upi";
+upi_line=964;upi_file="selfhost/compiler.upi";
 upi_i=copyv((upi__set_start?upi_start:dyn_get("start")));
 upi__set_i=1;
-upi_line=949;upi_file="selfhost/compiler.upi";
+upi_line=965;upi_file="selfhost/compiler.upi";
 while(truthy((truthy(le((upi__set_i?upi_i:dyn_get("i")),lengthv(dyn_get("src_lines"))))?num(truthy(gt(fn_line_indent(1,(Value[]){(upi__set_i?upi_i:dyn_get("i"))}),(upi__set_indent?upi_indent:dyn_get("indent"))))):num(0)))){
-upi_line=950;upi_file="selfhost/compiler.upi";
+upi_line=966;upi_file="selfhost/compiler.upi";
 upi_toks=copyv(fn_lex(1,(Value[]){fn_line_text(1,(Value[]){(upi__set_i?upi_i:dyn_get("i"))})}));
 upi__set_toks=1;
-upi_line=951;upi_file="selfhost/compiler.upi";
+upi_line=967;upi_file="selfhost/compiler.upi";
 upi_first_word=copyv(itemv(itemv((upi__set_toks?upi_toks:dyn_get("toks")),num(1)),num(2)));
 upi__set_first_word=1;
-upi_line=952;upi_file="selfhost/compiler.upi";
+upi_line=968;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(ge(lengthv((upi__set_toks?upi_toks:dyn_get("toks"))),num(2)))?num(truthy((truthy(eq((upi__set_first_word?upi_first_word:dyn_get("first_word")),str("let")))?num(1):num(truthy(eq((upi__set_first_word?upi_first_word:dyn_get("first_word")),str("ask"))))))):num(0)))){
-upi_line=953;upi_file="selfhost/compiler.upi";
+upi_line=969;upi_file="selfhost/compiler.upi";
 upi_name=copyv(itemv(itemv((upi__set_toks?upi_toks:dyn_get("toks")),num(2)),num(2)));
 upi__set_name=1;
-upi_line=954;upi_file="selfhost/compiler.upi";
+upi_line=970;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(contains((upi__set_names?upi_names:dyn_get("names")),(upi__set_name?upi_name:dyn_get("name"))))?num(1):num(truthy(contains(dyn_get("shared_vars"),(upi__set_name?upi_name:dyn_get("name")))))))){
-upi_line=955;upi_file="selfhost/compiler.upi";
+upi_line=971;upi_file="selfhost/compiler.upi";
 upi_same=copyv(num(1));
 upi__set_same=1;
 }
 else{
-upi_line=957;upi_file="selfhost/compiler.upi";
+upi_line=973;upi_file="selfhost/compiler.upi";
 if(!upi__set_names){upi_names=copyv(dyn_get("names"));upi__set_names=1;}
 upi_names=add_to(upi_names,(upi__set_name?upi_name:dyn_get("name")));
 upi__set_names=1;
 }
 }
-upi_line=958;upi_file="selfhost/compiler.upi";
+upi_line=974;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(ge(lengthv((upi__set_toks?upi_toks:dyn_get("toks"))),num(3)))?num(truthy(eq((upi__set_first_word?upi_first_word:dyn_get("first_word")),str("for")))):num(0)))){
-upi_line=959;upi_file="selfhost/compiler.upi";
+upi_line=975;upi_file="selfhost/compiler.upi";
 upi_name=copyv(itemv(itemv((upi__set_toks?upi_toks:dyn_get("toks")),num(3)),num(2)));
 upi__set_name=1;
-upi_line=960;upi_file="selfhost/compiler.upi";
+upi_line=976;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(contains((upi__set_names?upi_names:dyn_get("names")),(upi__set_name?upi_name:dyn_get("name"))))?num(1):num(truthy(contains(dyn_get("shared_vars"),(upi__set_name?upi_name:dyn_get("name")))))))){
-upi_line=961;upi_file="selfhost/compiler.upi";
+upi_line=977;upi_file="selfhost/compiler.upi";
 upi_same=copyv(num(1));
 upi__set_same=1;
 }
 else{
-upi_line=963;upi_file="selfhost/compiler.upi";
+upi_line=979;upi_file="selfhost/compiler.upi";
 if(!upi__set_names){upi_names=copyv(dyn_get("names"));upi__set_names=1;}
 upi_names=add_to(upi_names,(upi__set_name?upi_name:dyn_get("name")));
 upi__set_names=1;
 }
 }
-upi_line=964;upi_file="selfhost/compiler.upi";
+upi_line=980;upi_file="selfhost/compiler.upi";
 if(truthy((truthy((truthy((truthy(ge(lengthv((upi__set_toks?upi_toks:dyn_get("toks"))),num(3)))?num(truthy(eq((upi__set_first_word?upi_first_word:dyn_get("first_word")),str("otherwise")))):num(0)))?num(truthy(ne(itemv(itemv((upi__set_toks?upi_toks:dyn_get("toks")),num(2)),num(2)),str("when")))):num(0)))?num(truthy(eq(itemv(itemv((upi__set_toks?upi_toks:dyn_get("toks")),num(3)),num(2)),str(":")))):num(0)))){
-upi_line=965;upi_file="selfhost/compiler.upi";
+upi_line=981;upi_file="selfhost/compiler.upi";
 upi_name=copyv(itemv(itemv((upi__set_toks?upi_toks:dyn_get("toks")),num(2)),num(2)));
 upi__set_name=1;
-upi_line=966;upi_file="selfhost/compiler.upi";
+upi_line=982;upi_file="selfhost/compiler.upi";
 if(truthy(contains((upi__set_names?upi_names:dyn_get("names")),(upi__set_name?upi_name:dyn_get("name"))))){
-upi_line=967;upi_file="selfhost/compiler.upi";
+upi_line=983;upi_file="selfhost/compiler.upi";
 upi_same=copyv(num(1));
 upi__set_same=1;
 }
 else{
-upi_line=969;upi_file="selfhost/compiler.upi";
+upi_line=985;upi_file="selfhost/compiler.upi";
 if(!upi__set_names){upi_names=copyv(dyn_get("names"));upi__set_names=1;}
 upi_names=add_to(upi_names,(upi__set_name?upi_name:dyn_get("name")));
 upi__set_names=1;
 }
 }
-upi_line=970;upi_file="selfhost/compiler.upi";
+upi_line=986;upi_file="selfhost/compiler.upi";
 if(truthy((truthy((truthy(eq((upi__set_first_word?upi_first_word:dyn_get("first_word")),str("add")))?num(1):num(truthy(eq((upi__set_first_word?upi_first_word:dyn_get("first_word")),str("remove"))))))?num(truthy(ge(lengthv((upi__set_toks?upi_toks:dyn_get("toks"))),num(2)))):num(0)))){
-upi_line=971;upi_file="selfhost/compiler.upi";
+upi_line=987;upi_file="selfhost/compiler.upi";
 upi_name=copyv(itemv(lastv((upi__set_toks?upi_toks:dyn_get("toks"))),num(2)));
 upi__set_name=1;
-upi_line=972;upi_file="selfhost/compiler.upi";
+upi_line=988;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(contains((upi__set_names?upi_names:dyn_get("names")),(upi__set_name?upi_name:dyn_get("name"))))?num(1):num(truthy(contains(dyn_get("shared_vars"),(upi__set_name?upi_name:dyn_get("name")))))))){
-upi_line=973;upi_file="selfhost/compiler.upi";
+upi_line=989;upi_file="selfhost/compiler.upi";
 upi_same=copyv(num(1));
 upi__set_same=1;
 }
 else{
-upi_line=975;upi_file="selfhost/compiler.upi";
+upi_line=991;upi_file="selfhost/compiler.upi";
 if(!upi__set_names){upi_names=copyv(dyn_get("names"));upi__set_names=1;}
 upi_names=add_to(upi_names,(upi__set_name?upi_name:dyn_get("name")));
 upi__set_names=1;
 }
 }
-upi_line=976;upi_file="selfhost/compiler.upi";
+upi_line=992;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_first_word?upi_first_word:dyn_get("first_word")),str("set")))){
-upi_line=977;upi_file="selfhost/compiler.upi";
+upi_line=993;upi_file="selfhost/compiler.upi";
 upi_k=copyv(num(1));
 upi__set_k=1;
-upi_line=978;upi_file="selfhost/compiler.upi";
+upi_line=994;upi_file="selfhost/compiler.upi";
 while(truthy(lt((upi__set_k?upi_k:dyn_get("k")),lengthv((upi__set_toks?upi_toks:dyn_get("toks")))))){
-upi_line=979;upi_file="selfhost/compiler.upi";
+upi_line=995;upi_file="selfhost/compiler.upi";
 if(truthy(eq(itemv(itemv((upi__set_toks?upi_toks:dyn_get("toks")),(upi__set_k?upi_k:dyn_get("k"))),num(2)),str("of")))){
-upi_line=980;upi_file="selfhost/compiler.upi";
+upi_line=996;upi_file="selfhost/compiler.upi";
 upi_name=copyv(itemv(itemv((upi__set_toks?upi_toks:dyn_get("toks")),add((upi__set_k?upi_k:dyn_get("k")),num(1))),num(2)));
 upi__set_name=1;
-upi_line=981;upi_file="selfhost/compiler.upi";
+upi_line=997;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(contains((upi__set_names?upi_names:dyn_get("names")),(upi__set_name?upi_name:dyn_get("name"))))?num(1):num(truthy(contains(dyn_get("shared_vars"),(upi__set_name?upi_name:dyn_get("name")))))))){
-upi_line=982;upi_file="selfhost/compiler.upi";
+upi_line=998;upi_file="selfhost/compiler.upi";
 upi_same=copyv(num(1));
 upi__set_same=1;
 }
 else{
-upi_line=984;upi_file="selfhost/compiler.upi";
+upi_line=1000;upi_file="selfhost/compiler.upi";
 if(!upi__set_names){upi_names=copyv(dyn_get("names"));upi__set_names=1;}
 upi_names=add_to(upi_names,(upi__set_name?upi_name:dyn_get("name")));
 upi__set_names=1;
 }
-upi_line=985;upi_file="selfhost/compiler.upi";
+upi_line=1001;upi_file="selfhost/compiler.upi";
 upi_k=copyv(lengthv((upi__set_toks?upi_toks:dyn_get("toks"))));
 upi__set_k=1;
 }
-upi_line=986;upi_file="selfhost/compiler.upi";
+upi_line=1002;upi_file="selfhost/compiler.upi";
 upi_k=copyv(add((upi__set_k?upi_k:dyn_get("k")),num(1)));
 upi__set_k=1;
 }
 }
-upi_line=987;upi_file="selfhost/compiler.upi";
+upi_line=1003;upi_file="selfhost/compiler.upi";
 upi_i=copyv(add((upi__set_i?upi_i:dyn_get("i")),num(1)));
 upi__set_i=1;
 }
-upi_line=988;upi_file="selfhost/compiler.upi";
+upi_line=1004;upi_file="selfhost/compiler.upi";
 return (upi__set_names?upi_names:dyn_get("names"));
 return num(0);}
 Value fn_collect_locals(int upi__argc,Value*upi__argv){enter_call("collect_locals");Value upi__ret=fn_collect_locals_body(upi__argc,upi__argv);leave_call();return upi__ret;}
@@ -2936,158 +2976,158 @@ Value upi_locals=num(0);int upi__set_locals=0;
 Value upi_param=num(0);int upi__set_param=0;
 Value upi_k=num(0);int upi__set_k=0;
 Value upi_same=num(0);int upi__set_same=0;
-upi_line=991;upi_file="selfhost/compiler.upi";
+upi_line=1007;upi_file="selfhost/compiler.upi";
 if(truthy(ne((upi__set_indent?upi_indent:dyn_get("indent")),num(0)))){
-upi_line=992;upi_file="selfhost/compiler.upi";
+upi_line=1008;upi_file="selfhost/compiler.upi";
 fn_fail(1,(Value[]){str("functions must be at the top level")});
 }
-upi_line=993;upi_file="selfhost/compiler.upi";
+upi_line=1009;upi_file="selfhost/compiler.upi";
 if(truthy(eq(dyn_get("in_function"),num(1)))){
-upi_line=994;upi_file="selfhost/compiler.upi";
+upi_line=1010;upi_file="selfhost/compiler.upi";
 fn_fail(1,(Value[]){str("nested functions are not supported yet")});
 }
-upi_line=995;upi_file="selfhost/compiler.upi";
-upi_ignored=copyv(fn_next_tok(0,NULL));
-upi__set_ignored=1;
-upi_line=996;upi_file="selfhost/compiler.upi";
-upi_name=copyv(itemv(fn_next_tok(0,NULL),num(2)));
-upi__set_name=1;
-upi_line=997;upi_file="selfhost/compiler.upi";
-upi_params=copyv(listv(0,NULL));
-upi__set_params=1;
-upi_line=998;upi_file="selfhost/compiler.upi";
-upi_many_name=copyv(str(""));
-upi__set_many_name=1;
-upi_line=999;upi_file="selfhost/compiler.upi";
-if(truthy(eq(fn_peek_is_op(1,(Value[]){str(":")}),num(0)))){
-upi_line=1000;upi_file="selfhost/compiler.upi";
-upi_done=copyv(num(0));
-upi__set_done=1;
-upi_line=1001;upi_file="selfhost/compiler.upi";
-while(truthy(eq((upi__set_done?upi_done:dyn_get("done")),num(0)))){
-upi_line=1002;upi_file="selfhost/compiler.upi";
-if(truthy(fn_peek_is_word(1,(Value[]){str("many")}))){
-upi_line=1003;upi_file="selfhost/compiler.upi";
-upi_ignored=copyv(fn_next_tok(0,NULL));
-upi__set_ignored=1;
-upi_line=1004;upi_file="selfhost/compiler.upi";
-upi_many_name=copyv(itemv(fn_next_tok(0,NULL),num(2)));
-upi__set_many_name=1;
-upi_line=1005;upi_file="selfhost/compiler.upi";
-upi_done=copyv(num(1));
-upi__set_done=1;
-}
-else{
-upi_line=1007;upi_file="selfhost/compiler.upi";
-if(!upi__set_params){upi_params=copyv(dyn_get("params"));upi__set_params=1;}
-upi_params=add_to(upi_params,itemv(fn_next_tok(0,NULL),num(2)));
-upi__set_params=1;
-upi_line=1008;upi_file="selfhost/compiler.upi";
-if(truthy(fn_peek_is_word(1,(Value[]){str("and")}))){
-upi_line=1009;upi_file="selfhost/compiler.upi";
-upi_ignored=copyv(fn_next_tok(0,NULL));
-upi__set_ignored=1;
-upi_line=1010;upi_file="selfhost/compiler.upi";
-if(truthy(fn_peek_is_word(1,(Value[]){str("many")}))){
 upi_line=1011;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_next_tok(0,NULL));
 upi__set_ignored=1;
 upi_line=1012;upi_file="selfhost/compiler.upi";
+upi_name=copyv(itemv(fn_next_tok(0,NULL),num(2)));
+upi__set_name=1;
+upi_line=1013;upi_file="selfhost/compiler.upi";
+upi_params=copyv(listv(0,NULL));
+upi__set_params=1;
+upi_line=1014;upi_file="selfhost/compiler.upi";
+upi_many_name=copyv(str(""));
+upi__set_many_name=1;
+upi_line=1015;upi_file="selfhost/compiler.upi";
+if(truthy(eq(fn_peek_is_op(1,(Value[]){str(":")}),num(0)))){
+upi_line=1016;upi_file="selfhost/compiler.upi";
+upi_done=copyv(num(0));
+upi__set_done=1;
+upi_line=1017;upi_file="selfhost/compiler.upi";
+while(truthy(eq((upi__set_done?upi_done:dyn_get("done")),num(0)))){
+upi_line=1018;upi_file="selfhost/compiler.upi";
+if(truthy(fn_peek_is_word(1,(Value[]){str("many")}))){
+upi_line=1019;upi_file="selfhost/compiler.upi";
+upi_ignored=copyv(fn_next_tok(0,NULL));
+upi__set_ignored=1;
+upi_line=1020;upi_file="selfhost/compiler.upi";
 upi_many_name=copyv(itemv(fn_next_tok(0,NULL),num(2)));
 upi__set_many_name=1;
-upi_line=1013;upi_file="selfhost/compiler.upi";
+upi_line=1021;upi_file="selfhost/compiler.upi";
+upi_done=copyv(num(1));
+upi__set_done=1;
+}
+else{
+upi_line=1023;upi_file="selfhost/compiler.upi";
+if(!upi__set_params){upi_params=copyv(dyn_get("params"));upi__set_params=1;}
+upi_params=add_to(upi_params,itemv(fn_next_tok(0,NULL),num(2)));
+upi__set_params=1;
+upi_line=1024;upi_file="selfhost/compiler.upi";
+if(truthy(fn_peek_is_word(1,(Value[]){str("and")}))){
+upi_line=1025;upi_file="selfhost/compiler.upi";
+upi_ignored=copyv(fn_next_tok(0,NULL));
+upi__set_ignored=1;
+upi_line=1026;upi_file="selfhost/compiler.upi";
+if(truthy(fn_peek_is_word(1,(Value[]){str("many")}))){
+upi_line=1027;upi_file="selfhost/compiler.upi";
+upi_ignored=copyv(fn_next_tok(0,NULL));
+upi__set_ignored=1;
+upi_line=1028;upi_file="selfhost/compiler.upi";
+upi_many_name=copyv(itemv(fn_next_tok(0,NULL),num(2)));
+upi__set_many_name=1;
+upi_line=1029;upi_file="selfhost/compiler.upi";
 upi_done=copyv(num(1));
 upi__set_done=1;
 }
 }
 else{
-upi_line=1015;upi_file="selfhost/compiler.upi";
+upi_line=1031;upi_file="selfhost/compiler.upi";
 upi_done=copyv(num(1));
 upi__set_done=1;
 }
 }
 }
 }
-upi_line=1016;upi_file="selfhost/compiler.upi";
+upi_line=1032;upi_file="selfhost/compiler.upi";
 fn_expect_op(1,(Value[]){str(":")});
-upi_line=1017;upi_file="selfhost/compiler.upi";
+upi_line=1033;upi_file="selfhost/compiler.upi";
 upi_locals=copyv(fn_collect_locals(2,(Value[]){dyn_get("lpos"),(upi__set_indent?upi_indent:dyn_get("indent"))}));
 upi__set_locals=1;
-upi_line=1018;upi_file="selfhost/compiler.upi";
+upi_line=1034;upi_file="selfhost/compiler.upi";
 upi_try_depth=copyv(num(0));
 global_set("try_depth",upi_try_depth);
-upi_line=1019;upi_file="selfhost/compiler.upi";
+upi_line=1035;upi_file="selfhost/compiler.upi";
 upi_loop_try_stack=copyv(listv(0,NULL));
 global_set("loop_try_stack",upi_loop_try_stack);
-upi_line=1020;upi_file="selfhost/compiler.upi";
+upi_line=1036;upi_file="selfhost/compiler.upi";
 upi_in_function=copyv(num(1));
 global_set("in_function",upi_in_function);
-upi_line=1021;upi_file="selfhost/compiler.upi";
+upi_line=1037;upi_file="selfhost/compiler.upi";
 upi_current_locals=copyv(listv(0,NULL));
 global_set("current_locals",upi_current_locals);
-upi_line=1022;upi_file="selfhost/compiler.upi";
+upi_line=1038;upi_file="selfhost/compiler.upi";
 {Value upi__iter1=copyv((upi__set_params?upi_params:dyn_get("params")));for(int upi__i1=0;upi__i1<iter_len(upi__iter1);upi__i1++){
 upi_param=iter_item(upi__iter1,upi__i1);
 upi__set_param=1;
-upi_line=1023;upi_file="selfhost/compiler.upi";
+upi_line=1039;upi_file="selfhost/compiler.upi";
 upi_current_locals=add_to(upi_current_locals,(upi__set_param?upi_param:dyn_get("param")));
 global_set("current_locals",upi_current_locals);
 }}
-upi_line=1024;upi_file="selfhost/compiler.upi";
+upi_line=1040;upi_file="selfhost/compiler.upi";
 if(truthy(ne((upi__set_many_name?upi_many_name:dyn_get("many_name")),str("")))){
-upi_line=1025;upi_file="selfhost/compiler.upi";
+upi_line=1041;upi_file="selfhost/compiler.upi";
 upi_current_locals=add_to(upi_current_locals,(upi__set_many_name?upi_many_name:dyn_get("many_name")));
 global_set("current_locals",upi_current_locals);
 }
-upi_line=1026;upi_file="selfhost/compiler.upi";
+upi_line=1042;upi_file="selfhost/compiler.upi";
 fn_emit(1,(Value[]){add(add(str("Value fn_"),(upi__set_name?upi_name:dyn_get("name"))),str("_body(int upi__argc,Value*upi__argv){\n"))});
-upi_line=1027;upi_file="selfhost/compiler.upi";
+upi_line=1043;upi_file="selfhost/compiler.upi";
 fn_emit(1,(Value[]){add(add(add(add(str("if(upi__argc<"),lengthv((upi__set_params?upi_params:dyn_get("params")))),str(")die(\"not enough arguments for ")),(upi__set_name?upi_name:dyn_get("name"))),str("\");\n"))});
-upi_line=1028;upi_file="selfhost/compiler.upi";
+upi_line=1044;upi_file="selfhost/compiler.upi";
 upi_k=copyv(num(1));
 upi__set_k=1;
-upi_line=1029;upi_file="selfhost/compiler.upi";
+upi_line=1045;upi_file="selfhost/compiler.upi";
 while(truthy(le((upi__set_k?upi_k:dyn_get("k")),lengthv((upi__set_params?upi_params:dyn_get("params")))))){
-upi_line=1030;upi_file="selfhost/compiler.upi";
+upi_line=1046;upi_file="selfhost/compiler.upi";
 fn_emit(1,(Value[]){add(add(add(add(add(add(str("Value upi_"),itemv((upi__set_params?upi_params:dyn_get("params")),(upi__set_k?upi_k:dyn_get("k")))),str("=copyv(upi__argv[")),sub((upi__set_k?upi_k:dyn_get("k")),num(1))),str("]);int upi__set_")),itemv((upi__set_params?upi_params:dyn_get("params")),(upi__set_k?upi_k:dyn_get("k")))),str("=1;\n"))});
-upi_line=1031;upi_file="selfhost/compiler.upi";
+upi_line=1047;upi_file="selfhost/compiler.upi";
 upi_k=copyv(add((upi__set_k?upi_k:dyn_get("k")),num(1)));
 upi__set_k=1;
 }
-upi_line=1032;upi_file="selfhost/compiler.upi";
+upi_line=1048;upi_file="selfhost/compiler.upi";
 if(truthy(ne((upi__set_many_name?upi_many_name:dyn_get("many_name")),str("")))){
-upi_line=1033;upi_file="selfhost/compiler.upi";
+upi_line=1049;upi_file="selfhost/compiler.upi";
 fn_emit(1,(Value[]){add(add(add(add(add(add(add(add(add(add(add(add(str("Value upi_"),(upi__set_many_name?upi_many_name:dyn_get("many_name"))),str("=listv(upi__argc>")),lengthv((upi__set_params?upi_params:dyn_get("params")))),str("?upi__argc-")),lengthv((upi__set_params?upi_params:dyn_get("params")))),str(":0,upi__argc>")),lengthv((upi__set_params?upi_params:dyn_get("params")))),str("?upi__argv+")),lengthv((upi__set_params?upi_params:dyn_get("params")))),str(":NULL);int upi__set_")),(upi__set_many_name?upi_many_name:dyn_get("many_name"))),str("=1;\n"))});
 }
-upi_line=1034;upi_file="selfhost/compiler.upi";
+upi_line=1050;upi_file="selfhost/compiler.upi";
 upi_k=copyv(num(1));
 upi__set_k=1;
-upi_line=1035;upi_file="selfhost/compiler.upi";
+upi_line=1051;upi_file="selfhost/compiler.upi";
 while(truthy(le((upi__set_k?upi_k:dyn_get("k")),lengthv((upi__set_locals?upi_locals:dyn_get("locals")))))){
-upi_line=1036;upi_file="selfhost/compiler.upi";
+upi_line=1052;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(contains((upi__set_params?upi_params:dyn_get("params")),itemv((upi__set_locals?upi_locals:dyn_get("locals")),(upi__set_k?upi_k:dyn_get("k")))))?num(1):num(truthy(eq(itemv((upi__set_locals?upi_locals:dyn_get("locals")),(upi__set_k?upi_k:dyn_get("k"))),(upi__set_many_name?upi_many_name:dyn_get("many_name")))))))){
-upi_line=1037;upi_file="selfhost/compiler.upi";
+upi_line=1053;upi_file="selfhost/compiler.upi";
 upi_same=copyv(num(1));
 upi__set_same=1;
 }
 else{
-upi_line=1039;upi_file="selfhost/compiler.upi";
+upi_line=1055;upi_file="selfhost/compiler.upi";
 fn_emit(1,(Value[]){add(add(add(add(str("Value upi_"),itemv((upi__set_locals?upi_locals:dyn_get("locals")),(upi__set_k?upi_k:dyn_get("k")))),str("=num(0);int upi__set_")),itemv((upi__set_locals?upi_locals:dyn_get("locals")),(upi__set_k?upi_k:dyn_get("k")))),str("=0;\n"))});
 }
-upi_line=1040;upi_file="selfhost/compiler.upi";
+upi_line=1056;upi_file="selfhost/compiler.upi";
 upi_k=copyv(add((upi__set_k?upi_k:dyn_get("k")),num(1)));
 upi__set_k=1;
 }
-upi_line=1041;upi_file="selfhost/compiler.upi";
+upi_line=1057;upi_file="selfhost/compiler.upi";
 fn_parse_block(1,(Value[]){fn_body_indent(1,(Value[]){(upi__set_indent?upi_indent:dyn_get("indent"))})});
-upi_line=1042;upi_file="selfhost/compiler.upi";
+upi_line=1058;upi_file="selfhost/compiler.upi";
 upi_current_locals=copyv(listv(0,NULL));
 global_set("current_locals",upi_current_locals);
-upi_line=1043;upi_file="selfhost/compiler.upi";
+upi_line=1059;upi_file="selfhost/compiler.upi";
 fn_emit(1,(Value[]){str("return num(0);}\n")});
-upi_line=1044;upi_file="selfhost/compiler.upi";
+upi_line=1060;upi_file="selfhost/compiler.upi";
 fn_emit(1,(Value[]){add(add(add(add(add(add(str("Value fn_"),(upi__set_name?upi_name:dyn_get("name"))),str("(int upi__argc,Value*upi__argv){enter_call(\"")),(upi__set_name?upi_name:dyn_get("name"))),str("\");Value upi__ret=fn_")),(upi__set_name?upi_name:dyn_get("name"))),str("_body(upi__argc,upi__argv);leave_call();return upi__ret;}\n"))});
-upi_line=1045;upi_file="selfhost/compiler.upi";
+upi_line=1061;upi_file="selfhost/compiler.upi";
 upi_in_function=copyv(num(0));
 global_set("in_function",upi_in_function);
 return num(0);}
@@ -3102,230 +3142,230 @@ Value upi_name=num(0);int upi__set_name=0;
 Value upi_same=num(0);int upi__set_same=0;
 Value upi_arity=num(0);int upi__set_arity=0;
 Value upi_k=num(0);int upi__set_k=0;
-upi_line=1048;upi_file="selfhost/compiler.upi";
+upi_line=1064;upi_file="selfhost/compiler.upi";
 upi_i=copyv(num(1));
 upi__set_i=1;
-upi_line=1049;upi_file="selfhost/compiler.upi";
+upi_line=1065;upi_file="selfhost/compiler.upi";
 upi_in_func=copyv(num(0));
 upi__set_in_func=1;
-upi_line=1050;upi_file="selfhost/compiler.upi";
+upi_line=1066;upi_file="selfhost/compiler.upi";
 while(truthy(le((upi__set_i?upi_i:dyn_get("i")),lengthv(dyn_get("src_lines"))))){
-upi_line=1051;upi_file="selfhost/compiler.upi";
+upi_line=1067;upi_file="selfhost/compiler.upi";
 upi_toks=copyv(fn_lex(1,(Value[]){fn_line_text(1,(Value[]){(upi__set_i?upi_i:dyn_get("i"))})}));
 upi__set_toks=1;
-upi_line=1052;upi_file="selfhost/compiler.upi";
+upi_line=1068;upi_file="selfhost/compiler.upi";
 upi_word=copyv(itemv(itemv((upi__set_toks?upi_toks:dyn_get("toks")),num(1)),num(2)));
 upi__set_word=1;
-upi_line=1053;upi_file="selfhost/compiler.upi";
+upi_line=1069;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(eq(fn_line_indent(1,(Value[]){(upi__set_i?upi_i:dyn_get("i"))}),num(0)))?num(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("to")))):num(0)))){
-upi_line=1054;upi_file="selfhost/compiler.upi";
+upi_line=1070;upi_file="selfhost/compiler.upi";
 upi_in_func=copyv(num(1));
 upi__set_in_func=1;
 }
-upi_line=1055;upi_file="selfhost/compiler.upi";
+upi_line=1071;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(eq(fn_line_indent(1,(Value[]){(upi__set_i?upi_i:dyn_get("i"))}),num(0)))?num(truthy(ne((upi__set_word?upi_word:dyn_get("word")),str("to")))):num(0)))){
-upi_line=1056;upi_file="selfhost/compiler.upi";
+upi_line=1072;upi_file="selfhost/compiler.upi";
 upi_in_func=copyv(num(0));
 upi__set_in_func=1;
 }
-upi_line=1057;upi_file="selfhost/compiler.upi";
+upi_line=1073;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(eq((upi__set_in_func?upi_in_func:dyn_get("in_func")),num(0)))?num(truthy((truthy((truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("let")))?num(1):num(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("ask"))))))?num(1):num(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("global"))))))):num(0)))){
-upi_line=1058;upi_file="selfhost/compiler.upi";
+upi_line=1074;upi_file="selfhost/compiler.upi";
 upi_name=copyv(itemv(itemv((upi__set_toks?upi_toks:dyn_get("toks")),num(2)),num(2)));
 upi__set_name=1;
-upi_line=1059;upi_file="selfhost/compiler.upi";
+upi_line=1075;upi_file="selfhost/compiler.upi";
 if(truthy(contains(dyn_get("main_vars"),(upi__set_name?upi_name:dyn_get("name"))))){
-upi_line=1060;upi_file="selfhost/compiler.upi";
+upi_line=1076;upi_file="selfhost/compiler.upi";
 upi_same=copyv(num(1));
 upi__set_same=1;
 }
 else{
-upi_line=1062;upi_file="selfhost/compiler.upi";
+upi_line=1078;upi_file="selfhost/compiler.upi";
 upi_main_vars=add_to(upi_main_vars,(upi__set_name?upi_name:dyn_get("name")));
 global_set("main_vars",upi_main_vars);
 }
 }
-upi_line=1063;upi_file="selfhost/compiler.upi";
+upi_line=1079;upi_file="selfhost/compiler.upi";
 if(truthy((truthy((truthy(eq((upi__set_in_func?upi_in_func:dyn_get("in_func")),num(0)))?num(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("for")))):num(0)))?num(truthy(ge(lengthv((upi__set_toks?upi_toks:dyn_get("toks"))),num(3)))):num(0)))){
-upi_line=1064;upi_file="selfhost/compiler.upi";
+upi_line=1080;upi_file="selfhost/compiler.upi";
 upi_name=copyv(itemv(itemv((upi__set_toks?upi_toks:dyn_get("toks")),num(3)),num(2)));
 upi__set_name=1;
-upi_line=1065;upi_file="selfhost/compiler.upi";
+upi_line=1081;upi_file="selfhost/compiler.upi";
 if(truthy(contains(dyn_get("main_vars"),(upi__set_name?upi_name:dyn_get("name"))))){
-upi_line=1066;upi_file="selfhost/compiler.upi";
+upi_line=1082;upi_file="selfhost/compiler.upi";
 upi_same=copyv(num(1));
 upi__set_same=1;
 }
 else{
-upi_line=1068;upi_file="selfhost/compiler.upi";
+upi_line=1084;upi_file="selfhost/compiler.upi";
 upi_main_vars=add_to(upi_main_vars,(upi__set_name?upi_name:dyn_get("name")));
 global_set("main_vars",upi_main_vars);
 }
 }
-upi_line=1069;upi_file="selfhost/compiler.upi";
+upi_line=1085;upi_file="selfhost/compiler.upi";
 if(truthy((truthy((truthy((truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("otherwise")))?num(truthy(ge(lengthv((upi__set_toks?upi_toks:dyn_get("toks"))),num(3)))):num(0)))?num(truthy(ne(itemv(itemv((upi__set_toks?upi_toks:dyn_get("toks")),num(2)),num(2)),str("when")))):num(0)))?num(truthy(eq(itemv(itemv((upi__set_toks?upi_toks:dyn_get("toks")),num(3)),num(2)),str(":")))):num(0)))){
-upi_line=1070;upi_file="selfhost/compiler.upi";
+upi_line=1086;upi_file="selfhost/compiler.upi";
 upi_name=copyv(itemv(itemv((upi__set_toks?upi_toks:dyn_get("toks")),num(2)),num(2)));
 upi__set_name=1;
-upi_line=1071;upi_file="selfhost/compiler.upi";
+upi_line=1087;upi_file="selfhost/compiler.upi";
 if(truthy(contains(dyn_get("global_vars"),(upi__set_name?upi_name:dyn_get("name"))))){
-upi_line=1072;upi_file="selfhost/compiler.upi";
+upi_line=1088;upi_file="selfhost/compiler.upi";
 upi_same=copyv(num(1));
 upi__set_same=1;
 }
 else{
-upi_line=1074;upi_file="selfhost/compiler.upi";
+upi_line=1090;upi_file="selfhost/compiler.upi";
 upi_global_vars=add_to(upi_global_vars,(upi__set_name?upi_name:dyn_get("name")));
 global_set("global_vars",upi_global_vars);
 }
-upi_line=1075;upi_file="selfhost/compiler.upi";
+upi_line=1091;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(eq((upi__set_in_func?upi_in_func:dyn_get("in_func")),num(0)))?num(truthy(eq(contains(dyn_get("main_vars"),(upi__set_name?upi_name:dyn_get("name"))),num(0)))):num(0)))){
-upi_line=1076;upi_file="selfhost/compiler.upi";
+upi_line=1092;upi_file="selfhost/compiler.upi";
 upi_main_vars=add_to(upi_main_vars,(upi__set_name?upi_name:dyn_get("name")));
 global_set("main_vars",upi_main_vars);
 }
-upi_line=1077;upi_file="selfhost/compiler.upi";
+upi_line=1093;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(eq(fn_line_indent(1,(Value[]){(upi__set_i?upi_i:dyn_get("i"))}),num(0)))?num(truthy(eq(contains(dyn_get("top_vars"),(upi__set_name?upi_name:dyn_get("name"))),num(0)))):num(0)))){
-upi_line=1078;upi_file="selfhost/compiler.upi";
+upi_line=1094;upi_file="selfhost/compiler.upi";
 upi_top_vars=add_to(upi_top_vars,(upi__set_name?upi_name:dyn_get("name")));
 global_set("top_vars",upi_top_vars);
 }
 }
-upi_line=1079;upi_file="selfhost/compiler.upi";
+upi_line=1095;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(eq(fn_line_indent(1,(Value[]){(upi__set_i?upi_i:dyn_get("i"))}),num(0)))?num(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("to")))):num(0)))){
-upi_line=1080;upi_file="selfhost/compiler.upi";
+upi_line=1096;upi_file="selfhost/compiler.upi";
 upi_name=copyv(itemv(itemv((upi__set_toks?upi_toks:dyn_get("toks")),num(2)),num(2)));
 upi__set_name=1;
-upi_line=1081;upi_file="selfhost/compiler.upi";
+upi_line=1097;upi_file="selfhost/compiler.upi";
 upi_arity=copyv(num(0));
 upi__set_arity=1;
-upi_line=1082;upi_file="selfhost/compiler.upi";
+upi_line=1098;upi_file="selfhost/compiler.upi";
 upi_k=copyv(num(3));
 upi__set_k=1;
-upi_line=1083;upi_file="selfhost/compiler.upi";
+upi_line=1099;upi_file="selfhost/compiler.upi";
 while(truthy((truthy(le((upi__set_k?upi_k:dyn_get("k")),lengthv((upi__set_toks?upi_toks:dyn_get("toks")))))?num(truthy(ne(itemv(itemv((upi__set_toks?upi_toks:dyn_get("toks")),(upi__set_k?upi_k:dyn_get("k"))),num(2)),str(":")))):num(0)))){
-upi_line=1084;upi_file="selfhost/compiler.upi";
+upi_line=1100;upi_file="selfhost/compiler.upi";
 if(truthy(eq(itemv(itemv((upi__set_toks?upi_toks:dyn_get("toks")),(upi__set_k?upi_k:dyn_get("k"))),num(2)),str("many")))){
-upi_line=1085;upi_file="selfhost/compiler.upi";
+upi_line=1101;upi_file="selfhost/compiler.upi";
 upi_arity=copyv(add((upi__set_arity?upi_arity:dyn_get("arity")),num(100)));
 upi__set_arity=1;
-upi_line=1086;upi_file="selfhost/compiler.upi";
+upi_line=1102;upi_file="selfhost/compiler.upi";
 upi_k=copyv(add((upi__set_k?upi_k:dyn_get("k")),num(2)));
 upi__set_k=1;
 }
 else{
-upi_line=1088;upi_file="selfhost/compiler.upi";
+upi_line=1104;upi_file="selfhost/compiler.upi";
 if(truthy(ne(itemv(itemv((upi__set_toks?upi_toks:dyn_get("toks")),(upi__set_k?upi_k:dyn_get("k"))),num(2)),str("and")))){
-upi_line=1089;upi_file="selfhost/compiler.upi";
+upi_line=1105;upi_file="selfhost/compiler.upi";
 upi_arity=copyv(add((upi__set_arity?upi_arity:dyn_get("arity")),num(1)));
 upi__set_arity=1;
 }
-upi_line=1090;upi_file="selfhost/compiler.upi";
+upi_line=1106;upi_file="selfhost/compiler.upi";
 upi_k=copyv(add((upi__set_k?upi_k:dyn_get("k")),num(1)));
 upi__set_k=1;
 }
 }
-upi_line=1091;upi_file="selfhost/compiler.upi";
+upi_line=1107;upi_file="selfhost/compiler.upi";
 upi_funcs=set_field(upi_funcs,(upi__set_name?upi_name:dyn_get("name")),(upi__set_arity?upi_arity:dyn_get("arity")));
 global_set("funcs",upi_funcs);
 }
-upi_line=1092;upi_file="selfhost/compiler.upi";
-if(truthy((truthy(eq(fn_line_indent(1,(Value[]){(upi__set_i?upi_i:dyn_get("i"))}),num(0)))?num(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("global")))):num(0)))){
-upi_line=1093;upi_file="selfhost/compiler.upi";
-upi_name=copyv(itemv(itemv((upi__set_toks?upi_toks:dyn_get("toks")),num(2)),num(2)));
-upi__set_name=1;
-upi_line=1094;upi_file="selfhost/compiler.upi";
-if(truthy(contains(dyn_get("shared_vars"),(upi__set_name?upi_name:dyn_get("name"))))){
-upi_line=1095;upi_file="selfhost/compiler.upi";
-upi_same=copyv(num(1));
-upi__set_same=1;
-}
-else{
-upi_line=1097;upi_file="selfhost/compiler.upi";
-upi_shared_vars=add_to(upi_shared_vars,(upi__set_name?upi_name:dyn_get("name")));
-global_set("shared_vars",upi_shared_vars);
-}
-upi_line=1098;upi_file="selfhost/compiler.upi";
-if(truthy(contains(dyn_get("global_vars"),(upi__set_name?upi_name:dyn_get("name"))))){
-upi_line=1099;upi_file="selfhost/compiler.upi";
-upi_same=copyv(num(1));
-upi__set_same=1;
-}
-else{
-upi_line=1101;upi_file="selfhost/compiler.upi";
-upi_global_vars=add_to(upi_global_vars,(upi__set_name?upi_name:dyn_get("name")));
-global_set("global_vars",upi_global_vars);
-}
-}
-upi_line=1102;upi_file="selfhost/compiler.upi";
-if(truthy((truthy(eq(fn_line_indent(1,(Value[]){(upi__set_i?upi_i:dyn_get("i"))}),num(0)))?num(truthy((truthy((truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("let")))?num(1):num(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("ask"))))))?num(1):num(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("global"))))))):num(0)))){
-upi_line=1103;upi_file="selfhost/compiler.upi";
-upi_name=copyv(itemv(itemv((upi__set_toks?upi_toks:dyn_get("toks")),num(2)),num(2)));
-upi__set_name=1;
-upi_line=1104;upi_file="selfhost/compiler.upi";
-if(truthy(contains(dyn_get("top_vars"),(upi__set_name?upi_name:dyn_get("name"))))){
-upi_line=1105;upi_file="selfhost/compiler.upi";
-upi_same=copyv(num(1));
-upi__set_same=1;
-}
-else{
-upi_line=1107;upi_file="selfhost/compiler.upi";
-upi_top_vars=add_to(upi_top_vars,(upi__set_name?upi_name:dyn_get("name")));
-global_set("top_vars",upi_top_vars);
-}
-}
 upi_line=1108;upi_file="selfhost/compiler.upi";
-if(truthy((truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("let")))?num(1):num(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("ask"))))))){
+if(truthy((truthy(eq(fn_line_indent(1,(Value[]){(upi__set_i?upi_i:dyn_get("i"))}),num(0)))?num(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("global")))):num(0)))){
 upi_line=1109;upi_file="selfhost/compiler.upi";
 upi_name=copyv(itemv(itemv((upi__set_toks?upi_toks:dyn_get("toks")),num(2)),num(2)));
 upi__set_name=1;
 upi_line=1110;upi_file="selfhost/compiler.upi";
-if(truthy(contains(dyn_get("global_vars"),(upi__set_name?upi_name:dyn_get("name"))))){
+if(truthy(contains(dyn_get("shared_vars"),(upi__set_name?upi_name:dyn_get("name"))))){
 upi_line=1111;upi_file="selfhost/compiler.upi";
 upi_same=copyv(num(1));
 upi__set_same=1;
 }
 else{
 upi_line=1113;upi_file="selfhost/compiler.upi";
-upi_global_vars=add_to(upi_global_vars,(upi__set_name?upi_name:dyn_get("name")));
-global_set("global_vars",upi_global_vars);
-}
+upi_shared_vars=add_to(upi_shared_vars,(upi__set_name?upi_name:dyn_get("name")));
+global_set("shared_vars",upi_shared_vars);
 }
 upi_line=1114;upi_file="selfhost/compiler.upi";
-if(truthy((truthy((truthy(eq(fn_line_indent(1,(Value[]){(upi__set_i?upi_i:dyn_get("i"))}),num(0)))?num(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("for")))):num(0)))?num(truthy(ge(lengthv((upi__set_toks?upi_toks:dyn_get("toks"))),num(3)))):num(0)))){
+if(truthy(contains(dyn_get("global_vars"),(upi__set_name?upi_name:dyn_get("name"))))){
 upi_line=1115;upi_file="selfhost/compiler.upi";
-upi_name=copyv(itemv(itemv((upi__set_toks?upi_toks:dyn_get("toks")),num(3)),num(2)));
-upi__set_name=1;
-upi_line=1116;upi_file="selfhost/compiler.upi";
-if(truthy(contains(dyn_get("top_vars"),(upi__set_name?upi_name:dyn_get("name"))))){
-upi_line=1117;upi_file="selfhost/compiler.upi";
 upi_same=copyv(num(1));
 upi__set_same=1;
 }
 else{
+upi_line=1117;upi_file="selfhost/compiler.upi";
+upi_global_vars=add_to(upi_global_vars,(upi__set_name?upi_name:dyn_get("name")));
+global_set("global_vars",upi_global_vars);
+}
+}
+upi_line=1118;upi_file="selfhost/compiler.upi";
+if(truthy((truthy(eq(fn_line_indent(1,(Value[]){(upi__set_i?upi_i:dyn_get("i"))}),num(0)))?num(truthy((truthy((truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("let")))?num(1):num(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("ask"))))))?num(1):num(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("global"))))))):num(0)))){
 upi_line=1119;upi_file="selfhost/compiler.upi";
+upi_name=copyv(itemv(itemv((upi__set_toks?upi_toks:dyn_get("toks")),num(2)),num(2)));
+upi__set_name=1;
+upi_line=1120;upi_file="selfhost/compiler.upi";
+if(truthy(contains(dyn_get("top_vars"),(upi__set_name?upi_name:dyn_get("name"))))){
+upi_line=1121;upi_file="selfhost/compiler.upi";
+upi_same=copyv(num(1));
+upi__set_same=1;
+}
+else{
+upi_line=1123;upi_file="selfhost/compiler.upi";
 upi_top_vars=add_to(upi_top_vars,(upi__set_name?upi_name:dyn_get("name")));
 global_set("top_vars",upi_top_vars);
 }
 }
-upi_line=1120;upi_file="selfhost/compiler.upi";
-if(truthy((truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("for")))?num(truthy(ge(lengthv((upi__set_toks?upi_toks:dyn_get("toks"))),num(3)))):num(0)))){
-upi_line=1121;upi_file="selfhost/compiler.upi";
-upi_name=copyv(itemv(itemv((upi__set_toks?upi_toks:dyn_get("toks")),num(3)),num(2)));
+upi_line=1124;upi_file="selfhost/compiler.upi";
+if(truthy((truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("let")))?num(1):num(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("ask"))))))){
+upi_line=1125;upi_file="selfhost/compiler.upi";
+upi_name=copyv(itemv(itemv((upi__set_toks?upi_toks:dyn_get("toks")),num(2)),num(2)));
 upi__set_name=1;
-upi_line=1122;upi_file="selfhost/compiler.upi";
+upi_line=1126;upi_file="selfhost/compiler.upi";
 if(truthy(contains(dyn_get("global_vars"),(upi__set_name?upi_name:dyn_get("name"))))){
-upi_line=1123;upi_file="selfhost/compiler.upi";
+upi_line=1127;upi_file="selfhost/compiler.upi";
 upi_same=copyv(num(1));
 upi__set_same=1;
 }
 else{
-upi_line=1125;upi_file="selfhost/compiler.upi";
+upi_line=1129;upi_file="selfhost/compiler.upi";
 upi_global_vars=add_to(upi_global_vars,(upi__set_name?upi_name:dyn_get("name")));
 global_set("global_vars",upi_global_vars);
 }
 }
-upi_line=1126;upi_file="selfhost/compiler.upi";
+upi_line=1130;upi_file="selfhost/compiler.upi";
+if(truthy((truthy((truthy(eq(fn_line_indent(1,(Value[]){(upi__set_i?upi_i:dyn_get("i"))}),num(0)))?num(truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("for")))):num(0)))?num(truthy(ge(lengthv((upi__set_toks?upi_toks:dyn_get("toks"))),num(3)))):num(0)))){
+upi_line=1131;upi_file="selfhost/compiler.upi";
+upi_name=copyv(itemv(itemv((upi__set_toks?upi_toks:dyn_get("toks")),num(3)),num(2)));
+upi__set_name=1;
+upi_line=1132;upi_file="selfhost/compiler.upi";
+if(truthy(contains(dyn_get("top_vars"),(upi__set_name?upi_name:dyn_get("name"))))){
+upi_line=1133;upi_file="selfhost/compiler.upi";
+upi_same=copyv(num(1));
+upi__set_same=1;
+}
+else{
+upi_line=1135;upi_file="selfhost/compiler.upi";
+upi_top_vars=add_to(upi_top_vars,(upi__set_name?upi_name:dyn_get("name")));
+global_set("top_vars",upi_top_vars);
+}
+}
+upi_line=1136;upi_file="selfhost/compiler.upi";
+if(truthy((truthy(eq((upi__set_word?upi_word:dyn_get("word")),str("for")))?num(truthy(ge(lengthv((upi__set_toks?upi_toks:dyn_get("toks"))),num(3)))):num(0)))){
+upi_line=1137;upi_file="selfhost/compiler.upi";
+upi_name=copyv(itemv(itemv((upi__set_toks?upi_toks:dyn_get("toks")),num(3)),num(2)));
+upi__set_name=1;
+upi_line=1138;upi_file="selfhost/compiler.upi";
+if(truthy(contains(dyn_get("global_vars"),(upi__set_name?upi_name:dyn_get("name"))))){
+upi_line=1139;upi_file="selfhost/compiler.upi";
+upi_same=copyv(num(1));
+upi__set_same=1;
+}
+else{
+upi_line=1141;upi_file="selfhost/compiler.upi";
+upi_global_vars=add_to(upi_global_vars,(upi__set_name?upi_name:dyn_get("name")));
+global_set("global_vars",upi_global_vars);
+}
+}
+upi_line=1142;upi_file="selfhost/compiler.upi";
 upi_i=copyv(add((upi__set_i?upi_i:dyn_get("i")),num(1)));
 upi__set_i=1;
 }
@@ -3334,135 +3374,135 @@ Value fn_collect_top(int upi__argc,Value*upi__argv){enter_call("collect_top");Va
 Value fn_write_prelude_body(int upi__argc,Value*upi__argv){
 if(upi__argc<1)die("not enough arguments for write_prelude");
 Value upi_path=copyv(upi__argv[0]);int upi__set_path=1;
-upi_line=1129;upi_file="selfhost/compiler.upi";
-write_filev(str("/* Generated by the Upi compiler written in Upi. */\n#define _GNU_SOURCE\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <math.h>\n#include <ctype.h>\n#include <time.h>\n#include <setjmp.h>\n#pragma GCC diagnostic ignored \"-Wunused-function\"\n#pragma GCC diagnostic ignored \"-Walloc-size-larger-than=\"\n#pragma GCC diagnostic ignored \"-Wunused-parameter\"\n#pragma GCC diagnostic ignored \"-Wunused-but-set-variable\"\ntypedef struct Value Value;\nstruct Value{int kind;double num;char*str;Value*items;char**keys;int len;int cap;};\nstatic int upi_line=0;\nstatic const char*upi_file=\"\";\nstatic int upi_depth=0;\nstatic jmp_buf upi_handlers[64];\nstatic int upi_handler_len=0;\nstatic char upi_error_msg[512];\nstatic const char*upi_call_names[512];\nstatic int upi_call_lines[512];\nstatic const char*upi_call_files[512];\nstatic void die(const char*m){if(upi_handler_len>0){snprintf(upi_error_msg,sizeof upi_error_msg,\"%s\",m);longjmp(upi_handlers[--upi_handler_len],1);}if(upi_line&&upi_file[0])fprintf(stderr,\"error line %d in %s: %s\\n\",upi_line,upi_file,m);else if(upi_line)fprintf(stderr,\"error line %d: %s\\n\",upi_line,m);else fprintf(stderr,\"error: %s\\n\",m);for(int i=upi_depth-1;i>=0;i--)fprintf(stderr,\"  called from %s at line %d in %s\\n\",upi_call_names[i],upi_call_lines[i],upi_call_files[i]);exit(1);}\nstatic void* xmalloc(size_t n){void*p=malloc(n?n:1);if(!p)die(\"out of memory\");return p;}\n"),(upi__set_path?upi_path:dyn_get("path")),0);
-upi_line=1130;upi_file="selfhost/compiler.upi";
-write_filev(str("static char* xstrdup(const char*s){char*p=strdup(s?s:\"\");if(!p)die(\"out of memory\");return p;}\nstatic Value mk(int kind){Value v;v.kind=kind;v.num=0;v.str=NULL;v.items=NULL;v.keys=NULL;v.len=0;v.cap=0;return v;}\nstatic Value num(double n){Value v=mk(0);v.num=n;return v;}\nstatic Value str(const char*s){Value v=mk(1);v.str=xstrdup(s);return v;}\nstatic Value nothingv(void){return mk(4);}\nstatic Value timev(double t){Value v=mk(5);v.num=t;return v;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
-upi_line=1131;upi_file="selfhost/compiler.upi";
-write_filev(str("static Value copyv(Value v){Value r=v;r.cap=v.len;if(v.kind==2||v.kind==3){r.items=xmalloc(sizeof(Value)*(v.len?v.len:1));for(int i=0;i<v.len;i++)r.items[i]=v.items[i];if(v.kind==3){r.keys=xmalloc(sizeof(char*)*(v.len?v.len:1));for(int i=0;i<v.len;i++)r.keys[i]=xstrdup(v.keys[i]);}}return r;}\nstatic Value listv(int n,Value*items){Value v=mk(2);v.len=n;v.cap=n;v.items=xmalloc(sizeof(Value)*(n?n:1));for(int i=0;i<n;i++)v.items[i]=copyv(items[i]);return v;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
-upi_line=1132;upi_file="selfhost/compiler.upi";
-write_filev(str("static Value recordv(int n,Value*pairs){Value v=mk(3);v.len=n;v.cap=n;v.items=xmalloc(sizeof(Value)*(n?n:1));v.keys=xmalloc(sizeof(char*)*(n?n:1));for(int i=0;i<n;i++){if(pairs[2*i].kind!=1)die(\"record field name must be text\");v.keys[i]=xstrdup(pairs[2*i].str);v.items[i]=copyv(pairs[2*i+1]);}return v;}\nstatic int truthy(Value v){if(v.kind==0)return v.num!=0;if(v.kind==5)return 1;if(v.kind==1)return v.str&&v.str[0];if(v.kind==4)return 0;return v.len>0;}\nstatic double num_of(Value v){if(v.kind!=0)die(\"expected a number\");return v.num;}\nstatic const char* text_of(Value v){if(v.kind!=1)die(\"expected text\");return v.str;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
-upi_line=1133;upi_file="selfhost/compiler.upi";
-write_filev(str("static Value upi_globals;static Value recordv(int,Value*);static void enter_call(const char*name){if(upi_depth>=512)die(\"calls nested too deep\");upi_call_names[upi_depth]=name;upi_call_lines[upi_depth]=upi_line;upi_call_files[upi_depth]=upi_file;upi_depth++;}\nstatic void leave_call(void){if(upi_depth>0)upi_depth--;}\ntypedef struct{char*buf;size_t len,cap;} SB;\nstatic void sb_put(SB*b,const char*s){size_t n=strlen(s);if(b->len+n+1>b->cap){b->cap=(b->len+n+1)*2;b->buf=realloc(b->buf,b->cap);if(!b->buf)die(\"out of memory\");}memcpy(b->buf+b->len,s,n+1);b->len+=n;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
-upi_line=1134;upi_file="selfhost/compiler.upi";
-write_filev(str("static void sb_json_str(SB*b,const char*s){sb_put(b,\"\\\"\");for(const unsigned char*p=(const unsigned char*)s;*p;p++){char tmp[8];if(*p=='\"')sb_put(b,\"\\\\\\\"\");else if(*p=='\\\\')sb_put(b,\"\\\\\\\\\");else if(*p=='\\n')sb_put(b,\"\\\\n\");else if(*p=='\\r')sb_put(b,\"\\\\r\");else if(*p=='\\t')sb_put(b,\"\\\\t\");else if(*p<0x20){snprintf(tmp,sizeof tmp,\"\\\\u%04x\",*p);sb_put(b,tmp);}else{tmp[0]=*p;tmp[1]=0;sb_put(b,tmp);}}sb_put(b,\"\\\"\");}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
-upi_line=1135;upi_file="selfhost/compiler.upi";
-write_filev(str("static long long days_from_civil(int y,int m,int d){y-=m<=2;long long era=(y>=0?y:y-399)/400;unsigned yoe=(unsigned)(y-era*400);unsigned doy=(153*(m+(m>2?-3:9))+2)/5+d-1;unsigned doe=yoe*365+yoe/4-yoe/100+doy;return era*146097+(long long)doe-719468;}\nstatic void civil_from_days(long long z,int*y,int*m,int*d){z+=719468;long long era=(z>=0?z:z-146096)/146097;unsigned doe=(unsigned)(z-era*146097);unsigned yoe=(doe-doe/1460+doe/36524-doe/146096)/365;long long yy=(long long)yoe+era*400;unsigned doy=doe-(365*yoe+yoe/4-yoe/100);unsigned mp=(5*doy+2)/153;*d=doy-(153*mp+2)/5+1;*m=mp+(mp<10?3:-9);*y=(int)(yy+(*m<=2));}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
-upi_line=1136;upi_file="selfhost/compiler.upi";
-write_filev(str("typedef struct{int year,month,day,hour,minute,second;} Parts;\nstatic Parts time_parts(double t){long long s=(long long)floor(t);long long days=s/86400;long long rem=s%86400;if(rem<0){rem+=86400;days--;}Parts p;civil_from_days(days,&p.year,&p.month,&p.day);p.hour=rem/3600;p.minute=(rem%3600)/60;p.second=rem%60;return p;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
-upi_line=1137;upi_file="selfhost/compiler.upi";
-write_filev(str("static void repr(SB*b,Value v,int json,int nested){char tmp[128];if(v.kind==1){if(json||nested)sb_json_str(b,v.str);else sb_put(b,v.str);return;}if(v.kind==4){sb_put(b,json?\"null\":\"nothing\");return;}if(v.kind==5){Parts p=time_parts(v.num);if(json)snprintf(tmp,sizeof tmp,\"\\\"%04d-%02d-%02dT%02d:%02d:%02dZ\\\"\",p.year,p.month,p.day,p.hour,p.minute,p.second);else snprintf(tmp,sizeof tmp,\"%04d-%02d-%02d %02d:%02d:%02d UTC\",p.year,p.month,p.day,p.hour,p.minute,p.second);sb_put(b,tmp);return;}if(v.kind==2){sb_put(b,\"[\");for(int i=0;i<v.len;i++){if(i)sb_put(b,json?\",\":\", \");repr(b,v.items[i],json,1);}sb_put(b,\"]\");return;}if(v.kind==3){sb_put(b,\"{\");fo"),(upi__set_path?upi_path:dyn_get("path")),1);
-upi_line=1138;upi_file="selfhost/compiler.upi";
-write_filev(str("r(int i=0;i<v.len;i++){if(i)sb_put(b,json?\",\":\", \");sb_json_str(b,v.keys[i]);sb_put(b,json?\":\":\": \");repr(b,v.items[i],json,1);}sb_put(b,\"}\");return;}if(v.num==floor(v.num)&&fabs(v.num)<=9007199254740991.0)snprintf(tmp,sizeof tmp,\"%lld\",(long long)v.num);else snprintf(tmp,sizeof tmp,\"%.15g\",v.num);sb_put(b,tmp);}\nstatic char* fmtv(Value v){SB b={0};repr(&b,v,0,0);return b.buf?b.buf:xstrdup(\"\");}\nstatic Value json_of(Value v){SB b={0};repr(&b,v,1,0);Value r=str(b.buf?b.buf:\"\");free(b.buf);return r;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
-upi_line=1139;upi_file="selfhost/compiler.upi";
-write_filev(str("static int eqv(Value a,Value b){if(a.kind!=b.kind)return 0;if(a.kind==0||a.kind==5)return a.num==b.num;if(a.kind==1)return !strcmp(a.str,b.str);if(a.kind==4)return 1;if(a.kind==2){if(a.len!=b.len)return 0;for(int i=0;i<a.len;i++)if(!eqv(a.items[i],b.items[i]))return 0;return 1;}if(a.len!=b.len)return 0;for(int i=0;i<a.len;i++){int found=0;for(int j=0;j<b.len;j++)if(!strcmp(a.keys[i],b.keys[j])){found=eqv(a.items[i],b.items[j]);break;}if(!found)return 0;}return 1;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
-upi_line=1140;upi_file="selfhost/compiler.upi";
-write_filev(str("static double checked(double r,double a,double b){if(!isfinite(r))die(\"number too large\");if(fabs(r)>9007199254740991.0&&a==floor(a)&&b==floor(b)&&r==floor(r))die(\"number too large to represent exactly\");return r;}static Value add(Value a,Value b){if(a.kind==0&&b.kind==0)return num(checked(a.num+b.num,a.num,b.num));if(a.kind==5&&b.kind==0)return timev(a.num+b.num);if(a.kind==0&&b.kind==5)return timev(a.num+b.num);if(a.kind==2&&b.kind==2){Value v=mk(2);v.len=a.len+b.len;v.items=xmalloc(sizeof(Value)*(v.len?v.len:1));for(int i=0;i<a.len;i++)v.items[i]=copyv(a.items[i]);for(int i=0;i<b.len;i++)v.items[a.len+i]=copyv(b.items[i]);return v;}if(a.kind==3&&b.kind==3){Value v=copyv(a);for(int i=0;i<b.len;i++){int at=-1;for(int j=0;j<v.len;j++)if(!strcmp(v.keys[j],b.keys[i]))at=j;if(at>=0)v.items[at]=copyv(b.items[i]);else{v.items=realloc(v.items,sizeof(Value)*(v.len+1));v.keys=real"),(upi__set_path?upi_path:dyn_get("path")),1);
-upi_line=1141;upi_file="selfhost/compiler.upi";
-write_filev(str("loc(v.keys,sizeof(char*)*(v.len+1));v.keys[v.len]=xstrdup(b.keys[i]);v.items[v.len]=copyv(b.items[i]);v.len++;}}return v;}if(a.kind==1||b.kind==1){char*x=fmtv(a),*y=fmtv(b);SB s={0};sb_put(&s,x);sb_put(&s,y);Value r=str(s.buf);free(x);free(y);free(s.buf);return r;}die(\"cannot add these values\");return num(0);}\nstatic Value add_to(Value a,Value b){if(a.kind==2){if(a.len<a.cap){a.items[a.len]=copyv(b);a.len++;return a;}Value v=mk(2);v.len=a.len+1;v.cap=v.len*2;v.items=xmalloc(sizeof(Value)*v.cap);for(int i=0;i<a.len;i++)v.items[i]=a.items[i];v.items[a.len]=copyv(b);return v;}return add(a,b);}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
-upi_line=1142;upi_file="selfhost/compiler.upi";
-write_filev(str("static Value sub(Value a,Value b){if(a.kind==5&&b.kind==5)return num(a.num-b.num);if(a.kind==5&&b.kind==0)return timev(a.num-b.num);return num(checked(num_of(a)-num_of(b),num_of(a),num_of(b)));}\nstatic Value mul(Value a,Value b){return num(checked(num_of(a)*num_of(b),num_of(a),num_of(b)));}\nstatic Value divv(Value a,Value b){if(num_of(b)==0)die(\"division by zero\");return num(checked(num_of(a)/num_of(b),num_of(a),num_of(b)));}\nstatic Value modv(Value a,Value b){if(num_of(b)==0)die(\"division by zero\");return num(checked(fmod(num_of(a),num_of(b)),num_of(a),num_of(b)));}\nstatic Value neg(Value a){return num(checked(-num_of(a),num_of(a),0));}\nstatic Value notv(Value a){return num(!truthy(a));}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
-upi_line=1143;upi_file="selfhost/compiler.upi";
-write_filev(str("static int cmpv(Value a,Value b){if(a.kind==0&&b.kind==0)return a.num<b.num?-1:a.num>b.num?1:0;if(a.kind==5&&b.kind==5)return a.num<b.num?-1:a.num>b.num?1:0;if(a.kind==1&&b.kind==1)return strcmp(a.str,b.str);die(\"cannot compare these values\");return 0;}\nstatic Value eq(Value a,Value b){return num(eqv(a,b));}\nstatic Value ne(Value a,Value b){return num(!eqv(a,b));}\nstatic Value gt(Value a,Value b){return num(cmpv(a,b)>0);}\nstatic Value lt(Value a,Value b){return num(cmpv(a,b)<0);}\nstatic Value ge(Value a,Value b){return num(cmpv(a,b)>=0);}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
-upi_line=1144;upi_file="selfhost/compiler.upi";
-write_filev(str("static Value le(Value a,Value b){return num(cmpv(a,b)<=0);}\nstatic Value contains(Value a,Value b){if(a.kind==1&&b.kind==1)return num(strstr(a.str,b.str)!=NULL);if(a.kind==2){for(int i=0;i<a.len;i++)if(eqv(a.items[i],b))return num(1);return num(0);}if(a.kind==3&&b.kind==1){for(int i=0;i<a.len;i++)if(!strcmp(a.keys[i],b.str))return num(1);return num(0);}die(\"contains needs a list, a record and a field name, or text containing text\");return num(0);}\nstatic Value starts(Value a,Value b){const char*x=text_of(a),*y=text_of(b);return num(!strncmp(x,y,strlen(y)));}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1145;upi_file="selfhost/compiler.upi";
-write_filev(str("static Value ends(Value a,Value b){const char*x=text_of(a),*y=text_of(b);size_t n=strlen(x),m=strlen(y);return num(m<=n&&!strcmp(x+n-m,y));}\nstatic Value lengthv(Value a){if(a.kind==1)return num((double)strlen(a.str));if(a.kind==2||a.kind==3)return num(a.len);die(\"length needs text, a list, or a record\");return num(0);}\nstatic Value upper(Value a){const char*x=text_of(a);char*z=xstrdup(x);for(int i=0;z[i];i++)z[i]=toupper((unsigned char)z[i]);Value v=str(z);free(z);return v;}\nstatic Value lower(Value a){const char*x=text_of(a);char*z=xstrdup(x);for(int i=0;z[i];i++)z[i]=tolower((unsigned char)z[i]);Value v=str(z);free(z);return v;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("/* Generated by the Upi compiler written in Upi. */\n#define _GNU_SOURCE\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <math.h>\n#include <ctype.h>\n#include <time.h>\n#include <setjmp.h>\n#pragma GCC diagnostic ignored \"-Wunused-function\"\n#pragma GCC diagnostic ignored \"-Walloc-size-larger-than=\"\n#pragma GCC diagnostic ignored \"-Wunused-parameter\"\n#pragma GCC diagnostic ignored \"-Wunused-but-set-variable\"\ntypedef struct Value Value;\nstruct Value{int kind;double num;char*str;Value*items;char**keys;int len;int cap;};\nstatic int upi_line=0;\nstatic const char*upi_file=\"\";\nstatic int upi_depth=0;\nstatic jmp_buf upi_handlers[64];\nstatic int upi_handler_len=0;\nstatic char upi_error_msg[512];\nstatic const char*upi_call_names[512];\nstatic int upi_call_lines[512];\nstatic const char*upi_call_files[512];\nstatic void die(const char*m){if(upi_handler_len>0){snprintf(upi_error_msg,sizeof upi_error_msg,\"%s\",m);longjmp(upi_handlers[--upi_handler_len],1);}if(upi_line&&upi_file[0])fprintf(stderr,\"error line %d in %s: %s\\n\",upi_line,upi_file,m);else if(upi_line)fprintf(stderr,\"error line %d: %s\\n\",upi_line,m);else fprintf(stderr,\"error: %s\\n\",m);for(int i=upi_depth-1;i>=0;i--)fprintf(stderr,\"  called from %s at line %d in %s\\n\",upi_call_names[i],upi_call_lines[i],upi_call_files[i]);exit(1);}\nstatic void* xmalloc(size_t n){void*p=malloc(n?n:1);if(!p)die(\"out of memory\");return p;}\n"),(upi__set_path?upi_path:dyn_get("path")),0);
 upi_line=1146;upi_file="selfhost/compiler.upi";
-write_filev(str("static Value trimv(Value a){const char*x=text_of(a);while(*x&&isspace((unsigned char)*x))x++;size_t n=strlen(x);while(n&&isspace((unsigned char)x[n-1]))n--;char*z=xmalloc(n+1);memcpy(z,x,n);z[n]=0;Value v=str(z);free(z);return v;}\nstatic Value firstv(Value a){if(a.kind==2){if(!a.len)die(\"first of an empty list\");return copyv(a.items[0]);}const char*x=text_of(a);if(!x[0])die(\"first of empty text\");char z[2]={x[0],0};return str(z);}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static char* xstrdup(const char*s){char*p=strdup(s?s:\"\");if(!p)die(\"out of memory\");return p;}\nstatic Value mk(int kind){Value v;v.kind=kind;v.num=0;v.str=NULL;v.items=NULL;v.keys=NULL;v.len=0;v.cap=0;return v;}\nstatic Value num(double n){Value v=mk(0);v.num=n;return v;}\nstatic Value str(const char*s){Value v=mk(1);v.str=xstrdup(s);return v;}\nstatic Value nothingv(void){return mk(4);}\nstatic Value timev(double t){Value v=mk(5);v.num=t;return v;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1147;upi_file="selfhost/compiler.upi";
-write_filev(str("static Value number_ofv(Value a){if(a.kind==0)return a;if(a.kind!=1)die(\"number of needs text, like number of \\\"42\\\"\");const char*t=a.str;while(isspace((unsigned char)*t))t++;char*end=NULL;double d=strtod(t,&end);while(isspace((unsigned char)*end))end++;if(end==t||*end||!isfinite(d)||(d==floor(d)&&fabs(d)>9007199254740991.0))die(\"that text is not a number\");return num(d);}\nstatic Value text_ofv(Value a){char*x=fmtv(a);Value v=str(x);free(x);return v;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static Value copyv(Value v){Value r=v;r.cap=v.len;if(v.kind==2||v.kind==3){r.items=xmalloc(sizeof(Value)*(v.len?v.len:1));for(int i=0;i<v.len;i++)r.items[i]=v.items[i];if(v.kind==3){r.keys=xmalloc(sizeof(char*)*(v.len?v.len:1));for(int i=0;i<v.len;i++)r.keys[i]=xstrdup(v.keys[i]);}}return r;}\nstatic Value listv(int n,Value*items){Value v=mk(2);v.len=n;v.cap=n;v.items=xmalloc(sizeof(Value)*(n?n:1));for(int i=0;i<n;i++)v.items[i]=copyv(items[i]);return v;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1148;upi_file="selfhost/compiler.upi";
-write_filev(str("static Value substringv(Value a,Value fromv,Value tov){const char*x=text_of(a);long long n=(long long)strlen(x);long long lo=(long long)num_of(fromv),hi=(long long)num_of(tov);if(num_of(fromv)!=floor(num_of(fromv))||lo<1||lo>n){char buf[160];snprintf(buf,sizeof buf,\"substring from index out of range (1 to %lld)\",n);die(buf);}if(num_of(tov)!=floor(num_of(tov))||hi<1||hi>n){char buf[160];snprintf(buf,sizeof buf,\"substring to index out of range (1 to %lld)\",n);die(buf);}if(hi<lo)die(\"substring to must not be before from\");char*z=xmalloc(hi-lo+2);memcpy(z,x+lo-1,hi-lo+1);z[hi-lo+1]=0;Value v=str(z);free(z);return v;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static Value recordv(int n,Value*pairs){Value v=mk(3);v.len=n;v.cap=n;v.items=xmalloc(sizeof(Value)*(n?n:1));v.keys=xmalloc(sizeof(char*)*(n?n:1));for(int i=0;i<n;i++){if(pairs[2*i].kind!=1)die(\"record field name must be text\");v.keys[i]=xstrdup(pairs[2*i].str);v.items[i]=copyv(pairs[2*i+1]);}return v;}\nstatic int truthy(Value v){if(v.kind==0)return v.num!=0;if(v.kind==5)return 1;if(v.kind==1)return v.str&&v.str[0];if(v.kind==4)return 0;return v.len>0;}\nstatic double num_of(Value v){if(v.kind!=0)die(\"expected a number\");return v.num;}\nstatic const char* text_of(Value v){if(v.kind!=1)die(\"expected text\");return v.str;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1149;upi_file="selfhost/compiler.upi";
-write_filev(str("static Value lastv(Value a){if(a.kind==2){if(!a.len)die(\"last of an empty list\");return copyv(a.items[a.len-1]);}const char*x=text_of(a);size_t n=strlen(x);if(!n)die(\"last of empty text\");char z[2]={x[n-1],0};return str(z);}\nstatic Value itemv(Value a,Value i){long long k=(long long)num_of(i);if(a.kind==2){if(k<1||k>a.len)die(\"item index out of range\");return copyv(a.items[k-1]);}const char*x=text_of(a);if(k<1||k>(long long)strlen(x))die(\"item index out of range\");char z[2]={x[k-1],0};return str(z);}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static Value upi_globals;static Value recordv(int,Value*);static void enter_call(const char*name){if(upi_depth>=512)die(\"calls nested too deep\");upi_call_names[upi_depth]=name;upi_call_lines[upi_depth]=upi_line;upi_call_files[upi_depth]=upi_file;upi_depth++;}\nstatic void leave_call(void){if(upi_depth>0)upi_depth--;}\ntypedef struct{char*buf;size_t len,cap;} SB;\nstatic void sb_put(SB*b,const char*s){size_t n=strlen(s);if(b->len+n+1>b->cap){b->cap=(b->len+n+1)*2;b->buf=realloc(b->buf,b->cap);if(!b->buf)die(\"out of memory\");}memcpy(b->buf+b->len,s,n+1);b->len+=n;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1150;upi_file="selfhost/compiler.upi";
-write_filev(str("static Value set_item(Value a,Value i,Value val){if(a.kind!=2)die(\"set item needs a list\");long long k=(long long)num_of(i);if(k<1||k>a.len)die(\"item index out of range\");Value v=copyv(a);v.items[k-1]=copyv(val);return v;}\nstatic Value remove_item(Value a,Value i){if(a.kind!=2)die(\"remove item needs a list\");long long k=(long long)num_of(i);if(k<1||k>a.len)die(\"item index out of range\");Value v=mk(2);v.len=a.len-1;v.items=xmalloc(sizeof(Value)*(v.len?v.len:1));int at=0;for(int j=0;j<a.len;j++)if(j!=k-1)v.items[at++]=copyv(a.items[j]);return v;}\nstatic Value remove_first(Value a){return remove_item(a,num(1));}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static void sb_json_str(SB*b,const char*s){sb_put(b,\"\\\"\");for(const unsigned char*p=(const unsigned char*)s;*p;p++){char tmp[8];if(*p=='\"')sb_put(b,\"\\\\\\\"\");else if(*p=='\\\\')sb_put(b,\"\\\\\\\\\");else if(*p=='\\n')sb_put(b,\"\\\\n\");else if(*p=='\\r')sb_put(b,\"\\\\r\");else if(*p=='\\t')sb_put(b,\"\\\\t\");else if(*p<0x20){snprintf(tmp,sizeof tmp,\"\\\\u%04x\",*p);sb_put(b,tmp);}else{tmp[0]=*p;tmp[1]=0;sb_put(b,tmp);}}sb_put(b,\"\\\"\");}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1151;upi_file="selfhost/compiler.upi";
-write_filev(str("static Value remove_last(Value a){if(a.kind!=2||!a.len)die(\"remove last needs a non-empty list\");return remove_item(a,num(a.len));}\nstatic int field_at(Value r,const char*name){for(int i=0;i<r.len;i++)if(!strcmp(r.keys[i],name))return i;return -1;}\nstatic Value fieldv(Value name,Value r){if(r.kind!=3)die(\"field needs a record\");const char*n=text_of(name);int at=field_at(r,n);if(at<0){char buf[256];snprintf(buf,sizeof buf,\"record has no field \\\"%s\\\"\",n);die(buf);}return copyv(r.items[at]);}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static long long days_from_civil(int y,int m,int d){y-=m<=2;long long era=(y>=0?y:y-399)/400;unsigned yoe=(unsigned)(y-era*400);unsigned doy=(153*(m+(m>2?-3:9))+2)/5+d-1;unsigned doe=yoe*365+yoe/4-yoe/100+doy;return era*146097+(long long)doe-719468;}\nstatic void civil_from_days(long long z,int*y,int*m,int*d){z+=719468;long long era=(z>=0?z:z-146096)/146097;unsigned doe=(unsigned)(z-era*146097);unsigned yoe=(doe-doe/1460+doe/36524-doe/146096)/365;long long yy=(long long)yoe+era*400;unsigned doy=doe-(365*yoe+yoe/4-yoe/100);unsigned mp=(5*doy+2)/153;*d=doy-(153*mp+2)/5+1;*m=mp+(mp<10?3:-9);*y=(int)(yy+(*m<=2));}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1152;upi_file="selfhost/compiler.upi";
-write_filev(str("static Value fieldsv(Value r){if(r.kind!=3)die(\"fields needs a record\");Value v=mk(2);v.len=r.len;v.items=xmalloc(sizeof(Value)*(v.len?v.len:1));for(int i=0;i<r.len;i++)v.items[i]=str(r.keys[i]);return v;}\nstatic Value set_field(Value r,Value name,Value val){if(r.kind!=3)die(\"set field needs a record\");const char*n=text_of(name);Value v=copyv(r);int at=field_at(v,n);if(at>=0)v.items[at]=copyv(val);else{v.items=realloc(v.items,sizeof(Value)*(v.len+1));v.keys=realloc(v.keys,sizeof(char*)*(v.len+1));v.keys[v.len]=xstrdup(n);v.items[v.len]=copyv(val);v.len++;}return v;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("typedef struct{int year,month,day,hour,minute,second;} Parts;\nstatic Parts time_parts(double t){long long s=(long long)floor(t);long long days=s/86400;long long rem=s%86400;if(rem<0){rem+=86400;days--;}Parts p;civil_from_days(days,&p.year,&p.month,&p.day);p.hour=rem/3600;p.minute=(rem%3600)/60;p.second=rem%60;return p;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1153;upi_file="selfhost/compiler.upi";
-write_filev(str("static Value remove_field(Value r,Value name){if(r.kind!=3)die(\"remove field needs a record\");const char*n=text_of(name);Value v=mk(3);v.items=xmalloc(sizeof(Value)*(r.len?r.len:1));v.keys=xmalloc(sizeof(char*)*(r.len?r.len:1));for(int i=0;i<r.len;i++)if(strcmp(r.keys[i],n)){v.keys[v.len]=xstrdup(r.keys[i]);v.items[v.len]=copyv(r.items[i]);v.len++;}return v;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static void repr(SB*b,Value v,int json,int nested){char tmp[128];if(v.kind==1){if(json||nested)sb_json_str(b,v.str);else sb_put(b,v.str);return;}if(v.kind==4){sb_put(b,json?\"null\":\"nothing\");return;}if(v.kind==5){Parts p=time_parts(v.num);if(json)snprintf(tmp,sizeof tmp,\"\\\"%04d-%02d-%02dT%02d:%02d:%02dZ\\\"\",p.year,p.month,p.day,p.hour,p.minute,p.second);else snprintf(tmp,sizeof tmp,\"%04d-%02d-%02d %02d:%02d:%02d UTC\",p.year,p.month,p.day,p.hour,p.minute,p.second);sb_put(b,tmp);return;}if(v.kind==2){sb_put(b,\"[\");for(int i=0;i<v.len;i++){if(i)sb_put(b,json?\",\":\", \");repr(b,v.items[i],json,1);}sb_put(b,\"]\");return;}if(v.kind==3){sb_put(b,\"{\");fo"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1154;upi_file="selfhost/compiler.upi";
-write_filev(str("static Value splitv(Value a,Value b){const char*x=text_of(a),*sep=text_of(b);if(!sep[0])die(\"split separator cannot be empty\");Value v=mk(2);size_t sl=strlen(sep);const char*p=x;for(;;){const char*hit=strstr(p,sep);size_t n=hit?(size_t)(hit-p):strlen(p);char*z=xmalloc(n+1);memcpy(z,p,n);z[n]=0;v.items=realloc(v.items,sizeof(Value)*(v.len+1));v.items[v.len++]=str(z);free(z);if(!hit)break;p=hit+sl;}return v;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("r(int i=0;i<v.len;i++){if(i)sb_put(b,json?\",\":\", \");sb_json_str(b,v.keys[i]);sb_put(b,json?\":\":\": \");repr(b,v.items[i],json,1);}sb_put(b,\"}\");return;}if(v.num==floor(v.num)&&fabs(v.num)<=9007199254740991.0)snprintf(tmp,sizeof tmp,\"%lld\",(long long)v.num);else snprintf(tmp,sizeof tmp,\"%.15g\",v.num);sb_put(b,tmp);}\nstatic char* fmtv(Value v){SB b={0};repr(&b,v,0,0);return b.buf?b.buf:xstrdup(\"\");}\nstatic Value json_of(Value v){SB b={0};repr(&b,v,1,0);Value r=str(b.buf?b.buf:\"\");free(b.buf);return r;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1155;upi_file="selfhost/compiler.upi";
-write_filev(str("static Value joinv(Value a,Value b){if(a.kind!=2)die(\"join needs a list\");const char*sep=text_of(b);SB s={0};for(int i=0;i<a.len;i++){if(i)sb_put(&s,sep);char*x=fmtv(a.items[i]);sb_put(&s,x);free(x);}Value r=str(s.buf?s.buf:\"\");free(s.buf);return r;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static int eqv(Value a,Value b){if(a.kind!=b.kind)return 0;if(a.kind==0||a.kind==5)return a.num==b.num;if(a.kind==1)return !strcmp(a.str,b.str);if(a.kind==4)return 1;if(a.kind==2){if(a.len!=b.len)return 0;for(int i=0;i<a.len;i++)if(!eqv(a.items[i],b.items[i]))return 0;return 1;}if(a.len!=b.len)return 0;for(int i=0;i<a.len;i++){int found=0;for(int j=0;j<b.len;j++)if(!strcmp(a.keys[i],b.keys[j])){found=eqv(a.items[i],b.items[j]);break;}if(!found)return 0;}return 1;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1156;upi_file="selfhost/compiler.upi";
-write_filev(str("static Value replacev(Value oldv,Value newv,Value a){const char*x=text_of(a),*old=text_of(oldv),*nw=text_of(newv);if(!old[0])die(\"replace needs non-empty text to find\");SB s={0};size_t ol=strlen(old);const char*p=x;for(;;){const char*hit=strstr(p,old);if(!hit){sb_put(&s,p);break;}char*z=xmalloc(hit-p+1);memcpy(z,p,hit-p);z[hit-p]=0;sb_put(&s,z);free(z);sb_put(&s,nw);p=hit+ol;}Value r=str(s.buf?s.buf:\"\");free(s.buf);return r;}\nstatic int iter_len(Value v){if(v.kind==2||v.kind==3)return v.len;die(\"for each needs a list or a record\");return 0;}\nstatic Value iter_item(Value v,int i){if(v.kind==2)return copyv(v.items[i]);return str(v.keys[i]);}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static double checked(double r,double a,double b){if(!isfinite(r))die(\"number too large\");if(fabs(r)>9007199254740991.0&&a==floor(a)&&b==floor(b)&&r==floor(r))die(\"number too large to represent exactly\");return r;}static Value add(Value a,Value b){if(a.kind==0&&b.kind==0)return num(checked(a.num+b.num,a.num,b.num));if(a.kind==5&&b.kind==0)return timev(a.num+b.num);if(a.kind==0&&b.kind==5)return timev(a.num+b.num);if(a.kind==2&&b.kind==2){Value v=mk(2);v.len=a.len+b.len;v.items=xmalloc(sizeof(Value)*(v.len?v.len:1));for(int i=0;i<a.len;i++)v.items[i]=copyv(a.items[i]);for(int i=0;i<b.len;i++)v.items[a.len+i]=copyv(b.items[i]);return v;}if(a.kind==3&&b.kind==3){Value v=copyv(a);for(int i=0;i<b.len;i++){int at=-1;for(int j=0;j<v.len;j++)if(!strcmp(v.keys[j],b.keys[i]))at=j;if(at>=0)v.items[at]=copyv(b.items[i]);else{v.items=realloc(v.items,sizeof(Value)*(v.len+1));v.keys=real"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1157;upi_file="selfhost/compiler.upi";
-write_filev(str("static void show_value(Value v,int sep){char*x=fmtv(v);printf(\"%s%s\",sep?\" \":\"\",x);free(x);}\nstatic void show_end(void){printf(\"\\n\");fflush(stdout);}\nstatic Value ask_value(void){char*line=NULL;size_t cap=0;ssize_t n=getline(&line,&cap,stdin);if(n<0){free(line);return str(\"\");}while(n>0&&(line[n-1]=='\\n'||line[n-1]=='\\r'))line[--n]=0;char*end=NULL;double d=strtod(line,&end);Value v=(end&&*end==0&&n>0)?num(d):str(line);free(line);return v;}\nstatic Value upi_arguments;\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("loc(v.keys,sizeof(char*)*(v.len+1));v.keys[v.len]=xstrdup(b.keys[i]);v.items[v.len]=copyv(b.items[i]);v.len++;}}return v;}if(a.kind==1||b.kind==1){char*x=fmtv(a),*y=fmtv(b);SB s={0};sb_put(&s,x);sb_put(&s,y);Value r=str(s.buf);free(x);free(y);free(s.buf);return r;}die(\"cannot add these values\");return num(0);}\nstatic Value add_to(Value a,Value b){if(a.kind==2){if(a.len<a.cap){a.items[a.len]=copyv(b);a.len++;return a;}Value v=mk(2);v.len=a.len+1;v.cap=v.len*2;v.items=xmalloc(sizeof(Value)*v.cap);for(int i=0;i<a.len;i++)v.items[i]=a.items[i];v.items[a.len]=copyv(b);return v;}return add(a,b);}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1158;upi_file="selfhost/compiler.upi";
-write_filev(str("static void set_arguments(int argc,char**argv){upi_globals=recordv(0,NULL);upi_arguments=mk(2);upi_arguments.len=argc>1?argc-1:0;upi_arguments.items=xmalloc(sizeof(Value)*(upi_arguments.len?upi_arguments.len:1));for(int i=1;i<argc;i++)upi_arguments.items[i-1]=str(argv[i]);}\ntypedef struct{const char*s;int pos;} JP;\nstatic void json_die(JP*j,const char*what){char buf[256];snprintf(buf,sizeof buf,\"invalid json at character %d: %s\",j->pos+1,what);die(buf);}\nstatic void json_skip(JP*j){while(j->s[j->pos]==' '||j->s[j->pos]=='\\t'||j->s[j->pos]=='\\n'||j->s[j->pos]=='\\r')j->pos++;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static Value sub(Value a,Value b){if(a.kind==5&&b.kind==5)return num(a.num-b.num);if(a.kind==5&&b.kind==0)return timev(a.num-b.num);return num(checked(num_of(a)-num_of(b),num_of(a),num_of(b)));}\nstatic Value mul(Value a,Value b){return num(checked(num_of(a)*num_of(b),num_of(a),num_of(b)));}\nstatic Value divv(Value a,Value b){if(num_of(b)==0)die(\"division by zero\");return num(checked(num_of(a)/num_of(b),num_of(a),num_of(b)));}\nstatic Value modv(Value a,Value b){if(num_of(b)==0)die(\"division by zero\");return num(checked(fmod(num_of(a),num_of(b)),num_of(a),num_of(b)));}\nstatic Value neg(Value a){return num(checked(-num_of(a),num_of(a),0));}\nstatic Value notv(Value a){return num(!truthy(a));}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1159;upi_file="selfhost/compiler.upi";
-write_filev(str("static unsigned json_hex4(JP*j){unsigned v=0;for(int i=0;i<4;i++){char c=j->s[j->pos];v<<=4;if(c>='0'&&c<='9')v|=c-'0';else if(c>='a'&&c<='f')v|=c-'a'+10;else if(c>='A'&&c<='F')v|=c-'A'+10;else json_die(j,\"bad \\\\u escape\");j->pos++;}return v;}\nstatic void sb_utf8(SB*b,unsigned cp){char z[5];int n=0;if(cp<0x80)z[n++]=cp;else if(cp<0x800){z[n++]=0xC0|(cp>>6);z[n++]=0x80|(cp&63);}else if(cp<0x10000){z[n++]=0xE0|(cp>>12);z[n++]=0x80|((cp>>6)&63);z[n++]=0x80|(cp&63);}else{z[n++]=0xF0|(cp>>18);z[n++]=0x80|((cp>>12)&63);z[n++]=0x80|((cp>>6)&63);z[n++]=0x80|(cp&63);}z[n]=0;sb_put(b,z);}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static int cmpv(Value a,Value b){if(a.kind==0&&b.kind==0)return a.num<b.num?-1:a.num>b.num?1:0;if(a.kind==5&&b.kind==5)return a.num<b.num?-1:a.num>b.num?1:0;if(a.kind==1&&b.kind==1)return strcmp(a.str,b.str);die(\"cannot compare these values\");return 0;}\nstatic Value eq(Value a,Value b){return num(eqv(a,b));}\nstatic Value ne(Value a,Value b){return num(!eqv(a,b));}\nstatic Value gt(Value a,Value b){return num(cmpv(a,b)>0);}\nstatic Value lt(Value a,Value b){return num(cmpv(a,b)<0);}\nstatic Value ge(Value a,Value b){return num(cmpv(a,b)>=0);}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1160;upi_file="selfhost/compiler.upi";
-write_filev(str("static char* json_string(JP*j){if(j->s[j->pos]!='\"')json_die(j,\"expected a string\");j->pos++;SB b={0};for(;;){unsigned char c=j->s[j->pos];if(!c)json_die(j,\"string is not closed\");if(c=='\"'){j->pos++;break;}if(c=='\\\\'){j->pos++;char e=j->s[j->pos++];if(e=='n')sb_put(&b,\"\\n\");else if(e=='t')sb_put(&b,\"\\t\");else if(e=='r')sb_put(&b,\"\\r\");else if(e=='b')sb_put(&b,\"\\b\");else if(e=='f')sb_put(&b,\"\\f\");else if(e=='u'){unsigned cp=json_hex4(j);if(cp>=0xD800&&cp<=0xDBFF&&j->s[j->pos]=='\\\\'&&j->s[j->pos+1]=='u'){j->pos+=2;unsigned lo=json_hex4(j);if(lo>=0xDC00&&lo<=0xDFFF)cp=0x10000+((cp-0xD800)<<10)+(lo-0xDC00);}sb_utf8(&b,cp);}else if(e=='\"'||e=='\\\\"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static Value le(Value a,Value b){return num(cmpv(a,b)<=0);}\nstatic Value contains(Value a,Value b){if(a.kind==1&&b.kind==1)return num(strstr(a.str,b.str)!=NULL);if(a.kind==2){for(int i=0;i<a.len;i++)if(eqv(a.items[i],b))return num(1);return num(0);}if(a.kind==3&&b.kind==1){for(int i=0;i<a.len;i++)if(!strcmp(a.keys[i],b.str))return num(1);return num(0);}die(\"contains needs a list, a record and a field name, or text containing text\");return num(0);}\nstatic Value starts(Value a,Value b){const char*x=text_of(a),*y=text_of(b);return num(!strncmp(x,y,strlen(y)));}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1161;upi_file="selfhost/compiler.upi";
-write_filev(str("'||e=='/'){char z[2]={e,0};sb_put(&b,z);}else json_die(j,\"bad escape\");}else{char z[2]={(char)c,0};sb_put(&b,z);j->pos++;}}return b.buf?b.buf:xstrdup(\"\");}\nstatic Value json_value(JP*j,int depth);\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static Value ends(Value a,Value b){const char*x=text_of(a),*y=text_of(b);size_t n=strlen(x),m=strlen(y);return num(m<=n&&!strcmp(x+n-m,y));}\nstatic Value lengthv(Value a){if(a.kind==1)return num((double)strlen(a.str));if(a.kind==2||a.kind==3)return num(a.len);die(\"length needs text, a list, or a record\");return num(0);}\nstatic Value upper(Value a){const char*x=text_of(a);char*z=xstrdup(x);for(int i=0;z[i];i++)z[i]=toupper((unsigned char)z[i]);Value v=str(z);free(z);return v;}\nstatic Value lower(Value a){const char*x=text_of(a);char*z=xstrdup(x);for(int i=0;z[i];i++)z[i]=tolower((unsigned char)z[i]);Value v=str(z);free(z);return v;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1162;upi_file="selfhost/compiler.upi";
-write_filev(str("static Value json_value(JP*j,int depth){if(depth>64)json_die(j,\"nested too deep\");json_skip(j);char c=j->s[j->pos];if(c=='{'){j->pos++;Value v=mk(3);json_skip(j);if(j->s[j->pos]=='}'){j->pos++;return v;}for(;;){json_skip(j);char*key=json_string(j);json_skip(j);if(j->s[j->pos]!=':')json_die(j,\"expected :\");j->pos++;Value val=json_value(j,depth+1);int at=field_at(v,key);if(at>=0)v.items[at]=val;else{v.items=realloc(v.items,sizeof(Value)*(v.len+1));v.keys=realloc(v.keys,sizeof(char*)*(v.len+1));v.keys[v.len]=key;v.items[v.len]=val;v.len++;}json_skip(j);if(j->s[j->pos]==','){j->pos++;continue;}if(j->s[j->pos]=='}'){j->pos++;break;}json_die(j,\"exp"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static Value trimv(Value a){const char*x=text_of(a);while(*x&&isspace((unsigned char)*x))x++;size_t n=strlen(x);while(n&&isspace((unsigned char)x[n-1]))n--;char*z=xmalloc(n+1);memcpy(z,x,n);z[n]=0;Value v=str(z);free(z);return v;}\nstatic Value firstv(Value a){if(a.kind==2){if(!a.len)die(\"first of an empty list\");return copyv(a.items[0]);}const char*x=text_of(a);if(!x[0])die(\"first of empty text\");char z[2]={x[0],0};return str(z);}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1163;upi_file="selfhost/compiler.upi";
-write_filev(str("ected , or }\");}return v;}if(c=='['){j->pos++;Value v=mk(2);json_skip(j);if(j->s[j->pos]==']'){j->pos++;return v;}for(;;){Value val=json_value(j,depth+1);v.items=realloc(v.items,sizeof(Value)*(v.len+1));v.items[v.len++]=val;json_skip(j);if(j->s[j->pos]==','){j->pos++;continue;}if(j->s[j->pos]==']'){j->pos++;break;}json_die(j,\"expected , or ]\");}return v;}if(c=='\"'){char*s=json_string(j);Value v=str(s);free(s);return v;}if(!strncmp(j->s+j->pos,\"true\",4)){j->pos+=4;return num(1);}if(!strncmp(j->s+j->pos,\"false\",5)){j->pos+=5;return num(0);}if(!strncmp(j->s+j->pos,\"null\",4)){j->pos+=4;return nothingv();}char*end=NULL;double d=strtod(j->s+j->pos,"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static Value number_ofv(Value a){if(a.kind==0)return a;if(a.kind!=1)die(\"number of needs text, like number of \\\"42\\\"\");const char*t=a.str;while(isspace((unsigned char)*t))t++;char*end=NULL;double d=strtod(t,&end);while(isspace((unsigned char)*end))end++;if(end==t||*end||!isfinite(d)||(d==floor(d)&&fabs(d)>9007199254740991.0))die(\"that text is not a number\");return num(d);}\nstatic Value text_ofv(Value a){char*x=fmtv(a);Value v=str(x);free(x);return v;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1164;upi_file="selfhost/compiler.upi";
-write_filev(str("&end);if(end==j->s+j->pos)json_die(j,\"expected a value\");j->pos=end-j->s;return num(d);}\nstatic Value parse_json(Value a){JP j={text_of(a),0};Value v=json_value(&j,0);json_skip(&j);if(j.s[j.pos])json_die(&j,\"extra characters after the value\");return v;}\nstatic int leap(int y){return y%4==0&&(y%100!=0||y%400==0);}\nstatic int valid_date(int y,int m,int d){static const int days[]={31,28,31,30,31,30,31,31,30,31,30,31};if(y<1||y>9999||m<1||m>12)return 0;int max=days[m-1]+(m==2&&leap(y));return d>=1&&d<=max;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static Value substringv(Value a,Value fromv,Value tov){const char*x=text_of(a);long long n=(long long)strlen(x);long long lo=(long long)num_of(fromv),hi=(long long)num_of(tov);if(num_of(fromv)!=floor(num_of(fromv))||lo<1||lo>n){char buf[160];snprintf(buf,sizeof buf,\"substring from index out of range (1 to %lld)\",n);die(buf);}if(num_of(tov)!=floor(num_of(tov))||hi<1||hi>n){char buf[160];snprintf(buf,sizeof buf,\"substring to index out of range (1 to %lld)\",n);die(buf);}if(hi<lo)die(\"substring to must not be before from\");char*z=xmalloc(hi-lo+2);memcpy(z,x+lo-1,hi-lo+1);z[hi-lo+1]=0;Value v=str(z);free(z);return v;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1165;upi_file="selfhost/compiler.upi";
-write_filev(str("static int digits_at(const char*s,int at,int n){int v=0;for(int i=0;i<n;i++){if(!isdigit((unsigned char)s[at+i]))return -1;v=v*10+s[at+i]-'0';}return v;}\nstatic Value datev(Value a){const char*s=text_of(a);if(strlen(s)!=10||s[4]!='-'||s[7]!='-')die(\"invalid date, write it like \\\"2026-12-28\\\"\");int y=digits_at(s,0,4),m=digits_at(s,5,2),d=digits_at(s,8,2);if(!valid_date(y,m,d))die(\"invalid date, write it like \\\"2026-12-28\\\"\");return timev(days_from_civil(y,m,d)*86400.0);}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static Value lastv(Value a){if(a.kind==2){if(!a.len)die(\"last of an empty list\");return copyv(a.items[a.len-1]);}const char*x=text_of(a);size_t n=strlen(x);if(!n)die(\"last of empty text\");char z[2]={x[n-1],0};return str(z);}\nstatic Value itemv(Value a,Value i){long long k=(long long)num_of(i);if(a.kind==2){if(k<1||k>a.len)die(\"item index out of range\");return copyv(a.items[k-1]);}const char*x=text_of(a);if(k<1||k>(long long)strlen(x))die(\"item index out of range\");char z[2]={x[k-1],0};return str(z);}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1166;upi_file="selfhost/compiler.upi";
-write_filev(str("static Value momentv(Value a){const char*s=text_of(a);size_t n=strlen(s);if(n<10||s[4]!='-'||s[7]!='-')die(\"invalid moment, write it like \\\"2026-12-28 20:55:18\\\"\");int y=digits_at(s,0,4),mo=digits_at(s,5,2),d=digits_at(s,8,2);if(!valid_date(y,mo,d))die(\"invalid moment, write it like \\\"2026-12-28 20:55:18\\\"\");int h=0,mi=0,se=0;if(n>10){if(s[10]!=' '&&s[10]!='T')die(\"invalid moment, write it like \\\"2026-12-28 20:55:18\\\"\");h=digits_at(s,11,2);if(n>13&&s[13]==':')mi=digits_at(s,14,2);if(n>16&&s[16]==':')se=digits_at(s,17,2);if(h<0||h>23||mi<0||mi>59||se<0||se>59)die(\"invalid moment, write it like \\\"2026-12-28 20:55:18\\\"\");}return timev(days_from_"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static Value set_item(Value a,Value i,Value val){if(a.kind!=2)die(\"set item needs a list\");long long k=(long long)num_of(i);if(k<1||k>a.len)die(\"item index out of range\");Value v=copyv(a);v.items[k-1]=copyv(val);return v;}\nstatic Value remove_item(Value a,Value i){if(a.kind!=2)die(\"remove item needs a list\");long long k=(long long)num_of(i);if(k<1||k>a.len)die(\"item index out of range\");Value v=mk(2);v.len=a.len-1;v.items=xmalloc(sizeof(Value)*(v.len?v.len:1));int at=0;for(int j=0;j<a.len;j++)if(j!=k-1)v.items[at++]=copyv(a.items[j]);return v;}\nstatic Value remove_first(Value a){return remove_item(a,num(1));}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1167;upi_file="selfhost/compiler.upi";
-write_filev(str("civil(y,mo,d)*86400.0+h*3600+mi*60+se);}\nstatic Parts parts_of(Value v){if(v.kind!=5)die(\"expected a date or moment\");return time_parts(v.num);}\nstatic Value weekdayv(Value v){static const char*names[]={\"Thursday\",\"Friday\",\"Saturday\",\"Sunday\",\"Monday\",\"Tuesday\",\"Wednesday\"};Parts p=parts_of(v);long long days=days_from_civil(p.year,p.month,p.day);long long w=((days%7)+7)%7;return str(names[w]);}\nstatic Value month_namev(Value v){static const char*names[]={\"January\",\"February\",\"March\",\"April\",\"May\",\"June\",\"July\",\"August\",\"September\",\"October\",\"November\",\"December\"};return str(names[parts_of(v).month-1]);}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static Value remove_last(Value a){if(a.kind!=2||!a.len)die(\"remove last needs a non-empty list\");return remove_item(a,num(a.len));}\nstatic int field_at(Value r,const char*name){for(int i=0;i<r.len;i++)if(!strcmp(r.keys[i],name))return i;return -1;}\nstatic Value fieldv(Value name,Value r){if(r.kind!=3)die(\"field needs a record\");const char*n=text_of(name);int at=field_at(r,n);if(at<0){char buf[256];snprintf(buf,sizeof buf,\"record has no field \\\"%s\\\"\",n);die(buf);}return copyv(r.items[at]);}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1168;upi_file="selfhost/compiler.upi";
-write_filev(str("static Value yearv(Value v){return num(parts_of(v).year);}\nstatic Value monthv(Value v){return num(parts_of(v).month);}\nstatic Value dayv(Value v){return num(parts_of(v).day);}\nstatic Value hourv(Value v){return num(parts_of(v).hour);}\nstatic Value minutev(Value v){return num(parts_of(v).minute);}\nstatic Value secondv(Value v){return num(parts_of(v).second);}\nstatic Value date_ofv(Value v){Parts p=parts_of(v);char buf[32];snprintf(buf,sizeof buf,\"%04d-%02d-%02d\",p.year,p.month,p.day);return str(buf);}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static Value fieldsv(Value r){if(r.kind!=3)die(\"fields needs a record\");Value v=mk(2);v.len=r.len;v.items=xmalloc(sizeof(Value)*(v.len?v.len:1));for(int i=0;i<r.len;i++)v.items[i]=str(r.keys[i]);return v;}\nstatic Value set_field(Value r,Value name,Value val){if(r.kind!=3)die(\"set field needs a record\");const char*n=text_of(name);Value v=copyv(r);int at=field_at(v,n);if(at>=0)v.items[at]=copyv(val);else{v.items=realloc(v.items,sizeof(Value)*(v.len+1));v.keys=realloc(v.keys,sizeof(char*)*(v.len+1));v.keys[v.len]=xstrdup(n);v.items[v.len]=copyv(val);v.len++;}return v;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1169;upi_file="selfhost/compiler.upi";
-write_filev(str("static Value time_ofv(Value v){Parts p=parts_of(v);char buf[32];snprintf(buf,sizeof buf,\"%02d:%02d:%02d\",p.hour,p.minute,p.second);return str(buf);}\nstatic Value timestampv(Value v){if(v.kind!=5)die(\"timestamp needs a date or moment\");return num(v.num);}\nstatic Value moment_atv(Value v){return timev(num_of(v));}\nstatic Value betweenv(Value a,Value b,double unit){if(a.kind!=5||b.kind!=5)die(\"between needs two dates or moments\");return num((b.num-a.num)/unit);}\nstatic Value nowv(void){return timev((double)time(NULL));}\nstatic Value todayv(void){long long t=time(NULL);long long days=t/86400;if(t%86400<0)days--;return timev(days*86400.0);}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static Value remove_field(Value r,Value name){if(r.kind!=3)die(\"remove field needs a record\");const char*n=text_of(name);Value v=mk(3);v.items=xmalloc(sizeof(Value)*(r.len?r.len:1));v.keys=xmalloc(sizeof(char*)*(r.len?r.len:1));for(int i=0;i<r.len;i++)if(strcmp(r.keys[i],n)){v.keys[v.len]=xstrdup(r.keys[i]);v.items[v.len]=copyv(r.items[i]);v.len++;}return v;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1170;upi_file="selfhost/compiler.upi";
-write_filev(str("static char* read_all(const char*path,long*out_len){FILE*f=fopen(path,\"rb\");if(!f){char buf[512];snprintf(buf,sizeof buf,\"cannot open file \\\"%s\\\"\",path);die(buf);}SB b={0};char chunk[4096];size_t n;while((n=fread(chunk,1,sizeof chunk,f))>0){char*z=xmalloc(n+1);memcpy(z,chunk,n);z[n]=0;sb_put(&b,z);free(z);}fclose(f);if(out_len)*out_len=b.len;return b.buf?b.buf:xstrdup(\"\");}\nstatic Value read_filev(Value path){char*s=read_all(text_of(path),NULL);if(strlen(s)>262144)die(\"file is too long to read at once, use read lines from file\");Value v=str(s);free(s);return v;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static Value splitv(Value a,Value b){const char*x=text_of(a),*sep=text_of(b);if(!sep[0])die(\"split separator cannot be empty\");Value v=mk(2);size_t sl=strlen(sep);const char*p=x;for(;;){const char*hit=strstr(p,sep);size_t n=hit?(size_t)(hit-p):strlen(p);char*z=xmalloc(n+1);memcpy(z,p,n);z[n]=0;v.items=realloc(v.items,sizeof(Value)*(v.len+1));v.items[v.len++]=str(z);free(z);if(!hit)break;p=hit+sl;}return v;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1171;upi_file="selfhost/compiler.upi";
-write_filev(str("static Value read_linesv(Value path){char*s=read_all(text_of(path),NULL);Value v=mk(2);char*p=s;while(*p){char*nl=strchr(p,'\\n');size_t n=nl?(size_t)(nl-p):strlen(p);while(n&&p[n-1]=='\\r')n--;char*z=xmalloc(n+1);memcpy(z,p,n);z[n]=0;v.items=realloc(v.items,sizeof(Value)*(v.len+1));v.items[v.len++]=str(z);free(z);if(!nl)break;p=nl+1;}free(s);return v;}\nstatic Value write_filev(Value val,Value path,int append){const char*p=text_of(path);FILE*f=fopen(p,append?\"ab\":\"wb\");if(!f){char buf[512];snprintf(buf,sizeof buf,\"cannot open file \\\"%s\\\"\",p);die(buf);}char*x=fmtv(val);fputs(x,f);free(x);fclose(f);return num(1);}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static Value joinv(Value a,Value b){if(a.kind!=2)die(\"join needs a list\");const char*sep=text_of(b);SB s={0};for(int i=0;i<a.len;i++){if(i)sb_put(&s,sep);char*x=fmtv(a.items[i]);sb_put(&s,x);free(x);}Value r=str(s.buf?s.buf:\"\");free(s.buf);return r;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1172;upi_file="selfhost/compiler.upi";
-write_filev(str("static Value file_existsv(Value path){FILE*f=fopen(text_of(path),\"rb\");if(f){fclose(f);return num(1);}return num(0);}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static Value replacev(Value oldv,Value newv,Value a){const char*x=text_of(a),*old=text_of(oldv),*nw=text_of(newv);if(!old[0])die(\"replace needs non-empty text to find\");SB s={0};size_t ol=strlen(old);const char*p=x;for(;;){const char*hit=strstr(p,old);if(!hit){sb_put(&s,p);break;}char*z=xmalloc(hit-p+1);memcpy(z,p,hit-p);z[hit-p]=0;sb_put(&s,z);free(z);sb_put(&s,nw);p=hit+ol;}Value r=str(s.buf?s.buf:\"\");free(s.buf);return r;}\nstatic int iter_len(Value v){if(v.kind==2||v.kind==3)return v.len;die(\"for each needs a list or a record\");return 0;}\nstatic Value iter_item(Value v,int i){if(v.kind==2)return copyv(v.items[i]);return str(v.keys[i]);}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1173;upi_file="selfhost/compiler.upi";
-write_filev(str("static void record_set_inplace(Value*r,const char*name,Value v){int at=field_at(*r,name);if(at>=0){r->items[at]=v;return;}r->items=realloc(r->items,sizeof(Value)*(r->len+1));r->keys=realloc(r->keys,sizeof(char*)*(r->len+1));r->keys[r->len]=xstrdup(name);r->items[r->len]=v;r->len++;}static void global_set(const char*name,Value v){record_set_inplace(&upi_globals,name,v);}"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static void show_value(Value v,int sep){char*x=fmtv(v);printf(\"%s%s\",sep?\" \":\"\",x);free(x);}\nstatic void show_end(void){printf(\"\\n\");fflush(stdout);}\nstatic Value ask_value(void){char*line=NULL;size_t cap=0;ssize_t n=getline(&line,&cap,stdin);if(n<0){free(line);return str(\"\");}while(n>0&&(line[n-1]=='\\n'||line[n-1]=='\\r'))line[--n]=0;char*end=NULL;double d=strtod(line,&end);Value v=(end&&*end==0&&n>0)?num(d):str(line);free(line);return v;}\nstatic Value upi_arguments;\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1174;upi_file="selfhost/compiler.upi";
-write_filev(str("static Value dyn_get(const char*name){int at=field_at(upi_globals,name);if(at>=0)return upi_globals.items[at];char buf[256];snprintf(buf,sizeof buf,\"unknown name '%s'\",name);die(buf);return num(0);}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static void set_arguments(int argc,char**argv){upi_globals=recordv(0,NULL);upi_arguments=mk(2);upi_arguments.len=argc>1?argc-1:0;upi_arguments.items=xmalloc(sizeof(Value)*(upi_arguments.len?upi_arguments.len:1));for(int i=1;i<argc;i++)upi_arguments.items[i-1]=str(argv[i]);}\ntypedef struct{const char*s;int pos;} JP;\nstatic void json_die(JP*j,const char*what){char buf[256];snprintf(buf,sizeof buf,\"invalid json at character %d: %s\",j->pos+1,what);die(buf);}\nstatic void json_skip(JP*j){while(j->s[j->pos]==' '||j->s[j->pos]=='\\t'||j->s[j->pos]=='\\n'||j->s[j->pos]=='\\r')j->pos++;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1175;upi_file="selfhost/compiler.upi";
-if(truthy(eq(dyn_get("uses_http"),num(1)))){
+write_filev(str("static unsigned json_hex4(JP*j){unsigned v=0;for(int i=0;i<4;i++){char c=j->s[j->pos];v<<=4;if(c>='0'&&c<='9')v|=c-'0';else if(c>='a'&&c<='f')v|=c-'a'+10;else if(c>='A'&&c<='F')v|=c-'A'+10;else json_die(j,\"bad \\\\u escape\");j->pos++;}return v;}\nstatic void sb_utf8(SB*b,unsigned cp){char z[5];int n=0;if(cp<0x80)z[n++]=cp;else if(cp<0x800){z[n++]=0xC0|(cp>>6);z[n++]=0x80|(cp&63);}else if(cp<0x10000){z[n++]=0xE0|(cp>>12);z[n++]=0x80|((cp>>6)&63);z[n++]=0x80|(cp&63);}else{z[n++]=0xF0|(cp>>18);z[n++]=0x80|((cp>>12)&63);z[n++]=0x80|((cp>>6)&63);z[n++]=0x80|(cp&63);}z[n]=0;sb_put(b,z);}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1176;upi_file="selfhost/compiler.upi";
-write_filev(str("#include <unistd.h>\n#include <strings.h>\n#include <netdb.h>\n#include <sys/socket.h>\n#include <sys/time.h>\n#include <errno.h>\n#include <openssl/ssl.h>\n#include <openssl/err.h>\ntypedef struct{int https;char host[256];char port[16];char path[1024];} Url;\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static char* json_string(JP*j){if(j->s[j->pos]!='\"')json_die(j,\"expected a string\");j->pos++;SB b={0};for(;;){unsigned char c=j->s[j->pos];if(!c)json_die(j,\"string is not closed\");if(c=='\"'){j->pos++;break;}if(c=='\\\\'){j->pos++;char e=j->s[j->pos++];if(e=='n')sb_put(&b,\"\\n\");else if(e=='t')sb_put(&b,\"\\t\");else if(e=='r')sb_put(&b,\"\\r\");else if(e=='b')sb_put(&b,\"\\b\");else if(e=='f')sb_put(&b,\"\\f\");else if(e=='u'){unsigned cp=json_hex4(j);if(cp>=0xD800&&cp<=0xDBFF&&j->s[j->pos]=='\\\\'&&j->s[j->pos+1]=='u'){j->pos+=2;unsigned lo=json_hex4(j);if(lo>=0xDC00&&lo<=0xDFFF)cp=0x10000+((cp-0xD800)<<10)+(lo-0xDC00);}sb_utf8(&b,cp);}else if(e=='\"'||e=='\\\\"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1177;upi_file="selfhost/compiler.upi";
-write_filev(str("static void parse_url(const char*url,Url*u){const char*p;if(!strncmp(url,\"http://\",7)){u->https=0;p=url+7;strcpy(u->port,\"80\");}else if(!strncmp(url,\"https://\",8)){u->https=1;p=url+8;strcpy(u->port,\"443\");}else die(\"http url must start with http:// or https://\");const char*slash=strchr(p,'/');const char*auth_end=slash?slash:p+strlen(p);if(memchr(p,'@',auth_end-p))die(\"http url must not contain a user name or password\");const char*colon=NULL;if(p[0]=='['){const char*close=strchr(p,']');if(!close||close>auth_end)die(\"invalid http url\");size_t n=close-p-1;if(n>=sizeof u->host)die(\"http host is too long\");memcpy(u->host,p+1,n);u->host[n]=0;if(clo"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("'||e=='/'){char z[2]={e,0};sb_put(&b,z);}else json_die(j,\"bad escape\");}else{char z[2]={(char)c,0};sb_put(&b,z);j->pos++;}}return b.buf?b.buf:xstrdup(\"\");}\nstatic Value json_value(JP*j,int depth);\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1178;upi_file="selfhost/compiler.upi";
-write_filev(str("se+1<auth_end){if(close[1]!=':')die(\"invalid http url\");colon=close+1;}}else{colon=memchr(p,':',auth_end-p);const char*host_end=colon?colon:auth_end;size_t n=host_end-p;if(!n||n>=sizeof u->host)die(\"invalid http url\");memcpy(u->host,p,n);u->host[n]=0;}if(colon){size_t n=auth_end-colon-1;if(!n||n>=sizeof u->port)die(\"invalid http port\");memcpy(u->port,colon+1,n);u->port[n]=0;}const char*path=slash?slash:\"/\";const char*frag=strchr(path,'#');size_t n=frag?(size_t)(frag-path):strlen(path);if(n>=sizeof u->path)die(\"http url is too long\");memcpy(u->path,path,n);u->path[n]=0;if(!u->path[0])strcpy(u->path,\"/\");}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static Value json_value(JP*j,int depth){if(depth>64)json_die(j,\"nested too deep\");json_skip(j);char c=j->s[j->pos];if(c=='{'){j->pos++;Value v=mk(3);json_skip(j);if(j->s[j->pos]=='}'){j->pos++;return v;}for(;;){json_skip(j);char*key=json_string(j);json_skip(j);if(j->s[j->pos]!=':')json_die(j,\"expected :\");j->pos++;Value val=json_value(j,depth+1);int at=field_at(v,key);if(at>=0)v.items[at]=val;else{v.items=realloc(v.items,sizeof(Value)*(v.len+1));v.keys=realloc(v.keys,sizeof(char*)*(v.len+1));v.keys[v.len]=key;v.items[v.len]=val;v.len++;}json_skip(j);if(j->s[j->pos]==','){j->pos++;continue;}if(j->s[j->pos]=='}'){j->pos++;break;}json_die(j,\"exp"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1179;upi_file="selfhost/compiler.upi";
-write_filev(str("static int connect_host(Url*u){struct addrinfo hints={0},*res=NULL;hints.ai_socktype=SOCK_STREAM;hints.ai_family=AF_UNSPEC;if(getaddrinfo(u->host,u->port,&hints,&res)){char buf[512];snprintf(buf,sizeof buf,\"cannot connect to %s:%s\",u->host,u->port);die(buf);}int fd=-1;for(struct addrinfo*ai=res;ai;ai=ai->ai_next){fd=socket(ai->ai_family,ai->ai_socktype,ai->ai_protocol);if(fd<0)continue;struct timeval tv={10,0};setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof tv);setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&tv,sizeof tv);if(!connect(fd,ai->ai_addr,ai->ai_addrlen))break;close(fd);fd=-1;}freeaddrinfo(res);if(fd<0){char buf[512];snprintf(buf,sizeof buf,\""),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("ected , or }\");}return v;}if(c=='['){j->pos++;Value v=mk(2);json_skip(j);if(j->s[j->pos]==']'){j->pos++;return v;}for(;;){Value val=json_value(j,depth+1);v.items=realloc(v.items,sizeof(Value)*(v.len+1));v.items[v.len++]=val;json_skip(j);if(j->s[j->pos]==','){j->pos++;continue;}if(j->s[j->pos]==']'){j->pos++;break;}json_die(j,\"expected , or ]\");}return v;}if(c=='\"'){char*s=json_string(j);Value v=str(s);free(s);return v;}if(!strncmp(j->s+j->pos,\"true\",4)){j->pos+=4;return num(1);}if(!strncmp(j->s+j->pos,\"false\",5)){j->pos+=5;return num(0);}if(!strncmp(j->s+j->pos,\"null\",4)){j->pos+=4;return nothingv();}char*end=NULL;double d=strtod(j->s+j->pos,"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1180;upi_file="selfhost/compiler.upi";
-write_filev(str("cannot connect to %s:%s: %s\",u->host,u->port,strerror(errno));die(buf);}return fd;}\ntypedef struct{int fd;SSL*ssl;SSL_CTX*ctx;} Conn;\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("&end);if(end==j->s+j->pos)json_die(j,\"expected a value\");j->pos=end-j->s;return num(d);}\nstatic Value parse_json(Value a){JP j={text_of(a),0};Value v=json_value(&j,0);json_skip(&j);if(j.s[j.pos])json_die(&j,\"extra characters after the value\");return v;}\nstatic int leap(int y){return y%4==0&&(y%100!=0||y%400==0);}\nstatic int valid_date(int y,int m,int d){static const int days[]={31,28,31,30,31,30,31,31,30,31,30,31};if(y<1||y>9999||m<1||m>12)return 0;int max=days[m-1]+(m==2&&leap(y));return d>=1&&d<=max;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1181;upi_file="selfhost/compiler.upi";
-write_filev(str("static Conn open_conn(Url*u){Conn c={0};c.fd=connect_host(u);if(u->https){SSL_library_init();SSL_load_error_strings();c.ctx=SSL_CTX_new(TLS_client_method());if(!c.ctx)die(\"https handshake failed\");SSL_CTX_set_min_proto_version(c.ctx,TLS1_2_VERSION);const char*ca=getenv(\"UPI_CA_FILE\");if(ca&&ca[0]){if(!SSL_CTX_load_verify_locations(c.ctx,ca,NULL))die(\"cannot load CA certificates from UPI_CA_FILE\");}else if(!SSL_CTX_set_default_verify_paths(c.ctx))die(\"cannot load CA certificates\");SSL_CTX_set_verify(c.ctx,SSL_VERIFY_PEER,NULL);c.ssl=SSL_new(c.ctx);SSL_set_fd(c.ssl,c.fd);SSL_set_tlsext_host_name(c.ssl,u->host);SSL_set1_host(c.ssl,u->host);const"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static int digits_at(const char*s,int at,int n){int v=0;for(int i=0;i<n;i++){if(!isdigit((unsigned char)s[at+i]))return -1;v=v*10+s[at+i]-'0';}return v;}\nstatic Value datev(Value a){const char*s=text_of(a);if(strlen(s)!=10||s[4]!='-'||s[7]!='-')die(\"invalid date, write it like \\\"2026-12-28\\\"\");int y=digits_at(s,0,4),m=digits_at(s,5,2),d=digits_at(s,8,2);if(!valid_date(y,m,d))die(\"invalid date, write it like \\\"2026-12-28\\\"\");return timev(days_from_civil(y,m,d)*86400.0);}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1182;upi_file="selfhost/compiler.upi";
-write_filev(str(" unsigned char alpn[]={8,'h','t','t','p','/','1','.','1'};SSL_set_alpn_protos(c.ssl,alpn,sizeof alpn);if(SSL_connect(c.ssl)!=1){if(SSL_get_verify_result(c.ssl)!=X509_V_OK)die(\"https certificate verification failed\");die(\"https handshake failed\");}if(SSL_get_verify_result(c.ssl)!=X509_V_OK)die(\"https certificate verification failed\");}return c;}\nstatic void conn_write(Conn*c,const char*s,size_t n){size_t off=0;while(off<n){int w=c->ssl?SSL_write(c->ssl,s+off,n-off):(int)send(c->fd,s+off,n-off,0);if(w<=0)die(\"http request failed\");off+=w;}}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static Value momentv(Value a){const char*s=text_of(a);size_t n=strlen(s);if(n<10||s[4]!='-'||s[7]!='-')die(\"invalid moment, write it like \\\"2026-12-28 20:55:18\\\"\");int y=digits_at(s,0,4),mo=digits_at(s,5,2),d=digits_at(s,8,2);if(!valid_date(y,mo,d))die(\"invalid moment, write it like \\\"2026-12-28 20:55:18\\\"\");int h=0,mi=0,se=0;if(n>10){if(s[10]!=' '&&s[10]!='T')die(\"invalid moment, write it like \\\"2026-12-28 20:55:18\\\"\");h=digits_at(s,11,2);if(n>13&&s[13]==':')mi=digits_at(s,14,2);if(n>16&&s[16]==':')se=digits_at(s,17,2);if(h<0||h>23||mi<0||mi>59||se<0||se>59)die(\"invalid moment, write it like \\\"2026-12-28 20:55:18\\\"\");}return timev(days_from_"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1183;upi_file="selfhost/compiler.upi";
-write_filev(str("static char* conn_read_all(Conn*c){SB b={0};char chunk[4096];for(;;){int n=c->ssl?SSL_read(c->ssl,chunk,sizeof chunk-1):(int)recv(c->fd,chunk,sizeof chunk-1,0);if(n<0)die(\"http response failed\");if(n==0)break;chunk[n]=0;sb_put(&b,chunk);if(b.len>262144)die(\"http response is too long\");}if(c->ssl){SSL_shutdown(c->ssl);SSL_free(c->ssl);SSL_CTX_free(c->ctx);}close(c->fd);return b.buf?b.buf:xstrdup(\"\");}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("civil(y,mo,d)*86400.0+h*3600+mi*60+se);}\nstatic Parts parts_of(Value v){if(v.kind!=5)die(\"expected a date or moment\");return time_parts(v.num);}\nstatic Value weekdayv(Value v){static const char*names[]={\"Thursday\",\"Friday\",\"Saturday\",\"Sunday\",\"Monday\",\"Tuesday\",\"Wednesday\"};Parts p=parts_of(v);long long days=days_from_civil(p.year,p.month,p.day);long long w=((days%7)+7)%7;return str(names[w]);}\nstatic Value month_namev(Value v){static const char*names[]={\"January\",\"February\",\"March\",\"April\",\"May\",\"June\",\"July\",\"August\",\"September\",\"October\",\"November\",\"December\"};return str(names[parts_of(v).month-1]);}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1184;upi_file="selfhost/compiler.upi";
-write_filev(str("static char* header_value(char*headers,const char*name){size_t nl=strlen(name);for(char*p=headers;*p;p++){if((p==headers||p[-1]=='\\n')&&!strncasecmp(p,name,nl)&&p[nl]==':'){p+=nl+1;while(*p==' ')p++;char*end=strstr(p,\"\\r\\n\");if(!end)end=p+strlen(p);char*z=xmalloc(end-p+1);memcpy(z,p,end-p);z[end-p]=0;return z;}}return NULL;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static Value yearv(Value v){return num(parts_of(v).year);}\nstatic Value monthv(Value v){return num(parts_of(v).month);}\nstatic Value dayv(Value v){return num(parts_of(v).day);}\nstatic Value hourv(Value v){return num(parts_of(v).hour);}\nstatic Value minutev(Value v){return num(parts_of(v).minute);}\nstatic Value secondv(Value v){return num(parts_of(v).second);}\nstatic Value date_ofv(Value v){Parts p=parts_of(v);char buf[32];snprintf(buf,sizeof buf,\"%04d-%02d-%02d\",p.year,p.month,p.day);return str(buf);}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1185;upi_file="selfhost/compiler.upi";
-write_filev(str("static char* decode_chunked(const char*body){SB b={0};const char*p=body;for(;;){char*end=NULL;long n=strtol(p,&end,16);if(end==p)die(\"invalid chunked http response\");p=end;while(*p=='\\r'||*p=='\\n')p++;if(n==0)break;char*z=xmalloc(n+1);memcpy(z,p,n);z[n]=0;sb_put(&b,z);free(z);p+=n;while(*p=='\\r'||*p=='\\n')p++;}return b.buf?b.buf:xstrdup(\"\");}\nstatic Value http_once(const char*method,Url*u,const char*body,int is_json,Value headers,int send_auth,char**location){\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static Value time_ofv(Value v){Parts p=parts_of(v);char buf[32];snprintf(buf,sizeof buf,\"%02d:%02d:%02d\",p.hour,p.minute,p.second);return str(buf);}\nstatic Value timestampv(Value v){if(v.kind!=5)die(\"timestamp needs a date or moment\");return num(v.num);}\nstatic Value moment_atv(Value v){return timev(num_of(v));}\nstatic Value betweenv(Value a,Value b,double unit){if(a.kind!=5||b.kind!=5)die(\"between needs two dates or moments\");return num((b.num-a.num)/unit);}\nstatic Value nowv(void){return timev((double)time(NULL));}\nstatic Value todayv(void){long long t=time(NULL);long long days=t/86400;if(t%86400<0)days--;return timev(days*86400.0);}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1186;upi_file="selfhost/compiler.upi";
-write_filev(str("SB req={0};char tmp[1600];snprintf(tmp,sizeof tmp,\"%s %s HTTP/1.1\\r\\nHost: %s\",method,u->path,u->host);sb_put(&req,tmp);if((u->https&&strcmp(u->port,\"443\"))||(!u->https&&strcmp(u->port,\"80\"))){snprintf(tmp,sizeof tmp,\":%s\",u->port);sb_put(&req,tmp);}sb_put(&req,\"\\r\\nConnection: close\\r\\nAccept-Encoding: identity\\r\\n\");\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static char* read_all(const char*path,long*out_len){FILE*f=fopen(path,\"rb\");if(!f){char buf[512];snprintf(buf,sizeof buf,\"cannot open file \\\"%s\\\"\",path);die(buf);}SB b={0};char chunk[4096];size_t n;while((n=fread(chunk,1,sizeof chunk,f))>0){char*z=xmalloc(n+1);memcpy(z,chunk,n);z[n]=0;sb_put(&b,z);free(z);}fclose(f);if(out_len)*out_len=b.len;return b.buf?b.buf:xstrdup(\"\");}\nstatic Value read_filev(Value path){char*s=read_all(text_of(path),NULL);if(strlen(s)>262144)die(\"file is too long to read at once, use read lines from file\");Value v=str(s);free(s);return v;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1187;upi_file="selfhost/compiler.upi";
-write_filev(str("if(headers.kind==3){for(int i=0;i<headers.len;i++){const char*k=headers.keys[i];char*v=fmtv(headers.items[i]);if(!strcasecmp(k,\"host\")||!strcasecmp(k,\"content-length\")||!strcasecmp(k,\"connection\")||!strcasecmp(k,\"accept-encoding\"))die(\"that http header is set by Upi\");if(!send_auth&&!strcasecmp(k,\"authorization\")){free(v);continue;}if(strchr(k,'\\r')||strchr(k,'\\n')||strchr(v,'\\r')||strchr(v,'\\n'))die(\"http header must not contain a line break\");sb_put(&req,k);sb_put(&req,\": \");sb_put(&req,v);sb_put(&req,\"\\r\\n\");free(v);}}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static Value read_linesv(Value path){char*s=read_all(text_of(path),NULL);Value v=mk(2);char*p=s;while(*p){char*nl=strchr(p,'\\n');size_t n=nl?(size_t)(nl-p):strlen(p);while(n&&p[n-1]=='\\r')n--;char*z=xmalloc(n+1);memcpy(z,p,n);z[n]=0;v.items=realloc(v.items,sizeof(Value)*(v.len+1));v.items[v.len++]=str(z);free(z);if(!nl)break;p=nl+1;}free(s);return v;}\nstatic Value write_filev(Value val,Value path,int append){const char*p=text_of(path);FILE*f=fopen(p,append?\"ab\":\"wb\");if(!f){char buf[512];snprintf(buf,sizeof buf,\"cannot open file \\\"%s\\\"\",p);die(buf);}char*x=fmtv(val);fputs(x,f);free(x);fclose(f);return num(1);}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1188;upi_file="selfhost/compiler.upi";
-write_filev(str("if(body){snprintf(tmp,sizeof tmp,\"Content-Type: %s\\r\\nContent-Length: %zu\\r\\n\",is_json?\"application/json\":\"text/plain; charset=utf-8\",strlen(body));sb_put(&req,tmp);}\nsb_put(&req,\"\\r\\n\");if(body)sb_put(&req,body);\nConn c=open_conn(u);conn_write(&c,req.buf,req.len);free(req.buf);char*raw=conn_read_all(&c);\nchar*split=strstr(raw,\"\\r\\n\\r\\n\");if(!split)die(\"invalid http response\");*split=0;char*resp_body=split+4;\nint status=0;if(sscanf(raw,\"HTTP/%*s %d\",&status)!=1)die(\"invalid http response\");\nchar*loc=header_value(raw,\"location\");*location=loc;\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static Value file_existsv(Value path){FILE*f=fopen(text_of(path),\"rb\");if(f){fclose(f);return num(1);}return num(0);}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1189;upi_file="selfhost/compiler.upi";
-write_filev(str("char*te=header_value(raw,\"transfer-encoding\");char*decoded=NULL;if(te&&strcasestr(te,\"chunked\")){decoded=decode_chunked(resp_body);resp_body=decoded;}\nif(strlen(resp_body)>262144)die(\"http response body too long (over 262144 characters)\");\nValue hdrs=mk(3);char*save=NULL;char*copy=xstrdup(raw);char*line=strtok_r(copy,\"\\r\\n\",&save);line=strtok_r(NULL,\"\\r\\n\",&save);\nwhile(line){char*colon=strchr(line,':');if(colon){*colon=0;char*val=colon+1;while(*val==' ')val++;for(char*p=line;*p;p++)*p=tolower((unsigned char)*p);Value pair[2]={str(line),str(val)};hdrs=set_field(hdrs,pair[0],pair[1]);}line=strtok_r(NULL,\"\\r\\n\",&save);}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static void record_set_inplace(Value*r,const char*name,Value v){int at=field_at(*r,name);if(at>=0){r->items[at]=v;return;}r->items=realloc(r->items,sizeof(Value)*(r->len+1));r->keys=realloc(r->keys,sizeof(char*)*(r->len+1));r->keys[r->len]=xstrdup(name);r->items[r->len]=v;r->len++;}static void global_set(const char*name,Value v){record_set_inplace(&upi_globals,name,v);}"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1190;upi_file="selfhost/compiler.upi";
-write_filev(str("Value pairs[8]={str(\"status\"),num(status),str(\"ok\"),num(status>=200&&status<300),str(\"body\"),str(resp_body),str(\"headers\"),hdrs};\nValue result=recordv(4,pairs);free(raw);free(copy);free(te);free(decoded);return result;}\nstatic Value httpv(const char*method,Value urlv,Value bodyv,int has_body,int is_json,Value headers){\nchar*url=xstrdup(text_of(urlv));char*body=NULL;\nif(has_body){if(is_json){Value j=json_of(bodyv);body=xstrdup(j.str);}else body=fmtv(bodyv);}\nint send_auth=1;char first_host[256]=\"\";char first_port[16]=\"\";int first_https=0;\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("static Value dyn_get(const char*name){int at=field_at(upi_globals,name);if(at>=0)return upi_globals.items[at];char buf[256];snprintf(buf,sizeof buf,\"unknown name '%s'\",name);die(buf);return num(0);}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1191;upi_file="selfhost/compiler.upi";
-write_filev(str("for(int hop=0;;hop++){Url u;parse_url(url,&u);if(hop==0){strcpy(first_host,u.host);strcpy(first_port,u.port);first_https=u.https;}else if(strcmp(u.host,first_host)||strcmp(u.port,first_port)||u.https!=first_https)send_auth=0;\nchar*location=NULL;Value result=http_once(method,&u,body,is_json,headers,send_auth,&location);\nint status=(int)fieldv(str(\"status\"),result).num;\nif(!(status==301||status==302||status==303||status==307||status==308)||!location){free(url);free(body);free(location);return result;}\nif(hop>=5)die(\"too many http redirects\");\nchar*next=NULL;\nif(strstr(location,\"://\"))next=xstrdup(location);\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+if(truthy(eq(dyn_get("uses_http"),num(1)))){
 upi_line=1192;upi_file="selfhost/compiler.upi";
-write_filev(str("else if(!strncmp(location,\"//\",2)){SB s={0};sb_put(&s,u.https?\"https:\":\"http:\");sb_put(&s,location);next=s.buf;}\nelse if(location[0]=='/'){SB s={0};char tmp[600];snprintf(tmp,sizeof tmp,\"%s://%s:%s\",u.https?\"https\":\"http\",u.host,u.port);sb_put(&s,tmp);sb_put(&s,location);next=s.buf;}\nelse{SB s={0};char tmp[600];snprintf(tmp,sizeof tmp,\"%s://%s:%s\",u.https?\"https\":\"http\",u.host,u.port);sb_put(&s,tmp);char*slash=strrchr(u.path,'/');if(slash){char*z=xmalloc(slash-u.path+2);memcpy(z,u.path,slash-u.path+1);z[slash-u.path+1]=0;sb_put(&s,z);free(z);}else sb_put(&s,\"/\");sb_put(&s,location);next=s.buf;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+write_filev(str("#include <unistd.h>\n#include <strings.h>\n#include <netdb.h>\n#include <sys/socket.h>\n#include <sys/time.h>\n#include <errno.h>\n#include <openssl/ssl.h>\n#include <openssl/err.h>\ntypedef struct{int https;char host[256];char port[16];char path[1024];} Url;\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 upi_line=1193;upi_file="selfhost/compiler.upi";
+write_filev(str("static void parse_url(const char*url,Url*u){const char*p;if(!strncmp(url,\"http://\",7)){u->https=0;p=url+7;strcpy(u->port,\"80\");}else if(!strncmp(url,\"https://\",8)){u->https=1;p=url+8;strcpy(u->port,\"443\");}else die(\"http url must start with http:// or https://\");const char*slash=strchr(p,'/');const char*auth_end=slash?slash:p+strlen(p);if(memchr(p,'@',auth_end-p))die(\"http url must not contain a user name or password\");const char*colon=NULL;if(p[0]=='['){const char*close=strchr(p,']');if(!close||close>auth_end)die(\"invalid http url\");size_t n=close-p-1;if(n>=sizeof u->host)die(\"http host is too long\");memcpy(u->host,p+1,n);u->host[n]=0;if(clo"),(upi__set_path?upi_path:dyn_get("path")),1);
+upi_line=1194;upi_file="selfhost/compiler.upi";
+write_filev(str("se+1<auth_end){if(close[1]!=':')die(\"invalid http url\");colon=close+1;}}else{colon=memchr(p,':',auth_end-p);const char*host_end=colon?colon:auth_end;size_t n=host_end-p;if(!n||n>=sizeof u->host)die(\"invalid http url\");memcpy(u->host,p,n);u->host[n]=0;}if(colon){size_t n=auth_end-colon-1;if(!n||n>=sizeof u->port)die(\"invalid http port\");memcpy(u->port,colon+1,n);u->port[n]=0;}const char*path=slash?slash:\"/\";const char*frag=strchr(path,'#');size_t n=frag?(size_t)(frag-path):strlen(path);if(n>=sizeof u->path)die(\"http url is too long\");memcpy(u->path,path,n);u->path[n]=0;if(!u->path[0])strcpy(u->path,\"/\");}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+upi_line=1195;upi_file="selfhost/compiler.upi";
+write_filev(str("static int connect_host(Url*u){struct addrinfo hints={0},*res=NULL;hints.ai_socktype=SOCK_STREAM;hints.ai_family=AF_UNSPEC;if(getaddrinfo(u->host,u->port,&hints,&res)){char buf[512];snprintf(buf,sizeof buf,\"cannot connect to %s:%s\",u->host,u->port);die(buf);}int fd=-1;for(struct addrinfo*ai=res;ai;ai=ai->ai_next){fd=socket(ai->ai_family,ai->ai_socktype,ai->ai_protocol);if(fd<0)continue;struct timeval tv={10,0};setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof tv);setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&tv,sizeof tv);if(!connect(fd,ai->ai_addr,ai->ai_addrlen))break;close(fd);fd=-1;}freeaddrinfo(res);if(fd<0){char buf[512];snprintf(buf,sizeof buf,\""),(upi__set_path?upi_path:dyn_get("path")),1);
+upi_line=1196;upi_file="selfhost/compiler.upi";
+write_filev(str("cannot connect to %s:%s: %s\",u->host,u->port,strerror(errno));die(buf);}return fd;}\ntypedef struct{int fd;SSL*ssl;SSL_CTX*ctx;} Conn;\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+upi_line=1197;upi_file="selfhost/compiler.upi";
+write_filev(str("static Conn open_conn(Url*u){Conn c={0};c.fd=connect_host(u);if(u->https){SSL_library_init();SSL_load_error_strings();c.ctx=SSL_CTX_new(TLS_client_method());if(!c.ctx)die(\"https handshake failed\");SSL_CTX_set_min_proto_version(c.ctx,TLS1_2_VERSION);const char*ca=getenv(\"UPI_CA_FILE\");if(ca&&ca[0]){if(!SSL_CTX_load_verify_locations(c.ctx,ca,NULL))die(\"cannot load CA certificates from UPI_CA_FILE\");}else if(!SSL_CTX_set_default_verify_paths(c.ctx))die(\"cannot load CA certificates\");SSL_CTX_set_verify(c.ctx,SSL_VERIFY_PEER,NULL);c.ssl=SSL_new(c.ctx);SSL_set_fd(c.ssl,c.fd);SSL_set_tlsext_host_name(c.ssl,u->host);SSL_set1_host(c.ssl,u->host);const"),(upi__set_path?upi_path:dyn_get("path")),1);
+upi_line=1198;upi_file="selfhost/compiler.upi";
+write_filev(str(" unsigned char alpn[]={8,'h','t','t','p','/','1','.','1'};SSL_set_alpn_protos(c.ssl,alpn,sizeof alpn);if(SSL_connect(c.ssl)!=1){if(SSL_get_verify_result(c.ssl)!=X509_V_OK)die(\"https certificate verification failed\");die(\"https handshake failed\");}if(SSL_get_verify_result(c.ssl)!=X509_V_OK)die(\"https certificate verification failed\");}return c;}\nstatic void conn_write(Conn*c,const char*s,size_t n){size_t off=0;while(off<n){int w=c->ssl?SSL_write(c->ssl,s+off,n-off):(int)send(c->fd,s+off,n-off,0);if(w<=0)die(\"http request failed\");off+=w;}}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+upi_line=1199;upi_file="selfhost/compiler.upi";
+write_filev(str("static char* conn_read_all(Conn*c){SB b={0};char chunk[4096];for(;;){int n=c->ssl?SSL_read(c->ssl,chunk,sizeof chunk-1):(int)recv(c->fd,chunk,sizeof chunk-1,0);if(n<0)die(\"http response failed\");if(n==0)break;chunk[n]=0;sb_put(&b,chunk);if(b.len>262144)die(\"http response is too long\");}if(c->ssl){SSL_shutdown(c->ssl);SSL_free(c->ssl);SSL_CTX_free(c->ctx);}close(c->fd);return b.buf?b.buf:xstrdup(\"\");}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+upi_line=1200;upi_file="selfhost/compiler.upi";
+write_filev(str("static char* header_value(char*headers,const char*name){size_t nl=strlen(name);for(char*p=headers;*p;p++){if((p==headers||p[-1]=='\\n')&&!strncasecmp(p,name,nl)&&p[nl]==':'){p+=nl+1;while(*p==' ')p++;char*end=strstr(p,\"\\r\\n\");if(!end)end=p+strlen(p);char*z=xmalloc(end-p+1);memcpy(z,p,end-p);z[end-p]=0;return z;}}return NULL;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+upi_line=1201;upi_file="selfhost/compiler.upi";
+write_filev(str("static char* decode_chunked(const char*body){SB b={0};const char*p=body;for(;;){char*end=NULL;long n=strtol(p,&end,16);if(end==p)die(\"invalid chunked http response\");p=end;while(*p=='\\r'||*p=='\\n')p++;if(n==0)break;char*z=xmalloc(n+1);memcpy(z,p,n);z[n]=0;sb_put(&b,z);free(z);p+=n;while(*p=='\\r'||*p=='\\n')p++;}return b.buf?b.buf:xstrdup(\"\");}\nstatic Value http_once(const char*method,Url*u,const char*body,int is_json,Value headers,int send_auth,char**location){\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+upi_line=1202;upi_file="selfhost/compiler.upi";
+write_filev(str("SB req={0};char tmp[1600];snprintf(tmp,sizeof tmp,\"%s %s HTTP/1.1\\r\\nHost: %s\",method,u->path,u->host);sb_put(&req,tmp);if((u->https&&strcmp(u->port,\"443\"))||(!u->https&&strcmp(u->port,\"80\"))){snprintf(tmp,sizeof tmp,\":%s\",u->port);sb_put(&req,tmp);}sb_put(&req,\"\\r\\nConnection: close\\r\\nAccept-Encoding: identity\\r\\n\");\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+upi_line=1203;upi_file="selfhost/compiler.upi";
+write_filev(str("if(headers.kind==3){for(int i=0;i<headers.len;i++){const char*k=headers.keys[i];char*v=fmtv(headers.items[i]);if(!strcasecmp(k,\"host\")||!strcasecmp(k,\"content-length\")||!strcasecmp(k,\"connection\")||!strcasecmp(k,\"accept-encoding\"))die(\"that http header is set by Upi\");if(!send_auth&&!strcasecmp(k,\"authorization\")){free(v);continue;}if(strchr(k,'\\r')||strchr(k,'\\n')||strchr(v,'\\r')||strchr(v,'\\n'))die(\"http header must not contain a line break\");sb_put(&req,k);sb_put(&req,\": \");sb_put(&req,v);sb_put(&req,\"\\r\\n\");free(v);}}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+upi_line=1204;upi_file="selfhost/compiler.upi";
+write_filev(str("if(body){snprintf(tmp,sizeof tmp,\"Content-Type: %s\\r\\nContent-Length: %zu\\r\\n\",is_json?\"application/json\":\"text/plain; charset=utf-8\",strlen(body));sb_put(&req,tmp);}\nsb_put(&req,\"\\r\\n\");if(body)sb_put(&req,body);\nConn c=open_conn(u);conn_write(&c,req.buf,req.len);free(req.buf);char*raw=conn_read_all(&c);\nchar*split=strstr(raw,\"\\r\\n\\r\\n\");if(!split)die(\"invalid http response\");*split=0;char*resp_body=split+4;\nint status=0;if(sscanf(raw,\"HTTP/%*s %d\",&status)!=1)die(\"invalid http response\");\nchar*loc=header_value(raw,\"location\");*location=loc;\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+upi_line=1205;upi_file="selfhost/compiler.upi";
+write_filev(str("char*te=header_value(raw,\"transfer-encoding\");char*decoded=NULL;if(te&&strcasestr(te,\"chunked\")){decoded=decode_chunked(resp_body);resp_body=decoded;}\nif(strlen(resp_body)>262144)die(\"http response body too long (over 262144 characters)\");\nValue hdrs=mk(3);char*save=NULL;char*copy=xstrdup(raw);char*line=strtok_r(copy,\"\\r\\n\",&save);line=strtok_r(NULL,\"\\r\\n\",&save);\nwhile(line){char*colon=strchr(line,':');if(colon){*colon=0;char*val=colon+1;while(*val==' ')val++;for(char*p=line;*p;p++)*p=tolower((unsigned char)*p);Value pair[2]={str(line),str(val)};hdrs=set_field(hdrs,pair[0],pair[1]);}line=strtok_r(NULL,\"\\r\\n\",&save);}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+upi_line=1206;upi_file="selfhost/compiler.upi";
+write_filev(str("Value pairs[8]={str(\"status\"),num(status),str(\"ok\"),num(status>=200&&status<300),str(\"body\"),str(resp_body),str(\"headers\"),hdrs};\nValue result=recordv(4,pairs);free(raw);free(copy);free(te);free(decoded);return result;}\nstatic Value httpv(const char*method,Value urlv,Value bodyv,int has_body,int is_json,Value headers){\nchar*url=xstrdup(text_of(urlv));char*body=NULL;\nif(has_body){if(is_json){Value j=json_of(bodyv);body=xstrdup(j.str);}else body=fmtv(bodyv);}\nint send_auth=1;char first_host[256]=\"\";char first_port[16]=\"\";int first_https=0;\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+upi_line=1207;upi_file="selfhost/compiler.upi";
+write_filev(str("for(int hop=0;;hop++){Url u;parse_url(url,&u);if(hop==0){strcpy(first_host,u.host);strcpy(first_port,u.port);first_https=u.https;}else if(strcmp(u.host,first_host)||strcmp(u.port,first_port)||u.https!=first_https)send_auth=0;\nchar*location=NULL;Value result=http_once(method,&u,body,is_json,headers,send_auth,&location);\nint status=(int)fieldv(str(\"status\"),result).num;\nif(!(status==301||status==302||status==303||status==307||status==308)||!location){free(url);free(body);free(location);return result;}\nif(hop>=5)die(\"too many http redirects\");\nchar*next=NULL;\nif(strstr(location,\"://\"))next=xstrdup(location);\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+upi_line=1208;upi_file="selfhost/compiler.upi";
+write_filev(str("else if(!strncmp(location,\"//\",2)){SB s={0};sb_put(&s,u.https?\"https:\":\"http:\");sb_put(&s,location);next=s.buf;}\nelse if(location[0]=='/'){SB s={0};char tmp[600];snprintf(tmp,sizeof tmp,\"%s://%s:%s\",u.https?\"https\":\"http\",u.host,u.port);sb_put(&s,tmp);sb_put(&s,location);next=s.buf;}\nelse{SB s={0};char tmp[600];snprintf(tmp,sizeof tmp,\"%s://%s:%s\",u.https?\"https\":\"http\",u.host,u.port);sb_put(&s,tmp);char*slash=strrchr(u.path,'/');if(slash){char*z=xmalloc(slash-u.path+2);memcpy(z,u.path,slash-u.path+1);z[slash-u.path+1]=0;sb_put(&s,z);free(z);}else sb_put(&s,\"/\");sb_put(&s,location);next=s.buf;}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
+upi_line=1209;upi_file="selfhost/compiler.upi";
 write_filev(str("Url nu;parse_url(next,&nu);if(u.https&&!nu.https)die(\"refusing to follow a redirect from https to http\");\nif(status==303){method=\"GET\";free(body);body=NULL;is_json=0;}\nfree(url);url=next;free(location);}}\n"),(upi__set_path?upi_path:dyn_get("path")),1);
 }
 return num(0);}
@@ -3473,45 +3513,45 @@ Value upi_path=copyv(upi__argv[0]);int upi__set_path=1;
 Value upi_at=num(0);int upi__set_at=0;
 Value upi_i=num(0);int upi__set_i=0;
 Value upi_out=num(0);int upi__set_out=0;
-upi_line=1196;upi_file="selfhost/compiler.upi";
+upi_line=1212;upi_file="selfhost/compiler.upi";
 upi_at=copyv(num(0));
 upi__set_at=1;
-upi_line=1197;upi_file="selfhost/compiler.upi";
+upi_line=1213;upi_file="selfhost/compiler.upi";
 upi_i=copyv(num(1));
 upi__set_i=1;
-upi_line=1198;upi_file="selfhost/compiler.upi";
+upi_line=1214;upi_file="selfhost/compiler.upi";
 while(truthy(le((upi__set_i?upi_i:dyn_get("i")),lengthv((upi__set_path?upi_path:dyn_get("path")))))){
-upi_line=1199;upi_file="selfhost/compiler.upi";
+upi_line=1215;upi_file="selfhost/compiler.upi";
 if(truthy(eq(itemv((upi__set_path?upi_path:dyn_get("path")),(upi__set_i?upi_i:dyn_get("i"))),str("/")))){
-upi_line=1200;upi_file="selfhost/compiler.upi";
+upi_line=1216;upi_file="selfhost/compiler.upi";
 upi_at=copyv((upi__set_i?upi_i:dyn_get("i")));
 upi__set_at=1;
 }
-upi_line=1201;upi_file="selfhost/compiler.upi";
+upi_line=1217;upi_file="selfhost/compiler.upi";
 upi_i=copyv(add((upi__set_i?upi_i:dyn_get("i")),num(1)));
 upi__set_i=1;
 }
-upi_line=1202;upi_file="selfhost/compiler.upi";
+upi_line=1218;upi_file="selfhost/compiler.upi";
 if(truthy(eq((upi__set_at?upi_at:dyn_get("at")),num(0)))){
-upi_line=1203;upi_file="selfhost/compiler.upi";
+upi_line=1219;upi_file="selfhost/compiler.upi";
 return str("");
 }
-upi_line=1204;upi_file="selfhost/compiler.upi";
+upi_line=1220;upi_file="selfhost/compiler.upi";
 upi_out=copyv(str(""));
 upi__set_out=1;
-upi_line=1205;upi_file="selfhost/compiler.upi";
+upi_line=1221;upi_file="selfhost/compiler.upi";
 upi_i=copyv(num(1));
 upi__set_i=1;
-upi_line=1206;upi_file="selfhost/compiler.upi";
+upi_line=1222;upi_file="selfhost/compiler.upi";
 while(truthy(le((upi__set_i?upi_i:dyn_get("i")),(upi__set_at?upi_at:dyn_get("at"))))){
-upi_line=1207;upi_file="selfhost/compiler.upi";
+upi_line=1223;upi_file="selfhost/compiler.upi";
 upi_out=copyv(add((upi__set_out?upi_out:dyn_get("out")),itemv((upi__set_path?upi_path:dyn_get("path")),(upi__set_i?upi_i:dyn_get("i")))));
 upi__set_out=1;
-upi_line=1208;upi_file="selfhost/compiler.upi";
+upi_line=1224;upi_file="selfhost/compiler.upi";
 upi_i=copyv(add((upi__set_i?upi_i:dyn_get("i")),num(1)));
 upi__set_i=1;
 }
-upi_line=1209;upi_file="selfhost/compiler.upi";
+upi_line=1225;upi_file="selfhost/compiler.upi";
 return (upi__set_out?upi_out:dyn_get("out"));
 return num(0);}
 Value fn_dir_of(int upi__argc,Value*upi__argv){enter_call("dir_of");Value upi__ret=fn_dir_of_body(upi__argc,upi__argv);leave_call();return upi__ret;}
@@ -3519,17 +3559,17 @@ Value fn_first_existing_body(int upi__argc,Value*upi__argv){
 if(upi__argc<1)die("not enough arguments for first_existing");
 Value upi_candidates=copyv(upi__argv[0]);int upi__set_candidates=1;
 Value upi_candidate=num(0);int upi__set_candidate=0;
-upi_line=1212;upi_file="selfhost/compiler.upi";
+upi_line=1228;upi_file="selfhost/compiler.upi";
 {Value upi__iter2=copyv((upi__set_candidates?upi_candidates:dyn_get("candidates")));for(int upi__i2=0;upi__i2<iter_len(upi__iter2);upi__i2++){
 upi_candidate=iter_item(upi__iter2,upi__i2);
 upi__set_candidate=1;
-upi_line=1213;upi_file="selfhost/compiler.upi";
+upi_line=1229;upi_file="selfhost/compiler.upi";
 if(truthy(file_existsv((upi__set_candidate?upi_candidate:dyn_get("candidate"))))){
-upi_line=1214;upi_file="selfhost/compiler.upi";
+upi_line=1230;upi_file="selfhost/compiler.upi";
 return (upi__set_candidate?upi_candidate:dyn_get("candidate"));
 }
 }}
-upi_line=1215;upi_file="selfhost/compiler.upi";
+upi_line=1231;upi_file="selfhost/compiler.upi";
 return str("");
 return num(0);}
 Value fn_first_existing(int upi__argc,Value*upi__argv){enter_call("first_existing");Value upi__ret=fn_first_existing_body(upi__argc,upi__argv);leave_call();return upi__ret;}
@@ -3541,44 +3581,44 @@ Value upi_found=num(0);int upi__set_found=0;
 Value upi_manifests=num(0);int upi__set_manifests=0;
 Value upi_manifest=num(0);int upi__set_manifest=0;
 Value upi_data=num(0);int upi__set_data=0;
-upi_line=1218;upi_file="selfhost/compiler.upi";
+upi_line=1234;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(contains((upi__set_name?upi_name:dyn_get("name")),str("/")))?num(1):num(truthy(ends((upi__set_name?upi_name:dyn_get("name")),str(".upi"))))))){
-upi_line=1219;upi_file="selfhost/compiler.upi";
+upi_line=1235;upi_file="selfhost/compiler.upi";
 upi_found=copyv(fn_first_existing(1,(Value[]){listv(2,(Value[]){add((upi__set_from_dir?upi_from_dir:dyn_get("from_dir")),(upi__set_name?upi_name:dyn_get("name"))),(upi__set_name?upi_name:dyn_get("name"))})}));
 upi__set_found=1;
-upi_line=1220;upi_file="selfhost/compiler.upi";
+upi_line=1236;upi_file="selfhost/compiler.upi";
 if(truthy(ne((upi__set_found?upi_found:dyn_get("found")),str("")))){
-upi_line=1221;upi_file="selfhost/compiler.upi";
+upi_line=1237;upi_file="selfhost/compiler.upi";
 return (upi__set_found?upi_found:dyn_get("found"));
 }
-upi_line=1222;upi_file="selfhost/compiler.upi";
+upi_line=1238;upi_file="selfhost/compiler.upi";
 fn_fail(1,(Value[]){add(add(str("cannot find package '"),(upi__set_name?upi_name:dyn_get("name"))),str("'"))});
 }
-upi_line=1223;upi_file="selfhost/compiler.upi";
+upi_line=1239;upi_file="selfhost/compiler.upi";
 upi_manifests=copyv(listv(2,(Value[]){add(add(add((upi__set_from_dir?upi_from_dir:dyn_get("from_dir")),str("upi_modules/")),(upi__set_name?upi_name:dyn_get("name"))),str("/upi-package.json")),add(add(str("upi_modules/"),(upi__set_name?upi_name:dyn_get("name"))),str("/upi-package.json"))}));
 upi__set_manifests=1;
-upi_line=1224;upi_file="selfhost/compiler.upi";
+upi_line=1240;upi_file="selfhost/compiler.upi";
 {Value upi__iter3=copyv((upi__set_manifests?upi_manifests:dyn_get("manifests")));for(int upi__i3=0;upi__i3<iter_len(upi__iter3);upi__i3++){
 upi_manifest=iter_item(upi__iter3,upi__i3);
 upi__set_manifest=1;
-upi_line=1225;upi_file="selfhost/compiler.upi";
+upi_line=1241;upi_file="selfhost/compiler.upi";
 if(truthy(file_existsv((upi__set_manifest?upi_manifest:dyn_get("manifest"))))){
-upi_line=1226;upi_file="selfhost/compiler.upi";
+upi_line=1242;upi_file="selfhost/compiler.upi";
 upi_data=copyv(parse_json(read_filev((upi__set_manifest?upi_manifest:dyn_get("manifest")))));
 upi__set_data=1;
-upi_line=1227;upi_file="selfhost/compiler.upi";
+upi_line=1243;upi_file="selfhost/compiler.upi";
 return add(fn_dir_of(1,(Value[]){(upi__set_manifest?upi_manifest:dyn_get("manifest"))}),fieldv(str("main"),(upi__set_data?upi_data:dyn_get("data"))));
 }
 }}
-upi_line=1228;upi_file="selfhost/compiler.upi";
+upi_line=1244;upi_file="selfhost/compiler.upi";
 upi_found=copyv(fn_first_existing(1,(Value[]){listv(4,(Value[]){add(add((upi__set_from_dir?upi_from_dir:dyn_get("from_dir")),(upi__set_name?upi_name:dyn_get("name"))),str(".upi")),add((upi__set_name?upi_name:dyn_get("name")),str(".upi")),add(add(add((upi__set_from_dir?upi_from_dir:dyn_get("from_dir")),str("stdlib/")),(upi__set_name?upi_name:dyn_get("name"))),str(".upi")),add(add(str("stdlib/"),(upi__set_name?upi_name:dyn_get("name"))),str(".upi"))})}));
 upi__set_found=1;
-upi_line=1229;upi_file="selfhost/compiler.upi";
+upi_line=1245;upi_file="selfhost/compiler.upi";
 if(truthy(ne((upi__set_found?upi_found:dyn_get("found")),str("")))){
-upi_line=1230;upi_file="selfhost/compiler.upi";
+upi_line=1246;upi_file="selfhost/compiler.upi";
 return (upi__set_found?upi_found:dyn_get("found"));
 }
-upi_line=1231;upi_file="selfhost/compiler.upi";
+upi_line=1247;upi_file="selfhost/compiler.upi";
 fn_fail(1,(Value[]){add(add(str("cannot find package '"),(upi__set_name?upi_name:dyn_get("name"))),str("'"))});
 return num(0);}
 Value fn_resolve_use(int upi__argc,Value*upi__argv){enter_call("resolve_use");Value upi__ret=fn_resolve_use_body(upi__argc,upi__argv);leave_call();return upi__ret;}
@@ -3595,88 +3635,88 @@ Value upi_trimmed=num(0);int upi__set_trimmed=0;
 Value upi_name=num(0);int upi__set_name=0;
 Value upi_k=num(0);int upi__set_k=0;
 Value upi_ignored=num(0);int upi__set_ignored=0;
-upi_line=1234;upi_file="selfhost/compiler.upi";
+upi_line=1250;upi_file="selfhost/compiler.upi";
 if(truthy(contains(dyn_get("used_files"),(upi__set_path?upi_path:dyn_get("path"))))){
-upi_line=1235;upi_file="selfhost/compiler.upi";
+upi_line=1251;upi_file="selfhost/compiler.upi";
 return num(0);
 }
-upi_line=1236;upi_file="selfhost/compiler.upi";
+upi_line=1252;upi_file="selfhost/compiler.upi";
 upi_used_files=add_to(upi_used_files,(upi__set_path?upi_path:dyn_get("path")));
 global_set("used_files",upi_used_files);
-upi_line=1237;upi_file="selfhost/compiler.upi";
+upi_line=1253;upi_file="selfhost/compiler.upi";
 upi_raw=copyv(read_linesv((upi__set_path?upi_path:dyn_get("path"))));
 upi__set_raw=1;
-upi_line=1238;upi_file="selfhost/compiler.upi";
+upi_line=1254;upi_file="selfhost/compiler.upi";
 upi_from_dir=copyv(fn_dir_of(1,(Value[]){(upi__set_path?upi_path:dyn_get("path"))}));
 upi__set_from_dir=1;
-upi_line=1239;upi_file="selfhost/compiler.upi";
+upi_line=1255;upi_file="selfhost/compiler.upi";
 upi_i=copyv(num(1));
 upi__set_i=1;
-upi_line=1240;upi_file="selfhost/compiler.upi";
+upi_line=1256;upi_file="selfhost/compiler.upi";
 while(truthy(le((upi__set_i?upi_i:dyn_get("i")),lengthv((upi__set_raw?upi_raw:dyn_get("raw")))))){
-upi_line=1241;upi_file="selfhost/compiler.upi";
+upi_line=1257;upi_file="selfhost/compiler.upi";
 upi_text=copyv(itemv((upi__set_raw?upi_raw:dyn_get("raw")),(upi__set_i?upi_i:dyn_get("i"))));
 upi__set_text=1;
-upi_line=1242;upi_file="selfhost/compiler.upi";
+upi_line=1258;upi_file="selfhost/compiler.upi";
 upi_indent=copyv(num(0));
 upi__set_indent=1;
-upi_line=1243;upi_file="selfhost/compiler.upi";
+upi_line=1259;upi_file="selfhost/compiler.upi";
 upi_j=copyv(num(1));
 upi__set_j=1;
-upi_line=1244;upi_file="selfhost/compiler.upi";
+upi_line=1260;upi_file="selfhost/compiler.upi";
 while(truthy((truthy(eq(fn_char_at(2,(Value[]){(upi__set_text?upi_text:dyn_get("text")),(upi__set_j?upi_j:dyn_get("j"))}),str(" ")))?num(1):num(truthy(eq(fn_char_at(2,(Value[]){(upi__set_text?upi_text:dyn_get("text")),(upi__set_j?upi_j:dyn_get("j"))}),str("\t"))))))){
-upi_line=1245;upi_file="selfhost/compiler.upi";
+upi_line=1261;upi_file="selfhost/compiler.upi";
 if(truthy(eq(itemv((upi__set_text?upi_text:dyn_get("text")),(upi__set_j?upi_j:dyn_get("j"))),str("\t")))){
-upi_line=1246;upi_file="selfhost/compiler.upi";
+upi_line=1262;upi_file="selfhost/compiler.upi";
 upi_indent=copyv(add((upi__set_indent?upi_indent:dyn_get("indent")),num(4)));
 upi__set_indent=1;
 }
 else{
-upi_line=1248;upi_file="selfhost/compiler.upi";
+upi_line=1264;upi_file="selfhost/compiler.upi";
 upi_indent=copyv(add((upi__set_indent?upi_indent:dyn_get("indent")),num(1)));
 upi__set_indent=1;
 }
-upi_line=1249;upi_file="selfhost/compiler.upi";
+upi_line=1265;upi_file="selfhost/compiler.upi";
 upi_j=copyv(add((upi__set_j?upi_j:dyn_get("j")),num(1)));
 upi__set_j=1;
 }
-upi_line=1250;upi_file="selfhost/compiler.upi";
+upi_line=1266;upi_file="selfhost/compiler.upi";
 upi_trimmed=copyv(trimv((upi__set_text?upi_text:dyn_get("text"))));
 upi__set_trimmed=1;
-upi_line=1251;upi_file="selfhost/compiler.upi";
+upi_line=1267;upi_file="selfhost/compiler.upi";
 if(truthy((truthy(ne((upi__set_trimmed?upi_trimmed:dyn_get("trimmed")),str("")))?num(truthy(notv(starts((upi__set_trimmed?upi_trimmed:dyn_get("trimmed")),str("#"))))):num(0)))){
-upi_line=1252;upi_file="selfhost/compiler.upi";
+upi_line=1268;upi_file="selfhost/compiler.upi";
 if(truthy((truthy((truthy(eq((upi__set_indent?upi_indent:dyn_get("indent")),num(0)))?num(truthy(starts((upi__set_trimmed?upi_trimmed:dyn_get("trimmed")),str("use \"")))):num(0)))?num(truthy(ends((upi__set_trimmed?upi_trimmed:dyn_get("trimmed")),str("\"")))):num(0)))){
-upi_line=1253;upi_file="selfhost/compiler.upi";
+upi_line=1269;upi_file="selfhost/compiler.upi";
 upi_name=copyv(str(""));
 upi__set_name=1;
-upi_line=1254;upi_file="selfhost/compiler.upi";
+upi_line=1270;upi_file="selfhost/compiler.upi";
 upi_k=copyv(num(6));
 upi__set_k=1;
-upi_line=1255;upi_file="selfhost/compiler.upi";
+upi_line=1271;upi_file="selfhost/compiler.upi";
 while(truthy(lt((upi__set_k?upi_k:dyn_get("k")),lengthv((upi__set_trimmed?upi_trimmed:dyn_get("trimmed")))))){
-upi_line=1256;upi_file="selfhost/compiler.upi";
+upi_line=1272;upi_file="selfhost/compiler.upi";
 upi_name=copyv(add((upi__set_name?upi_name:dyn_get("name")),itemv((upi__set_trimmed?upi_trimmed:dyn_get("trimmed")),(upi__set_k?upi_k:dyn_get("k")))));
 upi__set_name=1;
-upi_line=1257;upi_file="selfhost/compiler.upi";
+upi_line=1273;upi_file="selfhost/compiler.upi";
 upi_k=copyv(add((upi__set_k?upi_k:dyn_get("k")),num(1)));
 upi__set_k=1;
 }
-upi_line=1258;upi_file="selfhost/compiler.upi";
+upi_line=1274;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_load_file(1,(Value[]){fn_resolve_use(2,(Value[]){(upi__set_name?upi_name:dyn_get("name")),(upi__set_from_dir?upi_from_dir:dyn_get("from_dir"))})}));
 upi__set_ignored=1;
 }
 else{
-upi_line=1260;upi_file="selfhost/compiler.upi";
+upi_line=1276;upi_file="selfhost/compiler.upi";
 upi_src_lines=add_to(upi_src_lines,listv(4,(Value[]){(upi__set_indent?upi_indent:dyn_get("indent")),(upi__set_trimmed?upi_trimmed:dyn_get("trimmed")),(upi__set_i?upi_i:dyn_get("i")),(upi__set_path?upi_path:dyn_get("path"))}));
 global_set("src_lines",upi_src_lines);
 }
 }
-upi_line=1261;upi_file="selfhost/compiler.upi";
+upi_line=1277;upi_file="selfhost/compiler.upi";
 upi_i=copyv(add((upi__set_i?upi_i:dyn_get("i")),num(1)));
 upi__set_i=1;
 }
-upi_line=1262;upi_file="selfhost/compiler.upi";
+upi_line=1278;upi_file="selfhost/compiler.upi";
 return num(1);
 return num(0);}
 Value fn_load_file(int upi__argc,Value*upi__argv){enter_call("load_file");Value upi__ret=fn_load_file_body(upi__argc,upi__argv);leave_call();return upi__ret;}
@@ -3687,79 +3727,79 @@ Value upi_output_path=num(0);int upi__set_output_path=0;
 Value upi_ignored=num(0);int upi__set_ignored=0;
 Value upi_name=num(0);int upi__set_name=0;
 Value upi_chunk=num(0);int upi__set_chunk=0;
-upi_line=1265;upi_file="selfhost/compiler.upi";
+upi_line=1281;upi_file="selfhost/compiler.upi";
 if(truthy(lt(lengthv(upi_arguments),num(2)))){
-upi_line=1266;upi_file="selfhost/compiler.upi";
+upi_line=1282;upi_file="selfhost/compiler.upi";
 show_value(str("usage: upi selfhost/compiler.upi program.upi program.c"),0);
 show_end();
-upi_line=1267;upi_file="selfhost/compiler.upi";
+upi_line=1283;upi_file="selfhost/compiler.upi";
 exit((int)num_of(num(1)));
 }
-upi_line=1268;upi_file="selfhost/compiler.upi";
+upi_line=1284;upi_file="selfhost/compiler.upi";
 upi_source_path=copyv(itemv(upi_arguments,num(1)));
 upi__set_source_path=1;
-upi_line=1269;upi_file="selfhost/compiler.upi";
+upi_line=1285;upi_file="selfhost/compiler.upi";
 upi_output_path=copyv(itemv(upi_arguments,num(2)));
 upi__set_output_path=1;
-upi_line=1270;upi_file="selfhost/compiler.upi";
+upi_line=1286;upi_file="selfhost/compiler.upi";
 upi_ignored=copyv(fn_load_file(1,(Value[]){(upi__set_source_path?upi_source_path:dyn_get("source_path"))}));
 upi__set_ignored=1;
-upi_line=1271;upi_file="selfhost/compiler.upi";
+upi_line=1287;upi_file="selfhost/compiler.upi";
 fn_collect_top(0,NULL);
-upi_line=1272;upi_file="selfhost/compiler.upi";
+upi_line=1288;upi_file="selfhost/compiler.upi";
 upi_lpos=copyv(num(1));
 global_set("lpos",upi_lpos);
-upi_line=1273;upi_file="selfhost/compiler.upi";
+upi_line=1289;upi_file="selfhost/compiler.upi";
 if(truthy(gt(lengthv(dyn_get("src_lines")),num(0)))){
-upi_line=1274;upi_file="selfhost/compiler.upi";
+upi_line=1290;upi_file="selfhost/compiler.upi";
 fn_parse_block(1,(Value[]){fn_line_indent(1,(Value[]){num(1)})});
 }
-upi_line=1275;upi_file="selfhost/compiler.upi";
+upi_line=1291;upi_file="selfhost/compiler.upi";
 fn_flush_chunks(0,NULL);
-upi_line=1276;upi_file="selfhost/compiler.upi";
+upi_line=1292;upi_file="selfhost/compiler.upi";
 fn_write_prelude(1,(Value[]){(upi__set_output_path?upi_output_path:dyn_get("output_path"))});
-upi_line=1277;upi_file="selfhost/compiler.upi";
+upi_line=1293;upi_file="selfhost/compiler.upi";
 {Value upi__iter4=copyv(fieldsv(dyn_get("funcs")));for(int upi__i4=0;upi__i4<iter_len(upi__iter4);upi__i4++){
 upi_name=iter_item(upi__iter4,upi__i4);
 upi__set_name=1;
-upi_line=1278;upi_file="selfhost/compiler.upi";
+upi_line=1294;upi_file="selfhost/compiler.upi";
 write_filev(add(add(str("Value fn_"),(upi__set_name?upi_name:dyn_get("name"))),str("(int,Value*);\n")),(upi__set_output_path?upi_output_path:dyn_get("output_path")),1);
-upi_line=1279;upi_file="selfhost/compiler.upi";
+upi_line=1295;upi_file="selfhost/compiler.upi";
 write_filev(add(add(str("Value fn_"),(upi__set_name?upi_name:dyn_get("name"))),str("_body(int,Value*);\n")),(upi__set_output_path?upi_output_path:dyn_get("output_path")),1);
 }}
-upi_line=1280;upi_file="selfhost/compiler.upi";
+upi_line=1296;upi_file="selfhost/compiler.upi";
 {Value upi__iter5=copyv(dyn_get("global_vars"));for(int upi__i5=0;upi__i5<iter_len(upi__iter5);upi__i5++){
 upi_name=iter_item(upi__iter5,upi__i5);
 upi__set_name=1;
-upi_line=1281;upi_file="selfhost/compiler.upi";
+upi_line=1297;upi_file="selfhost/compiler.upi";
 write_filev(add(add(str("static Value upi_"),(upi__set_name?upi_name:dyn_get("name"))),str(";\n")),(upi__set_output_path?upi_output_path:dyn_get("output_path")),1);
 }}
-upi_line=1282;upi_file="selfhost/compiler.upi";
+upi_line=1298;upi_file="selfhost/compiler.upi";
 {Value upi__iter6=copyv(dyn_get("func_chunks"));for(int upi__i6=0;upi__i6<iter_len(upi__iter6);upi__i6++){
 upi_chunk=iter_item(upi__iter6,upi__i6);
 upi__set_chunk=1;
-upi_line=1283;upi_file="selfhost/compiler.upi";
+upi_line=1299;upi_file="selfhost/compiler.upi";
 write_filev((upi__set_chunk?upi_chunk:dyn_get("chunk")),(upi__set_output_path?upi_output_path:dyn_get("output_path")),1);
 }}
-upi_line=1284;upi_file="selfhost/compiler.upi";
+upi_line=1300;upi_file="selfhost/compiler.upi";
 write_filev(str("int main(int argc,char**argv){set_arguments(argc,argv);\n"),(upi__set_output_path?upi_output_path:dyn_get("output_path")),1);
-upi_line=1285;upi_file="selfhost/compiler.upi";
+upi_line=1301;upi_file="selfhost/compiler.upi";
 {Value upi__iter7=copyv(dyn_get("global_vars"));for(int upi__i7=0;upi__i7<iter_len(upi__iter7);upi__i7++){
 upi_name=iter_item(upi__iter7,upi__i7);
 upi__set_name=1;
-upi_line=1286;upi_file="selfhost/compiler.upi";
+upi_line=1302;upi_file="selfhost/compiler.upi";
 write_filev(add(add(str("upi_"),(upi__set_name?upi_name:dyn_get("name"))),str("=num(0);\n")),(upi__set_output_path?upi_output_path:dyn_get("output_path")),1);
 }}
-upi_line=1287;upi_file="selfhost/compiler.upi";
+upi_line=1303;upi_file="selfhost/compiler.upi";
 {Value upi__iter8=copyv(dyn_get("main_chunks"));for(int upi__i8=0;upi__i8<iter_len(upi__iter8);upi__i8++){
 upi_chunk=iter_item(upi__iter8,upi__i8);
 upi__set_chunk=1;
-upi_line=1288;upi_file="selfhost/compiler.upi";
+upi_line=1304;upi_file="selfhost/compiler.upi";
 write_filev((upi__set_chunk?upi_chunk:dyn_get("chunk")),(upi__set_output_path?upi_output_path:dyn_get("output_path")),1);
 }}
-upi_line=1289;upi_file="selfhost/compiler.upi";
+upi_line=1305;upi_file="selfhost/compiler.upi";
 write_filev(str("return 0;}\n"),(upi__set_output_path?upi_output_path:dyn_get("output_path")),1);
-upi_line=1290;upi_file="selfhost/compiler.upi";
+upi_line=1306;upi_file="selfhost/compiler.upi";
 show_value(str("compiled"),0);
 show_value((upi__set_source_path?upi_source_path:dyn_get("source_path")),1);
 show_value(str("to"),1);
@@ -3791,10 +3831,12 @@ upi_loop_try_stack=num(0);
 upi_try_depth=num(0);
 upi_try_counter=num(0);
 upi_current_file=num(0);
+upi_ecol=num(0);
 upi_toks=num(0);
 upi_i=num(0);
 upi_n=num(0);
 upi_ch=num(0);
+upi_start=num(0);
 upi_value=num(0);
 upi_closed=num(0);
 upi_c=num(0);
@@ -3837,7 +3879,6 @@ upi_encoded=num(0);
 upi_fixed=num(0);
 upi_is_many=num(0);
 upi_args=num(0);
-upi_k=num(0);
 upi_word=num(0);
 upi_escaped_file=num(0);
 upi_pops=num(0);
@@ -3850,6 +3891,7 @@ upi_fname=num(0);
 upi_names=num(0);
 upi_first_word=num(0);
 upi_same=num(0);
+upi_k=num(0);
 upi_params=num(0);
 upi_many_name=num(0);
 upi_locals=num(0);
@@ -3940,52 +3982,57 @@ upi_line=42;upi_file="selfhost/compiler.upi";
 upi_current_file=copyv(str(""));
 global_set("current_file",upi_current_file);
 upi_line=44;upi_file="selfhost/compiler.upi";
-upi_line=51;upi_file="selfhost/compiler.upi";
-upi_line=63;upi_file="selfhost/compiler.upi";
-upi_line=71;upi_file="selfhost/compiler.upi";
-upi_line=79;upi_file="selfhost/compiler.upi";
-upi_line=83;upi_file="selfhost/compiler.upi";
-upi_line=89;upi_file="selfhost/compiler.upi";
-upi_line=93;upi_file="selfhost/compiler.upi";
-upi_line=96;upi_file="selfhost/compiler.upi";
-upi_line=99;upi_file="selfhost/compiler.upi";
-upi_line=104;upi_file="selfhost/compiler.upi";
-upi_line=168;upi_file="selfhost/compiler.upi";
-upi_line=173;upi_file="selfhost/compiler.upi";
-upi_line=178;upi_file="selfhost/compiler.upi";
-upi_line=183;upi_file="selfhost/compiler.upi";
-upi_line=188;upi_file="selfhost/compiler.upi";
-upi_line=191;upi_file="selfhost/compiler.upi";
+upi_ecol=copyv(num(1));
+global_set("ecol",upi_ecol);
+upi_line=46;upi_file="selfhost/compiler.upi";
+upi_line=53;upi_file="selfhost/compiler.upi";
+upi_line=65;upi_file="selfhost/compiler.upi";
+upi_line=73;upi_file="selfhost/compiler.upi";
+upi_line=81;upi_file="selfhost/compiler.upi";
+upi_line=85;upi_file="selfhost/compiler.upi";
+upi_line=91;upi_file="selfhost/compiler.upi";
+upi_line=95;upi_file="selfhost/compiler.upi";
+upi_line=98;upi_file="selfhost/compiler.upi";
+upi_line=101;upi_file="selfhost/compiler.upi";
+upi_line=106;upi_file="selfhost/compiler.upi";
+upi_line=174;upi_file="selfhost/compiler.upi";
+upi_line=179;upi_file="selfhost/compiler.upi";
+upi_line=184;upi_file="selfhost/compiler.upi";
+upi_line=189;upi_file="selfhost/compiler.upi";
 upi_line=194;upi_file="selfhost/compiler.upi";
-upi_line=197;upi_file="selfhost/compiler.upi";
+upi_line=199;upi_file="selfhost/compiler.upi";
 upi_line=202;upi_file="selfhost/compiler.upi";
-upi_line=207;upi_file="selfhost/compiler.upi";
-upi_line=212;upi_file="selfhost/compiler.upi";
-upi_line=233;upi_file="selfhost/compiler.upi";
-upi_line=241;upi_file="selfhost/compiler.upi";
-upi_line=249;upi_file="selfhost/compiler.upi";
-upi_line=292;upi_file="selfhost/compiler.upi";
-upi_line=303;upi_file="selfhost/compiler.upi";
-upi_line=317;upi_file="selfhost/compiler.upi";
-upi_line=329;upi_file="selfhost/compiler.upi";
-upi_line=342;upi_file="selfhost/compiler.upi";
-upi_line=646;upi_file="selfhost/compiler.upi";
-upi_line=651;upi_file="selfhost/compiler.upi";
-upi_line=656;upi_file="selfhost/compiler.upi";
+upi_line=205;upi_file="selfhost/compiler.upi";
+upi_line=208;upi_file="selfhost/compiler.upi";
+upi_line=214;upi_file="selfhost/compiler.upi";
+upi_line=219;upi_file="selfhost/compiler.upi";
+upi_line=224;upi_file="selfhost/compiler.upi";
+upi_line=245;upi_file="selfhost/compiler.upi";
+upi_line=253;upi_file="selfhost/compiler.upi";
+upi_line=259;upi_file="selfhost/compiler.upi";
+upi_line=267;upi_file="selfhost/compiler.upi";
+upi_line=310;upi_file="selfhost/compiler.upi";
+upi_line=321;upi_file="selfhost/compiler.upi";
+upi_line=335;upi_file="selfhost/compiler.upi";
+upi_line=347;upi_file="selfhost/compiler.upi";
+upi_line=360;upi_file="selfhost/compiler.upi";
 upi_line=661;upi_file="selfhost/compiler.upi";
 upi_line=666;upi_file="selfhost/compiler.upi";
-upi_line=673;upi_file="selfhost/compiler.upi";
-upi_line=678;upi_file="selfhost/compiler.upi";
+upi_line=671;upi_file="selfhost/compiler.upi";
+upi_line=676;upi_file="selfhost/compiler.upi";
 upi_line=681;upi_file="selfhost/compiler.upi";
-upi_line=946;upi_file="selfhost/compiler.upi";
-upi_line=990;upi_file="selfhost/compiler.upi";
-upi_line=1047;upi_file="selfhost/compiler.upi";
-upi_line=1128;upi_file="selfhost/compiler.upi";
-upi_line=1195;upi_file="selfhost/compiler.upi";
+upi_line=688;upi_file="selfhost/compiler.upi";
+upi_line=693;upi_file="selfhost/compiler.upi";
+upi_line=696;upi_file="selfhost/compiler.upi";
+upi_line=962;upi_file="selfhost/compiler.upi";
+upi_line=1006;upi_file="selfhost/compiler.upi";
+upi_line=1063;upi_file="selfhost/compiler.upi";
+upi_line=1144;upi_file="selfhost/compiler.upi";
 upi_line=1211;upi_file="selfhost/compiler.upi";
-upi_line=1217;upi_file="selfhost/compiler.upi";
+upi_line=1227;upi_file="selfhost/compiler.upi";
 upi_line=1233;upi_file="selfhost/compiler.upi";
-upi_line=1264;upi_file="selfhost/compiler.upi";
-upi_line=1292;upi_file="selfhost/compiler.upi";
+upi_line=1249;upi_file="selfhost/compiler.upi";
+upi_line=1280;upi_file="selfhost/compiler.upi";
+upi_line=1308;upi_file="selfhost/compiler.upi";
 fn_main(0,NULL);
 return 0;}

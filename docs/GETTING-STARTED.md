@@ -90,12 +90,13 @@ show "count" then length of scores
 to add a and b:
     give a + b
 
-show add 2 and 3
+show add(2, 3)
 ```
 
-Functions are defined with `to`, return with `give`, and are called
-like a sentence: `add 2 and 3`. Parameters and local variables never
-leak into the caller. Recursion works.
+Functions are defined with `to`, return with `give`, and a call with
+two or more arguments uses parentheses: `add(2, 3)`. A one-argument
+call can still read like a sentence: `greet "lopan"`. Parameters and
+local variables never leak into the caller. Recursion works.
 
 Work through `examples/beginner/` in order (01 to 10); each file is
 short, runnable, and prints exactly its matching `.out` file.

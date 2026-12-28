@@ -10,9 +10,9 @@ to page title and text:
 
 to handle request:
     when (field "method" of request == "GET" or field "method" of request == "HEAD") and field "path" of request == "/":
-        give page "Hello from Upi" and "This page is served by a handler function written in Upi."
+        give page("Hello from Upi", "This page is served by a handler function written in Upi.")
     when (field "method" of request == "GET" or field "method" of request == "HEAD") and field "path" of request == "/about":
-        give page "About Upi" and "Upi reads like English sentences and can now serve a small website."
+        give page("About Upi", "Upi reads like English sentences and can now serve a small website.")
     when (field "method" of request == "GET" or field "method" of request == "HEAD") and field "path" of request == "/api":
         give record with status 200 and body "{\"name\":\"upi\",\"website\":true}" and type "application/json"
     when field "method" of request == "POST" and field "path" of request == "/echo":
