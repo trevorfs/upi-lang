@@ -1,0 +1,52 @@
+{
+  "name": "upi-lang",
+  "displayName": "Upi Language Support",
+  "description": "Syntax highlighting and snippets for Upi (.upi), a programming language that reads like English sentences.",
+  "version": "0.1.0",
+  "publisher": "trevorfs",
+  "license": "MIT",
+  "icon": "images/icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/trevorfs/upi-lang.git"
+  },
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Snippets"
+  ],
+  "keywords": [
+    "upi",
+    "programming language"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "upi",
+        "aliases": [
+          "Upi",
+          "upi"
+        ],
+        "extensions": [
+          ".upi"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "upi",
+        "scopeName": "source.upi",
+        "path": "./syntaxes/upi.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "upi",
+        "path": "./snippets/upi.json"
+      }
+    ]
+  }
+}

@@ -1,0 +1,21 @@
+# A reusable module. Other Upi programs load it with:
+#   use "lib/budget.upi"
+
+to total_of amounts:
+    let total be 0
+    for each amount in amounts:
+        let total be total + amount
+    give total
+
+to biggest_of amounts:
+    let biggest be 0
+    for each amount in amounts:
+        when amount > biggest:
+            let biggest be amount
+    give biggest
+
+to verdict total and limit:
+    when total > limit:
+        give "over budget"
+    otherwise:
+        give "within budget"

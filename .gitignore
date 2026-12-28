@@ -19,3 +19,6 @@ selfhost/upi-bootstrap
 
 # Build output (make lib / dist)
 build/
+
+# Built VS Code extension package (rebuild from tools/vscode-upi)
+tools/vscode-upi/*.vsix

@@ -1,0 +1,21 @@
+# Website starter: routes, HTML and a JSON API, in Upi.
+# Run: ./native/upi examples/projects/website-starter/main.upi
+# Then open http://127.0.0.1:8080/  (another port: add it as an argument)
+# Stop with Ctrl+C. Binds 127.0.0.1 only.
+
+to page title and text:
+    give "<!doctype html><html><head><meta charset=\"utf-8\"><title>" + title + "</title><style>body{font-family:system-ui;margin:3rem;line-height:1.5}</style></head><body><h1>" + title + "</h1><p>" + text + "</p><p><a href=\"/\">Home</a> - <a href=\"/about\">About</a> - <a href=\"/api\">API</a></p></body></html>"
+
+to handle request:
+    when field "path" of request == "/":
+        give page "Hello from Upi" and "This page is served by Upi code. Edit main.upi and restart to change it."
+    when field "path" of request == "/about":
+        give page "About" and "Upi reads like English sentences. This starter shows routing, HTML and JSON."
+    when field "path" of request == "/api":
+        give record with status 200 and body "{\"name\":\"upi\",\"ok\":true}" and type "application/json"
+    give record with status 404 and body "not here" and type "text/plain; charset=utf-8"
+
+let chosen_port be 8080
+when length of arguments > 0:
+    let chosen_port be item 1 of arguments
+serve website on port chosen_port with handle

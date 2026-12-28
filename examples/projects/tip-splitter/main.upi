@@ -1,0 +1,25 @@
+# Tip splitter: a tiny command-line tool.
+# Run: ./native/upi examples/projects/tip-splitter/main.upi lopan
+# The name is optional; edit the bill and people below.
+
+let bill be 240000
+let people be list of "Ana" and "Budi" and "Citra" and "Dedi"
+let tip_percent be 10
+
+to tip_for amount and percent:
+    give amount * percent / 100
+
+to share_of total and count:
+    give total / count
+
+let tip be tip_for bill and tip_percent
+let total be bill + tip
+let share be share_of total and length of people
+
+when length of arguments > 0:
+    show "bill for" then item 1 of arguments
+show "bill" then bill
+show "tip" then tip
+show "total" then total
+for each person in people:
+    show person then "pays" then share

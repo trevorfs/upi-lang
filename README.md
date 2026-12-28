@@ -2,6 +2,19 @@
 
 # Upi
 
+[![Written in Upi (self-hosted)](https://img.shields.io/badge/written%20in-Upi%20(self--hosted)-a3e635)](selfhost/compiler.upi)
+[![Version 0.5 experimental](https://img.shields.io/badge/version-0.5%20experimental-orange)](CHANGELOG.md)
+[![License MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![Try the playground](https://img.shields.io/badge/try-playground-black)](playground/index.html)
+[![VS Code extension](https://img.shields.io/badge/editor-VS%20Code%20extension-007acc)](tools/vscode-upi/)
+
+The Upi compiler is written in Upi itself
+([`selfhost/compiler.upi`](selfhost/compiler.upi)); the interpreter
+that runs it is C. GitHub's language bar still says C because Upi is
+not in GitHub Linguist yet - the badge above is the honest label.
+Start with the [playground](playground/index.html) or the
+[example projects](examples/projects/).
+
 **Experimental — version 0.5.** Upi is a new, simple programming
 language by lopan that reads like English sentences. It is under active
 development: syntax and behavior can change between versions, so do not

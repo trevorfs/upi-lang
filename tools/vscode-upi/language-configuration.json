@@ -1,0 +1,1 @@
+{"autoClosingPairs":[["(",")"],["\"","\""]],"brackets":[["(",")"]],"comments":{"lineComment":"#"},"indentationRules":{"decreaseIndentPattern":"^\\s*(otherwise)\\b.*:\\s*$","increaseIndentPattern":"^\\s*(to|when|otherwise|while|repeat|for each)\\b.*:\\s*$"}}
