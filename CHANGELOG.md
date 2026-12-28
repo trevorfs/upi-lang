@@ -5,6 +5,19 @@ syntax and behavior may change between versions.
 
 ## Unreleased
 
+- String and HTTP body limits raised from 1024 to 262144 characters:
+  runtime text is heap-owned, so a program can build a whole web
+  page by concatenation, `read file` a large file, parse a GitHub
+  search reply from `http get`, and serve or receive large website
+  bodies. Source literals stay bounded by the 2048-character line;
+  names, field names, URLs (8192), and header values (8192) keep
+  small caps. Native, playground, and self-hosted programs share
+  the new limit.
+- Bounty Scout example is now a combo: Upi serves the page and a
+  JSON API, and inline JavaScript in the page renders it live
+  (search, reward/language filters, sorting, auto-refresh), the
+  same shape as a React frontend with Upi as the backend.
+
 - GitHub Actions CI (Linux gcc/clang x TLS on/off, ASan+UBSan,
   macOS, playground tests), a Pages workflow that builds the
   playground WebAssembly engine and deploys it, and a release

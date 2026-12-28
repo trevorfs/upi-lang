@@ -95,7 +95,16 @@
 #define MAX_FUNCS   256
 #define MAX_PARAMS  8
 #define MAX_NAME    63
-#define MAX_STR     1024
+/* Runtime text is heap-owned, so a string can hold a whole web page
+ * or a GitHub search reply. Source literals stay bounded by the line
+ * length (MAX_LITERAL), and names, field names, urls and header
+ * values keep their own small caps below, so raising MAX_STR does
+ * not grow any stack buffer. */
+#define MAX_STR     262144
+#define MAX_LITERAL MAX_LINE
+#define MAX_FIELD_NAME 1024
+#define MAX_URL     8192
+#define MAX_HEADER_VALUE 8192
 #define MAX_TOKENS  512
 #define MAX_DEPTH   512
 #define MAX_LIST    8192
@@ -103,8 +112,10 @@
 #define MAX_JSON_DEPTH 64
 #define MAX_AST_NODES 16384
 #define MAX_PARSE_DEPTH 128
-#define MAX_HTTP_RAW 32768
-#define MAX_HTTP_REQUEST_BODY 16384
+/* Raw http (headers + body) may be larger than one string, so a
+ * 262144-character body still fits next to its headers. */
+#define MAX_HTTP_RAW 1048576
+#define MAX_HTTP_REQUEST_BODY MAX_STR
 #define HTTP_TIMEOUT_SECONDS 10
 #define MAX_HTTP_REDIRECTS 5
 #define MAX_SAFE_INTEGER 9007199254740991.0
@@ -302,6 +313,15 @@ static Value make_str(const char *s) {
     if (!v.str) die("out of memory");
     return v;
 }
+static Value make_str_len(const char *s, size_t len) {
+    Value v; memset(&v, 0, sizeof(v)); v.kind = VK_STR;
+    if (len > MAX_STR) die("string too long");
+    v.str = malloc(len + 1);
+    if (!v.str) die("out of memory");
+    memcpy(v.str, s, len);
+    v.str[len] = 0;
+    return v;
+}
 static Value clone_value(Value v);
 static void free_value(Value v) {
     if ((v.kind == VK_STR)) free(v.str);
@@ -356,7 +376,7 @@ static int record_find(const Record *r, const char *key) {
 /* Set a field, copying the value. An existing key keeps its position
  * (JSON duplicate keys: last value wins, first position stays). */
 static void record_set(Record *r, const char *key, Value item) {
-    if (strlen(key) > MAX_STR) die("field name too long");
+    if (strlen(key) > MAX_FIELD_NAME) die("field name too long");
     int at = record_find(r, key);
     if (at >= 0) {
         free_value(r->items[at]);
@@ -394,7 +414,7 @@ static void list_push_owned(List *l, Value item) {
 }
 /* record_set taking ownership of item (no clone). */
 static void record_set_owned(Record *r, const char *key, Value item) {
-    if (strlen(key) > MAX_STR) die("field name too long");
+    if (strlen(key) > MAX_FIELD_NAME) die("field name too long");
     int at = record_find(r, key);
     if (at >= 0) {
         free_value(r->items[at]);
@@ -555,7 +575,7 @@ static void json_skip(JsonParser *j) {
     while (j->s[j->pos] == ' ' || j->s[j->pos] == '\t' ||
            j->s[j->pos] == '\n' || j->s[j->pos] == '\r') j->pos++;
 }
-static void json_put_utf8(char *out, int *len, unsigned cp, JsonParser *j) {
+static void json_put_utf8(char *out, int *len, int cap, unsigned cp, JsonParser *j) {
     char bytes[4];
     int n;
     if (cp < 0x80) { bytes[0] = (char)cp; n = 1; }
@@ -572,7 +592,7 @@ static void json_put_utf8(char *out, int *len, unsigned cp, JsonParser *j) {
         bytes[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
         bytes[3] = (char)(0x80 | (cp & 0x3F)); n = 4;
     }
-    if (*len + n > MAX_STR) json_die(j, "string too long");
+    if (*len + n > cap) json_die(j, "string too long");
     memcpy(out + *len, bytes, n);
     *len += n;
 }
@@ -589,8 +609,8 @@ static unsigned json_hex4(JsonParser *j) {
     }
     return v;
 }
-/* Parse a JSON string into out (MAX_STR + 1 bytes). */
-static void json_string(JsonParser *j, char *out) {
+/* Parse a JSON string into out (cap + 1 bytes). */
+static void json_string(JsonParser *j, char *out, int cap) {
     if (j->s[j->pos] != '"') json_die(j, "expected a string");
     j->pos++;
     int len = 0;
@@ -601,7 +621,7 @@ static void json_string(JsonParser *j, char *out) {
         if (c < 0x20) json_die(j, "control character in string");
         j->pos++;
         if (c != '\\') {
-            if (len >= MAX_STR) json_die(j, "string too long");
+            if (len >= cap) json_die(j, "string too long");
             out[len++] = (char)c;
             continue;
         }
@@ -610,13 +630,13 @@ static void json_string(JsonParser *j, char *out) {
         j->pos++;
         switch (e) {
         case '"': case '\\': case '/':
-            if (len >= MAX_STR) json_die(j, "string too long");
+            if (len >= cap) json_die(j, "string too long");
             out[len++] = e; break;
-        case 'b': json_put_utf8(out, &len, '\b', j); break;
-        case 'f': json_put_utf8(out, &len, '\f', j); break;
-        case 'n': json_put_utf8(out, &len, '\n', j); break;
-        case 'r': json_put_utf8(out, &len, '\r', j); break;
-        case 't': json_put_utf8(out, &len, '\t', j); break;
+        case 'b': json_put_utf8(out, &len, cap, '\b', j); break;
+        case 'f': json_put_utf8(out, &len, cap, '\f', j); break;
+        case 'n': json_put_utf8(out, &len, cap, '\n', j); break;
+        case 'r': json_put_utf8(out, &len, cap, '\r', j); break;
+        case 't': json_put_utf8(out, &len, cap, '\t', j); break;
         case 'u': {
             unsigned cp = json_hex4(j);
             if (cp >= 0xD800 && cp <= 0xDBFF) {
@@ -630,7 +650,7 @@ static void json_string(JsonParser *j, char *out) {
             } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
                 json_die(j, "lone surrogate in string");
             }
-            json_put_utf8(out, &len, cp, j);
+            json_put_utf8(out, &len, cap, cp, j);
             break;
         }
         default: json_die(j, "bad escape in string");
@@ -683,8 +703,8 @@ static Value json_value(JsonParser *j, int depth) {
         if (j->s[j->pos] == '}') { j->pos++; return out; }
         for (;;) {
             json_skip(j);
-            char key[MAX_STR + 1];
-            json_string(j, key);
+            char key[MAX_FIELD_NAME + 1];
+            json_string(j, key, MAX_FIELD_NAME);
             json_skip(j);
             if (j->s[j->pos] != ':') json_die(j, "expected ':' after field name");
             j->pos++;
@@ -713,9 +733,12 @@ static Value json_value(JsonParser *j, int depth) {
         }
     }
     if (c == '"') {
-        char buf[MAX_STR + 1];
-        json_string(j, buf);
-        return make_str(buf);
+        char *buf = malloc(MAX_STR + 1);
+        if (!buf) die("out of memory");
+        json_string(j, buf, MAX_STR);
+        Value out = make_str(buf);
+        free(buf);
+        return out;
     }
     if (c == '-' || isdigit((unsigned char)c)) return json_number(j);
     if (!strncmp(j->s + j->pos, "true", 4)) { j->pos += 4; return make_num(1); }
@@ -735,13 +758,22 @@ static Value parse_json_text(const char *text) {
     return v;
 }
 
-static void value_to_str(const Value *v, char *out, size_t cap) {
-    if ((v->kind == VK_STR)) { snprintf(out, cap, "%s", v->str); return; }
+/* Display text of a value as a fresh heap string (caller frees).
+ * Heap, not a stack buffer, because text can now be 262144 chars. */
+static char *value_to_text(const Value *v) {
+    if ((v->kind == VK_STR)) {
+        char *copy = strdup(v->str);
+        if (!copy) die("out of memory");
+        return copy;
+    }
     StrBuf b = { NULL, 0, 0 };
     value_repr(v, &b, 1);
-    if (b.len >= cap) { free(b.buf); die("value too long to use as text"); }
-    memcpy(out, b.buf, b.len + 1);
-    free(b.buf);
+    if (b.len > MAX_STR) { free(b.buf); die("value too long to use as text"); }
+    if (!b.buf) {
+        b.buf = strdup("");
+        if (!b.buf) die("out of memory");
+    }
+    return b.buf;
 }
 static int truthy(const Value *v) {
     if ((v->kind == VK_TIME)) return 1;
@@ -801,7 +833,7 @@ typedef enum { T_END, T_NUM, T_STR, T_IDENT, T_OP, T_LPAREN, T_RPAREN, T_COMMA, 
 typedef struct {
     TokKind kind;
     double num;
-    char text[MAX_STR + 1]; /* ident, operator, or string contents */
+    char text[MAX_LITERAL + 1]; /* ident, operator, or string contents */
 } Token;
 
 typedef struct {
@@ -848,7 +880,7 @@ static void tokenize(const char *src, Parser *p) {
                     char e = *s++;
                     c = (e == 'n') ? '\n' : (e == 't') ? '\t' : e;
                 }
-                if (len >= MAX_STR) die("string too long");
+                if (len >= MAX_LITERAL) die("string too long");
                 t->text[len++] = c;
             }
             if (*s != '"') die("unterminated string");
@@ -941,7 +973,7 @@ typedef struct Expr Expr;
 struct Expr {
     ExprKind kind;
     double num;                 /* E_NUM */
-    char text[MAX_STR + 1];     /* E_STR contents; name/op for others */
+    char text[MAX_LITERAL + 1]; /* E_STR contents; name/op for others */
     Expr *left;                 /* unary operand / binary left */
     Expr *right;                /* binary right */
     Expr **children;            /* list items, call args, builtin args */
@@ -960,7 +992,7 @@ static Expr *new_expr(Parser *p, ExprKind kind, const char *text) {
     if (!e) die("out of memory");
     e->kind = kind;
     if (text) {
-        if (strlen(text) > MAX_STR) die("string too long");
+        if (strlen(text) > MAX_LITERAL) die("string too long");
         strcpy(e->text, text);
     }
     return e;
@@ -1590,13 +1622,21 @@ static Value apply_op(const char *op, Value a, Value b) {
             !(a.kind == VK_STR) && !(b.kind == VK_STR))
             die("cannot add a single value to a list or record");
         if ((a.kind == VK_STR) || (b.kind == VK_STR)) {
-            char sa[MAX_STR + 64], sb[MAX_STR + 64], out[MAX_STR + 1];
-            value_to_str(&a, sa, sizeof(sa));
-            value_to_str(&b, sb, sizeof(sb));
-            if (strlen(sa) + strlen(sb) > MAX_STR) die("string too long");
-            strcpy(out, sa);
-            strcat(out, sb);
-            return make_str(out);
+            char *sa = value_to_text(&a);
+            char *sb = value_to_text(&b);
+            size_t la = strlen(sa), lb = strlen(sb);
+            if (la + lb > MAX_STR) {
+                free(sa); free(sb);
+                die("string too long");
+            }
+            char *out = malloc(la + lb + 1);
+            if (!out) die("out of memory");
+            memcpy(out, sa, la);
+            memcpy(out + la, sb, lb + 1);
+            free(sa); free(sb);
+            Value result = make_str(out);
+            free(out);
+            return result;
         }
         return make_num(checked_arith(a.num + b.num, a.num, b.num));
     }
@@ -1710,14 +1750,14 @@ static Value need_time(Value *v, const char *what) {
  * http:// is refused. A non-2xx status is a normal result record
  * (status, ok, body, headers with lowercased field names), so programs
  * can handle 404 themselves. Redirects are followed up to a limit.
- * The body must fit an Upi string (1024 characters); a longer body is
+ * The body must fit an Upi string (262144 characters); a longer body is
  * a clear error, never silent truncation. */
 typedef struct {
     char host[512];
     char host_header[600];
     int port;
     int tls; /* 1 for https://, 0 for http:// */
-    char path[MAX_STR + 1];
+    char path[MAX_URL + 1];
 } HttpUrl;
 
 static int http_default_port(const HttpUrl *url) {
@@ -1797,11 +1837,11 @@ static void parse_http_url(const char *url, HttpUrl *out) {
     if (path[0] == 0 || path[0] == '#') {
         strcpy(out->path, "/");
     } else if (path[0] == '?') {
-        if (strlen(path) + 1 > MAX_STR) die("http url too long");
+        if (strlen(path) + 1 > MAX_URL) die("http url too long");
         out->path[0] = '/';
         strcpy(out->path + 1, path);
     } else {
-        if (strlen(path) > MAX_STR) die("http url too long");
+        if (strlen(path) > MAX_URL) die("http url too long");
         strcpy(out->path, path);
     }
     char *hash = strchr(out->path, '#');
@@ -1819,7 +1859,7 @@ static void parse_http_url(const char *url, HttpUrl *out) {
 static void resolve_http_redirect(const HttpUrl *current, const char *location,
                                   char *out, size_t cap) {
     const char *scheme = current->tls ? "https" : "http";
-    char base[MAX_STR + 1];
+    char base[1024];
     if (current->port == http_default_port(current))
         snprintf(base, sizeof(base), "%s://%s", scheme, current->host_header);
     else
@@ -1836,13 +1876,13 @@ static void resolve_http_redirect(const HttpUrl *current, const char *location,
     } else if (location[0] == '/') {
         written = snprintf(out, cap, "%s%s", base, location);
     } else if (location[0] == '?' || location[0] == '#' || location[0] == 0) {
-        char path[MAX_STR + 1];
+        char path[MAX_URL + 1];
         strcpy(path, current->path);
         char *q = strchr(path, '?');
         if (q) *q = 0;
         written = snprintf(out, cap, "%s%s%s", base, path, location);
     } else {
-        char path[MAX_STR + 1];
+        char path[MAX_URL + 1];
         strcpy(path, current->path);
         char *q = strchr(path, '?');
         if (q) *q = 0;
@@ -1884,10 +1924,17 @@ static int http_custom_headers(StrBuf *out, Value headers) {
                      "http header '%s' is set by Upi and cannot be set by hand", name);
             die(buf);
         }
-        char value[MAX_STR + 64];
-        if (v.kind == VK_STR) strcpy(value, v.str);
-        else if (v.kind == VK_NUM) value_to_str(&v, value, sizeof(value));
-        else die("http header values need text or a number");
+        char num_text[64];
+        const char *value;
+        if (v.kind == VK_STR) value = v.str;
+        else if (v.kind == VK_NUM) {
+            char *text = value_to_text(&v);
+            snprintf(num_text, sizeof(num_text), "%s", text);
+            free(text);
+            value = num_text;
+        } else die("http header values need text or a number");
+        if (strlen(value) > MAX_HEADER_VALUE)
+            die("http header value too long");
         if (strchr(value, '\r') || strchr(value, '\n'))
             die("http header values cannot contain line breaks");
         if (http_name_is(name, "content-type")) has_content_type = 1;
@@ -2307,8 +2354,8 @@ static HttpResponse http_parse_response(char *buf, size_t len) {
             const char *colon = memchr(buf + pos, ':', line_len);
             if (!colon) die("invalid http response (bad header line)");
             size_t name_len = (size_t)(colon - (buf + pos));
-            char name[MAX_STR + 1];
-            if (name_len == 0 || name_len > MAX_STR)
+            char name[MAX_FIELD_NAME + 1];
+            if (name_len == 0 || name_len > MAX_FIELD_NAME)
                 die("invalid http response (bad header name)");
             memcpy(name, buf + pos, name_len);
             name[name_len] = 0;
@@ -2322,17 +2369,17 @@ static HttpResponse http_parse_response(char *buf, size_t len) {
             while (value_len > 0 &&
                    (value[value_len - 1] == ' ' || value[value_len - 1] == '\t'))
                 value_len--;
-            if (value_len > MAX_STR)
-                die("http response header value too long (over 1024 characters)");
-            char value_text[MAX_STR + 1];
+            if (value_len > MAX_HEADER_VALUE)
+                die("http response header value too long (over 8192 characters)");
+            char value_text[MAX_HEADER_VALUE + 1];
             memcpy(value_text, value, value_len);
             value_text[value_len] = 0;
             int at = record_find(headers.record, name);
             if (at >= 0) {
-                char joined[MAX_STR + 8];
+                char joined[MAX_HEADER_VALUE + 8];
                 const char *old = headers.record->items[at].str;
-                if (strlen(old) + 2 + value_len > MAX_STR)
-                    die("http response header value too long (over 1024 characters)");
+                if (strlen(old) + 2 + value_len > MAX_HEADER_VALUE)
+                    die("http response header value too long (over 8192 characters)");
                 snprintf(joined, sizeof(joined), "%s, %s", old, value_text);
                 Value joined_value = make_str(joined);
                 record_set(headers.record, name, joined_value);
@@ -2418,7 +2465,7 @@ static HttpResponse http_parse_response(char *buf, size_t len) {
     }
     if (body_len > MAX_STR) {
         free(body);
-        die("http response body too long (over 1024 characters)");
+        die("http response body too long (over 262144 characters)");
     }
     if (memchr(body, 0, body_len)) {
         free(body);
@@ -2436,8 +2483,8 @@ static HttpResponse http_parse_response(char *buf, size_t len) {
 static Value http_request(const char *method, const char *url_text,
                           const char *body, size_t body_len,
                           const char *default_content_type, Value headers) {
-    char current_url[MAX_STR + 1];
-    if (strlen(url_text) > MAX_STR) die("http url too long");
+    char current_url[MAX_URL + 1];
+    if (strlen(url_text) > MAX_URL) die("http url too long");
     strcpy(current_url, url_text);
     const char *current_method = method;
     Value current_headers = clone_value(headers);
@@ -2447,7 +2494,7 @@ static Value http_request(const char *method, const char *url_text,
         StrBuf custom = { NULL, 0, 0 };
         int has_content_type = http_custom_headers(&custom, current_headers);
         StrBuf request = { NULL, 0, 0 };
-        char line[MAX_STR + 256];
+        char line[MAX_URL + 256];
         snprintf(line, sizeof(line), "%s %s HTTP/1.1\r\n",
                  current_method, url.path);
         sb_puts(&request, line);
@@ -2507,7 +2554,7 @@ static Value http_request(const char *method, const char *url_text,
         if (is_redirect && location_at >= 0) {
             if (redirects >= MAX_HTTP_REDIRECTS)
                 die("too many http redirects");
-            char next_url[MAX_STR + 1];
+            char next_url[MAX_URL + 1];
             resolve_http_redirect(&url,
                                   response.headers.record->items[location_at].str,
                                   next_url, sizeof(next_url));
@@ -2666,8 +2713,14 @@ static void website_send_response(int fd, Value response, int head_only) {
             "status, body, type, and headers\n", head_only);
         return;
     }
+    if (strlen(type) > 1024) {
+        free_value(response);
+        website_send_simple(fd, 500,
+            "website handler gave a bad response header\n", head_only);
+        return;
+    }
     StrBuf out = { NULL, 0, 0 };
-    char line[MAX_STR + 256];
+    char line[1280];
     snprintf(line, sizeof(line), "HTTP/1.1 %d %s\r\n",
              status, website_status_text(status));
     sb_puts(&out, line);
@@ -2677,7 +2730,6 @@ static void website_send_response(int fd, Value response, int head_only) {
         for (int i = 0; i < headers->record->n; i++) {
             const char *name = headers->record->keys[i];
             Value *value = &headers->record->items[i];
-            char text[MAX_STR + 64];
             if (!http_header_name_ok(name) ||
                 http_name_is(name, "content-length") ||
                 http_name_is(name, "connection") ||
@@ -2690,8 +2742,10 @@ static void website_send_response(int fd, Value response, int head_only) {
                     head_only);
                 return;
             }
-            value_to_str(value, text, sizeof(text));
-            if (strchr(text, '\r') || strchr(text, '\n')) {
+            char *text = value_to_text(value);
+            if (strlen(text) > MAX_HEADER_VALUE ||
+                strchr(text, '\r') || strchr(text, '\n')) {
+                free(text);
                 free(out.buf);
                 free_value(response);
                 website_send_simple(fd, 500,
@@ -2699,8 +2753,11 @@ static void website_send_response(int fd, Value response, int head_only) {
                     head_only);
                 return;
             }
-            snprintf(line, sizeof(line), "%s: %s\r\n", name, text);
-            sb_puts(&out, line);
+            sb_puts(&out, name);
+            sb_puts(&out, ": ");
+            sb_puts(&out, text);
+            sb_puts(&out, "\r\n");
+            free(text);
         }
     }
     snprintf(line, sizeof(line),
@@ -2741,8 +2798,8 @@ static void website_handle_connection(int fd, const char *handler_name,
         header_end = website_header_end(raw, len);
     }
     raw[len] = 0;
-    char method[16], target[MAX_STR + 1], version[16];
-    if (sscanf(raw, "%15s %1024s %15s", method, target, version) != 3 ||
+    char method[16], target[MAX_URL + 1], version[16];
+    if (sscanf(raw, "%15s %8192s %15s", method, target, version) != 3 ||
         (strcmp(version, "HTTP/1.1") && strcmp(version, "HTTP/1.0")) ||
         target[0] != '/') {
         website_send_simple(fd, 400, "bad request\n", 0);
@@ -2776,7 +2833,7 @@ static void website_handle_connection(int fd, const char *handler_name,
         char *end = value + strlen(value);
         while (end > value && (end[-1] == ' ' || end[-1] == '\t'))
             *--end = 0;
-        if (!http_header_name_ok(line) || strlen(value) > MAX_STR) {
+        if (!http_header_name_ok(line) || strlen(value) > MAX_HEADER_VALUE) {
             bad_header = 1;
             break;
         }
@@ -2796,7 +2853,7 @@ static void website_handle_connection(int fd, const char *handler_name,
         }
         int at = record_find(headers.record, line);
         if (at >= 0 && headers.record->items[at].kind == VK_STR) {
-            char combined[MAX_STR + 1];
+            char combined[MAX_HEADER_VALUE + 1];
             if (snprintf(combined, sizeof(combined), "%s, %s",
                          headers.record->items[at].str, value) >=
                 (int)sizeof(combined)) {
@@ -2827,9 +2884,23 @@ static void website_handle_connection(int fd, const char *handler_name,
         return;
     }
     if (content_length > MAX_STR) {
+        /* Drain what the client already sent (bounded) so closing
+         * the socket does not reset away the 413 response. */
+        long buffered = (long)len - header_end;
+        long remaining = content_length - (buffered > 0 ? buffered : 0);
+        if (remaining > MAX_HTTP_RAW) remaining = MAX_HTTP_RAW;
+        char sink[8192];
+        while (remaining > 0) {
+            size_t want = remaining > (long)sizeof(sink)
+                ? sizeof(sink) : (size_t)remaining;
+            ssize_t n = recv(fd, sink, want, 0);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) break;
+            remaining -= n;
+        }
         free_value(headers);
         website_send_simple(fd, 413,
-            "request body too large (over 1024 characters)\n", head_only);
+            "request body too large (over 262144 characters)\n", head_only);
         free(raw);
         return;
     }
@@ -2858,11 +2929,8 @@ static void website_handle_connection(int fd, const char *handler_name,
         free(raw);
         return;
     }
-    char body_text[MAX_STR + 1];
-    memcpy(body_text, body, (size_t)content_length);
-    body_text[content_length] = 0;
     (void)has_content_length;
-    char path[MAX_STR + 1], query[MAX_STR + 1];
+    char path[MAX_URL + 1], query[MAX_URL + 1];
     strcpy(path, target);
     query[0] = 0;
     char *question = strchr(path, '?');
@@ -2875,7 +2943,7 @@ static void website_handle_connection(int fd, const char *handler_name,
     field = make_str(method); record_set(request.record, "method", field); free_value(field);
     field = make_str(path); record_set(request.record, "path", field); free_value(field);
     field = make_str(query); record_set(request.record, "query", field); free_value(field);
-    field = make_str(body_text); record_set(request.record, "body", field); free_value(field);
+    field = make_str_len(body, (size_t)content_length); record_set(request.record, "body", field); free_value(field);
     record_set_owned(request.record, "headers", headers);
     free(raw);
     Value response = handler(handler_name, request); /* consumes request */
@@ -2905,10 +2973,12 @@ static void serve_website(Value port_value, Value host_value,
                           const char *handler_name,
                           WebsiteHandler handler) {
     int port = website_port(port_value);
-    char host[MAX_STR + 1];
+    char host[512];
     strcpy(host, "127.0.0.1");
     if (host_value.kind == VK_STR) {
         if (!host_value.str[0]) die("website host cannot be empty text");
+        if (strlen(host_value.str) >= sizeof(host))
+            die("website host is too long");
         strcpy(host, host_value.str);
     } else if (host_value.kind != VK_NULL) {
         die("website host needs text, like at \"127.0.0.1\"");
@@ -3023,10 +3093,9 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
     if (!strcmp(name, "date") || !strcmp(name, "moment")) {
         Value v = args[0];
         const char *text = need_text(&v, "date/moment needs text like \"2026-12-28\"");
-        char copy[MAX_STR + 1];
-        strcpy(copy, text);
+        Value result = parse_date_text(text, !strcmp(name, "moment"));
         free_value(v);
-        return parse_date_text(copy, !strcmp(name, "moment"));
+        return result;
     }
     if (!strcmp(name, "momenttimestamp")) {
         Value v = args[0];
@@ -3087,9 +3156,7 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
     if (!strcmp(name, "httpget") || !strcmp(name, "httppost") ||
         !strcmp(name, "httppostjson")) {
         Value urlv = args[0];
-        const char *url = need_text(&urlv, "http url needs text");
-        char url_copy[MAX_STR + 1];
-        strcpy(url_copy, url);
+        const char *url_copy = need_text(&urlv, "http url needs text");
         Value result;
         if (!strcmp(name, "httpget")) {
             result = http_request("GET", url_copy, NULL, 0, NULL, args[1]);
@@ -3121,10 +3188,9 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
     if (!strcmp(name, "parsejson")) {
         Value v = args[0];
         const char *text = need_text(&v, "parse json needs text");
-        char copy[MAX_STR + 1];
-        strcpy(copy, text);
+        Value result = parse_json_text(text);
         free_value(v);
-        return parse_json_text(copy);
+        return result;
     }
     if (!strcmp(name, "json")) {
         Value v = args[0];
@@ -3172,14 +3238,14 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
             else die("length needs a list, record, or text");
         } else if (!strcmp(name, "uppercase") || !strcmp(name, "lowercase")) {
             const char *t = need_text(&v, "uppercase/lowercase needs text");
-            char out[MAX_STR + 1];
-            size_t i;
-            for (i = 0; t[i]; i++)
+            char *out = strdup(t);
+            if (!out) die("out of memory");
+            for (size_t i = 0; out[i]; i++)
                 out[i] = !strcmp(name, "uppercase")
-                    ? (char)toupper((unsigned char)t[i])
-                    : (char)tolower((unsigned char)t[i]);
-            out[i] = 0;
+                    ? (char)toupper((unsigned char)out[i])
+                    : (char)tolower((unsigned char)out[i]);
             result = make_str(out);
+            free(out);
         } else {
             int last = !strcmp(name, "last");
             if ((v.kind == VK_LIST)) {
@@ -3214,12 +3280,9 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
         Value v = args[0];
         const char *t = need_text(&v, "trim needs text");
         while (isspace((unsigned char)*t)) t++;
-        char out[MAX_STR + 1];
-        strcpy(out, t);
-        size_t len = strlen(out);
-        while (len > 0 && isspace((unsigned char)out[len - 1]))
-            out[--len] = 0;
-        Value result = make_str(out);
+        size_t len = strlen(t);
+        while (len > 0 && isspace((unsigned char)t[len - 1])) len--;
+        Value result = make_str_len(t, len);
         free_value(v);
         return result;
     }
@@ -3229,22 +3292,16 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
         const char *t = need_text(&v, "split needs text");
         const char *sep = need_text(&sepv, "split separator needs text");
         if (!sep[0]) die("split separator cannot be empty");
-        char text[MAX_STR + 1], sep_copy[MAX_STR + 1];
-        strcpy(text, t);
-        strcpy(sep_copy, sep);
         Value out = make_list();
-        const char *cur = text;
+        const char *cur = t;
         for (;;) {
-            const char *hit = strstr(cur, sep_copy);
-            char piece[MAX_STR + 1];
+            const char *hit = strstr(cur, sep);
             size_t len = hit ? (size_t)(hit - cur) : strlen(cur);
-            memcpy(piece, cur, len);
-            piece[len] = 0;
-            Value piece_value = make_str(piece);
+            Value piece_value = make_str_len(cur, len);
             list_push(out.list, piece_value);
             free_value(piece_value);
             if (!hit) break;
-            cur = hit + strlen(sep_copy);
+            cur = hit + strlen(sep);
         }
         free_value(v);
         free_value(sepv);
@@ -3255,16 +3312,19 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
         Value sepv = args[1];
         if (!(v.kind == VK_LIST)) die("join needs a list");
         const char *sep = need_text(&sepv, "join separator needs text");
-        char out[MAX_STR + 1], item[MAX_STR + 64];
-        out[0] = 0;
+        StrBuf out = { NULL, 0, 0 };
         for (int i = 0; i < v.list->n; i++) {
-            value_to_str(&v.list->items[i], item, sizeof(item));
-            if (strlen(out) + (i ? strlen(sep) : 0) + strlen(item) > MAX_STR)
+            char *item = value_to_text(&v.list->items[i]);
+            if (out.len + (i ? strlen(sep) : 0) + strlen(item) > MAX_STR) {
+                free(item); free(out.buf);
                 die("string too long");
-            if (i) strcat(out, sep);
-            strcat(out, item);
+            }
+            if (i) sb_puts(&out, sep);
+            sb_puts(&out, item);
+            free(item);
         }
-        Value result = make_str(out);
+        Value result = make_str(out.buf ? out.buf : "");
+        free(out.buf);
         free_value(v);
         free_value(sepv);
         return result;
@@ -3277,26 +3337,22 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
         const char *newt = need_text(&newv, "replace needs text");
         const char *t = need_text(&v, "replace needs text");
         if (!old[0]) die("replace cannot search for empty text");
-        char olds[MAX_STR + 1], news[MAX_STR + 1], text[MAX_STR + 1];
-        strcpy(olds, old);
-        strcpy(news, newt);
-        strcpy(text, t);
-        char out[MAX_STR + 1];
-        out[0] = 0;
-        const char *cur = text;
+        StrBuf out = { NULL, 0, 0 };
+        const char *cur = t;
         for (;;) {
-            const char *hit = strstr(cur, olds);
+            const char *hit = strstr(cur, old);
             size_t len = hit ? (size_t)(hit - cur) : strlen(cur);
-            if (strlen(out) + len + (hit ? strlen(news) : 0) > MAX_STR)
+            if (out.len + len + (hit ? strlen(newt) : 0) > MAX_STR) {
+                free(out.buf);
                 die("string too long");
-            size_t used = strlen(out);
-            memcpy(out + used, cur, len);
-            out[used + len] = 0;
+            }
+            sb_putn(&out, cur, len);
             if (!hit) break;
-            strcat(out, news);
-            cur = hit + strlen(olds);
+            sb_puts(&out, newt);
+            cur = hit + strlen(old);
         }
-        Value result = make_str(out);
+        Value result = make_str(out.buf ? out.buf : "");
+        free(out.buf);
         free_value(oldv);
         free_value(newv);
         free_value(v);
@@ -3305,15 +3361,14 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
     if (!strcmp(name, "read") || !strcmp(name, "readlines")) {
         Value pathv = args[0];
         const char *path = need_text(&pathv, "file path needs text");
-        char path_copy[MAX_STR + 1];
-        strcpy(path_copy, path);
+        FILE *f = fopen(path, "r");
+        if (!f) dief("cannot open file for reading:", path);
         free_value(pathv);
-        FILE *f = fopen(path_copy, "r");
-        if (!f) dief("cannot open file for reading:", path_copy);
         if (!strcmp(name, "readlines")) {
             Value out = make_list();
-            char buf[MAX_STR + 3];
-            while (fgets(buf, sizeof(buf), f)) {
+            char *buf = malloc(MAX_STR + 3);
+            if (!buf) die("out of memory");
+            while (fgets(buf, MAX_STR + 3, f)) {
                 size_t len = strlen(buf);
                 if (len > 0 && buf[len - 1] != '\n' && !feof(f)) {
                     fclose(f);
@@ -3325,18 +3380,22 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
                 list_push(out.list, line_value);
                 free_value(line_value);
             }
+            free(buf);
             fclose(f);
             return out;
         }
-        char buf[MAX_STR + 2];
+        char *buf = malloc(MAX_STR + 2);
+        if (!buf) die("out of memory");
         size_t len = fread(buf, 1, MAX_STR + 1, f);
+        fclose(f);
         if (len > MAX_STR) {
-            fclose(f);
+            free(buf);
             die("file too long to read as text; use read lines from file");
         }
         buf[len] = 0;
-        fclose(f);
-        return make_str(buf);
+        Value result = make_str(buf);
+        free(buf);
+        return result;
     }
     if (!strcmp(name, "fileexists")) {
         Value pathv = args[0];
@@ -3890,8 +3949,9 @@ static void parse_block(int *pos, int end, int parent_indent,
  * mutation is the variable's stored Value; callers check the variable
  * exists first, after evaluating the argument expressions. */
 static Value read_ask_value(void) {
-    char buf[MAX_STR + 3];
-    if (!fgets(buf, sizeof(buf), stdin)) die("ask reached end of input");
+    char *buf = malloc(MAX_STR + 3);
+    if (!buf) die("out of memory");
+    if (!fgets(buf, MAX_STR + 3, stdin)) die("ask reached end of input");
     size_t len = strlen(buf);
     if (len > 0 && buf[len - 1] == '\n') buf[--len] = 0;
     else if (!feof(stdin)) die("input too long");
@@ -3902,8 +3962,10 @@ static Value read_ask_value(void) {
         (errno == ERANGE || !isfinite(num) ||
          (num == floor(num) && fabs(num) > MAX_SAFE_INTEGER)))
         die("number too large to represent exactly");
-    if (end != buf && *end == 0) return make_num(num);
-    return make_str(buf);
+    if (end != buf && *end == 0) { free(buf); return make_num(num); }
+    Value result = make_str(buf);
+    free(buf);
+    return result;
 }
 static void op_add(Value *target, const char *name, Value v) {
     if ((target->kind == VK_TIME)) {
@@ -3965,16 +4027,17 @@ static void op_remove_field(Value *target, const char *name, Value keyv) {
 }
 static void op_write(Value v, Value pathv, int append) {
     const char *path = need_text(&pathv, "file path needs text");
-    char path_copy[MAX_STR + 1];
-    strcpy(path_copy, path);
-    char text[MAX_STR + 64];
-    value_to_str(&v, text, sizeof(text));
+    char *path_copy = strdup(path);
+    if (!path_copy) die("out of memory");
+    char *text = value_to_text(&v);
     free_value(v);
     free_value(pathv);
     FILE *f = fopen(path_copy, append ? "a" : "w");
     if (!f) dief("cannot open file for writing:", path_copy);
-    if (fputs(text, f) == EOF || fclose(f) != 0)
-        dief("could not write to file:", path_copy);
+    int failed = fputs(text, f) == EOF || fclose(f) != 0;
+    free(text);
+    if (failed) dief("could not write to file:", path_copy);
+    free(path_copy);
 }
 static long long op_repeat_count(Value count) {
     if ((count.kind == VK_STR) || (count.kind == VK_LIST) || (count.kind == VK_RECORD) ||

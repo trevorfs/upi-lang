@@ -68,7 +68,10 @@ def main():
         status, ctype, body = request(port, "HEAD", "/")
         assert status == 200 and body == "", (status, body)
 
-        status, _, _ = request(port, "POST", "/echo", body="x" * 1025)
+        status, _, body = request(port, "POST", "/echo", body="x" * 100000)
+        assert status == 200 and body == "x" * 100000, status
+
+        status, _, _ = request(port, "POST", "/echo", body="x" * 262145)
         assert status == 413, status
     finally:
         proc.terminate()

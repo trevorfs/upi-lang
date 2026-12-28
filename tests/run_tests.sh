@@ -32,7 +32,13 @@ elif grep -q "too many variables" "$tmp/err"; then echo "PASS too-many-vars"; pa
 else echo "FAIL too-many-vars (wrong error)"; cat "$tmp/err"; fail=$((fail+1)); fi
 awk 'BEGIN{s=""; for(i=0;i<300;i++) s=s "x"; printf "show \"%s\"\n", s}' > "$tmp/long-string.upi"
 if [ "$("$BIN" "$tmp/long-string.upi" | wc -c)" -eq 301 ]; then echo "PASS long-string-300"; pass=$((pass+1)); else echo "FAIL long-string-300"; fail=$((fail+1)); fi
-awk 'BEGIN{s=""; for(i=0;i<2000;i++) s=s "x"; printf "show \"%s\"\n", s}' > "$tmp/too-long-string.upi"
+awk 'BEGIN{s=""; for(i=0;i<2000;i++) s=s "x"; printf "show \"%s\"\n", s}' > "$tmp/long-literal.upi"
+if [ "$("$BIN" "$tmp/long-literal.upi" | wc -c)" -eq 2001 ]; then echo "PASS long-literal-2000"; pass=$((pass+1)); else echo "FAIL long-literal-2000"; fail=$((fail+1)); fi
+# A whole page built by concatenation: 2000 x 100 = 200000 characters,
+# under the 262144 string cap, in VM and --tree mode.
+awk 'BEGIN{s=""; for(i=0;i<100;i++) s=s "x"; printf "let page be \"\"\nrepeat 2000 times:\n    let page be page + \"%s\"\nshow length of page\n", s}' > "$tmp/big-string.upi"
+if [ "$("$BIN" "$tmp/big-string.upi")" = "200000" ] && [ "$("$BIN" --tree "$tmp/big-string.upi")" = "200000" ]; then echo "PASS big-string-200000"; pass=$((pass+1)); else echo "FAIL big-string-200000"; fail=$((fail+1)); fi
+awk 'BEGIN{s=""; for(i=0;i<100;i++) s=s "x"; printf "let page be \"\"\nrepeat 3000 times:\n    let page be page + \"%s\"\nshow length of page\n", s}' > "$tmp/too-long-string.upi"
 if "$BIN" "$tmp/too-long-string.upi" 2>"$tmp/err"; then echo "FAIL too-long-string (no error)"; fail=$((fail+1));
 elif grep -q "string too long" "$tmp/err"; then echo "PASS too-long-string"; pass=$((pass+1));
 else echo "FAIL too-long-string (wrong error)"; cat "$tmp/err"; fail=$((fail+1)); fi
@@ -94,6 +100,12 @@ EOF
         else
             echo "FAIL http-local-tree"; cat "$tmp/http-tree.out"; cat "$tmp/err"; fail=$((fail+1))
         fi
+        printf 'let reply be http get "http://127.0.0.1:%s/big-ok"\nshow length of field "body" of reply\n' "$port" > "$tmp/http-big-ok.upi"
+        if [ "$("$BIN" "$tmp/http-big-ok.upi" 2>"$tmp/err")" = "100000" ]; then
+            echo "PASS http-big-body-ok"; pass=$((pass+1))
+        else
+            echo "FAIL http-big-body-ok"; cat "$tmp/err"; fail=$((fail+1))
+        fi
         printf 'let reply be http get "http://127.0.0.1:%s/big"\nshow field "body" of reply\n' "$port" > "$tmp/http-big.upi"
         if "$BIN" "$tmp/http-big.upi" >"$tmp/out" 2>"$tmp/err"; then
             echo "FAIL http-big-body-error (no error)"; fail=$((fail+1))
@@ -120,7 +132,7 @@ fi
 # Website server tests: examples/website.upi serves on an ephemeral
 # 127.0.0.1 port (argument 0); tests/website_check.py checks GET /,
 # /about, /api JSON, POST /echo, 404, HEAD, and a 413 for a body over
-# 1024 characters, in VM and --tree mode. No external network.
+# 262144 characters, in VM and --tree mode. No external network.
 if command -v python3 >/dev/null 2>&1; then
     if python3 tests/website_check.py "$BIN" examples/website.upi >"$tmp/out" 2>"$tmp/err"; then
         echo "PASS website-local"; pass=$((pass+1))

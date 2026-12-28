@@ -208,7 +208,7 @@ when file "note.txt" exists:
 ```
 
 Paths are relative to where you run `upi`. `read file` reads at most
-1024 characters; use `read lines from file` for bigger files. The
+262144 characters; use `read lines from file` for bigger files. The
 playground uses virtual in-memory files instead.
 
 ## HTTP and HTTPS (native only)
@@ -228,7 +228,7 @@ different host; a redirect from https down to http is refused.
 HTTPS (default `make` build, OpenSSL, TLS 1.2+) always verifies the
 certificate against the system CA store (or `UPI_CA_FILE` for a
 private CA) and the host name. A `make TLS=0` build rejects https
-URLs clearly. Bodies over 1024 characters and requests over
+URLs clearly. Bodies over 262144 characters and requests over
 10 seconds are clear errors.
 
 ## Websites (native only)
@@ -260,7 +260,7 @@ interface, say so explicitly:
 `serve website on port 8080 at "0.0.0.0" with handle`.
 
 Honest limits: one request at a time, connection closes after each
-response, request and response bodies are text of at most 1024
+response, request and response bodies are text of at most 262144
 characters (the Upi string limit), chunked request bodies are
 refused, and there is no HTTPS server, authentication, static file
 serving, or concurrency yet. A runtime error inside the handler stops
@@ -285,10 +285,12 @@ Exceeding a limit is a clear, line-numbered error, never overflow or
 silent truncation: 8192 lines, 2048 characters per line, 512 tokens
 per line, 16384 AST nodes, 128 nesting levels per expression, 4096
 variables, 256 functions, 8 parameters, 63-character names,
-1024-character strings, 8192 list items, 1024 record fields, 64 JSON
+262144-character strings, 8192 list items, 1024 record fields, 64 JSON
 nesting levels, 512 nested calls, 128 included files, HTTP bodies of
-1024 characters, 5 redirects, 10-second HTTP timeout, website request
-bodies of 1024 characters.
+262144 characters, 5 redirects, 10-second HTTP timeout, website request
+bodies of 262144 characters. A string literal in source is bounded by
+the 2048-character line; longer text is built by concatenation, read
+from a file, or received over HTTP.
 
 ## Command line
 

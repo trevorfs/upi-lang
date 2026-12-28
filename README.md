@@ -231,7 +231,7 @@ show item 2 of lines
   from `https://` down to `http://` is refused, never a silent
   downgrade; a build without TLS (`make TLS=0`) rejects `https://`
   URLs the same way.
-  The response body must fit an Upi string (1024 characters); a longer
+  The response body must fit an Upi string (262144 characters); a longer
   body is a clear error, never silent truncation. Requests time out
   after 10 seconds. The playground cannot make HTTP requests and says
   so with a clear error.
@@ -241,7 +241,7 @@ show item 2 of lines
   gives back HTML text or a record with `status`, `body`, `type`, and
   `headers`. It binds `127.0.0.1` by default; add `at "0.0.0.0"` to
   listen on every interface. This is a small sequential server:
-  1024-character text bodies, no HTTPS server, authentication, static
+  262144-character text bodies, no HTTPS server, authentication, static
   files, or concurrency yet. See `examples/website.upi`.
 - Packages and modules (native only): a top-level `use "greet"` line
   loads a package installed in `upi_modules/greet`, a `greet.upi`
@@ -271,14 +271,14 @@ show item 2 of lines
 Exceeding a limit is a clear error, never silent corruption: 8192 lines,
 2048 characters per line, 512 tokens per line, 4096 AST nodes and 128
 levels of nesting per expression, 4096 variables, 256 functions,
-8 parameters, 63-character names, 1024-character strings, 1024 items per
-list, 1024 fields per record, 64 levels of JSON nesting, dates/times in
-years 0001 to 9999 at whole-second precision, 512 nested
-function calls, HTTP response bodies up to 1024 characters (the string
+8 parameters, 63-character names, 262144-character strings, 8192 items
+per list, 1024 fields per record, 64 levels of JSON nesting, dates/times
+in years 0001 to 9999 at whole-second precision, 512 nested
+function calls, HTTP response bodies up to 262144 characters (the string
 limit), 5 redirects, and a 10-second HTTP timeout. Integer arithmetic is exact up to
 9007199254740991 (2^53 - 1); an integer literal or result beyond that is a
 clear `number too large to represent exactly` error instead of a silently
-rounded value. `read file` reads at most 1024 characters; use
+rounded value. `read file` reads at most 262144 characters; use
 `read lines from file` for bigger files. `while` has no hidden iteration
 cap; it runs until its condition is false.
 

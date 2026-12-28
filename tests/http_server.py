@@ -66,7 +66,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(b"%x\r\n%s\r\n" % (len(chunk), chunk))
             self.wfile.write(b"0\r\n\r\n")
         elif self.path == "/big":
-            self.send_body(200, "x" * 2000)
+            self.send_body(200, "x" * 300000)
+        elif self.path == "/big-ok":
+            self.send_body(200, "x" * 100000)
         elif self.path == "/headers":
             self.send_body(200, self.headers.get("X-From-Upi", "missing"))
         else:

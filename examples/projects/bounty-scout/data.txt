@@ -1,0 +1,5 @@
+25|Bx1-dev/bounty-board|Python port: shelf life and stock rotation|https://github.com/Bx1-dev/bounty-board/issues/197|0|Python|2026-12-29
+0|Solizardking/Crust|Crust DeFAI: Raydium and Orca farms, 0.25 SOL|https://github.com/Solizardking/Crust/issues/813|0|Rust|2026-12-29
+250|Bx1-dev/bounty-board|Benchmark ingest port|https://github.com/Bx1-dev/bounty-board/issues/194|0|Python|2026-12-29
+25|Bx1-dev/bounty-board|Python port: ten-pin bowling scorer|https://github.com/Bx1-dev/bounty-board/issues/196|0|Python|2026-12-29
+100|XHToken/spark-ace-harness|HER Hack-Astron local agent challenge|https://github.com/XHToken/spark-ace-harness/issues/7|82|Python|2026-12-29

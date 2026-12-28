@@ -684,7 +684,7 @@
         } else if (cp >= 0xDC00 && cp <= 0xDFFF) die('lone surrogate in string');
         out += String.fromCodePoint(cp);
       }
-      if (out.length > 1024) die('string too long');
+      if (out.length > 262144) die('string too long');
       return out;
     }
     function parseNumber() {
@@ -795,7 +795,7 @@
           return parseJson(needText(evalExpr(node.expr, env), node.line), node.line);
         case 'jsonOf': {
           const text = jsonText(evalExpr(node.expr, env));
-          if (text.length > 1024) throw new UpiError('string too long', node.line);
+          if (text.length > 262144) throw new UpiError('string too long', node.line);
           return text;
         }
         case 'fieldOf': {

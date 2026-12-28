@@ -1,0 +1,161 @@
+# Bounty Scout, combo edition: Upi + JavaScript.
+# Run from the repo root: ./native/upi examples/projects/bounty-scout/main.upi
+# Or: cd examples/projects/bounty-scout && ../../../native/upi main.upi 3000
+# Then open http://127.0.0.1:8080/ (stop with Ctrl+C). Binds 127.0.0.1 only.
+#
+# Who does what:
+# - Upi is the backend. It reads data.txt on every request, ranks and
+#   scores the bounties, and serves the page plus a JSON API
+#   (/api/items, /api). No other language is in the request path.
+# - JavaScript in the page is the frontend, like a React app without
+#   the build step: it fetches /api/items, renders the ranked list,
+#   filters and sorts instantly in the browser, and re-checks every
+#   20 seconds so new bounties appear live with a New badge.
+#
+# Data lives in data.txt next to this file, one bounty per line:
+# reward_usd|owner/repo|title|url|comments|language|updated
+# Edit data.txt and the page picks it up on the next check; no
+# restart needed. Seed data checked on 2026-12-29, not a live feed.
+
+to drop_first text:
+    let kept be ""
+    let i be 2
+    while i <= length of text:
+        let kept be kept + item i of text
+        let i be i + 1
+    give kept
+
+to safe_number text:
+    when length of text == 0 or length of text > 6:
+        give 0
+    let i be 1
+    while i <= length of text:
+        when not ("0123456789" contains item i of text):
+            give 0
+        let i be i + 1
+    let clean be text
+    while length of clean > 1 and first of clean == "0":
+        let clean be drop_first(clean)
+    give parse json clean
+
+to part_or parts and index and fallback:
+    when length of parts >= index:
+        give item index of parts
+    give fallback
+
+to json_escape text:
+    let clean be replace "\\" with "\\\\" in text
+    give replace "\"" with "\\\"" in clean
+
+to reward_of line:
+    give safe_number(item 1 of split line by "|")
+
+to score_of reward and comments:
+    let score be 40
+    when reward > 0:
+        let score be 55
+    when reward >= 25:
+        let score be 62
+    when reward >= 100:
+        let score be 70
+    when reward >= 250:
+        let score be 78
+    when reward >= 500:
+        let score be 85
+    when comments == 0:
+        let score be score + 10
+    when comments > 50:
+        let score be score - 10
+    when score > 100:
+        let score be 100
+    when score < 0:
+        let score be 0
+    give score
+
+to load_bounties:
+    let path be "data.txt"
+    when file "examples/projects/bounty-scout/data.txt" exists:
+        let path be "examples/projects/bounty-scout/data.txt"
+    let lines be empty list
+    when file path exists:
+        for each line in read lines from file path:
+            when length of line > 0 and line contains "|":
+                add line to lines
+    let n be length of lines
+    let i be 1
+    while i < n:
+        let j be 1
+        while j <= n - i:
+            when reward_of(item j of lines) < reward_of(item (j + 1) of lines):
+                let held be item j of lines
+                set item j of lines to item (j + 1) of lines
+                set item (j + 1) of lines to held
+            let j be j + 1
+        let i be i + 1
+    give lines
+
+to item_json line:
+    let parts be split line by "|"
+    let reward be safe_number(item 1 of parts)
+    let comments be safe_number(part_or(parts, 5, "0"))
+    let reasons be ""
+    when reward > 0:
+        let reasons be "\"reward stated in issue\""
+    when comments == 0:
+        when length of reasons > 0:
+            let reasons be reasons + ","
+        let reasons be reasons + "\"no comments yet\""
+    let out be "{"
+    let out be out + "\"reward\":" + reward
+    let out be out + ",\"repo\":\"" + json_escape(part_or(parts, 2, "")) + "\""
+    let out be out + ",\"title\":\"" + json_escape(part_or(parts, 3, "")) + "\""
+    let out be out + ",\"url\":\"" + json_escape(part_or(parts, 4, "")) + "\""
+    let out be out + ",\"comments\":" + comments
+    let out be out + ",\"language\":\"" + json_escape(part_or(parts, 6, "unknown")) + "\""
+    let out be out + ",\"updated\":\"" + json_escape(part_or(parts, 7, "")) + "\""
+    let out be out + ",\"score\":" + score_of(reward, comments)
+    let out be out + ",\"reasons\":[" + reasons + "]}"
+    give out
+
+to items_json:
+    let all be load_bounties()
+    let out be "{\"name\":\"bounty-scout\",\"language\":\"upi\",\"count\":" + length of all + ",\"items\":["
+    let i be 1
+    while i <= length of all:
+        when i > 1:
+            let out be out + ","
+        let out be out + item_json(item i of all)
+        let i be i + 1
+    give out + "]}"
+
+to page_html:
+    let head be "<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>Hachi Bounty Scout</title><style>"
+    let css be "body{font:16px/1.45 system-ui,sans-serif;margin:0;color:#16181d;background:#f7f7f5}main{max-width:880px;margin:0 auto;padding:28px 18px 48px}h1{font-size:28px;margin:0 0 4px}.sub{color:#5b6068;margin:0 0 14px}.live{display:inline-flex;gap:8px;align-items:center;background:#fff;border:1px solid #ddd;border-radius:999px;padding:4px 12px;font-size:13px}.dot{width:8px;height:8px;border-radius:50%;background:#1a9e54}.paused .dot{background:#b7791f}button{font:inherit;cursor:pointer}.stats{display:flex;gap:22px;flex-wrap:wrap;margin:16px 0}.stats b{font-size:22px;display:block}.stats span{color:#5b6068;font-size:13px}.bar{position:sticky;top:0;background:#f7f7f5;padding:10px 0;display:flex;gap:8px;flex-wrap:wrap}.bar input,.bar select{font:inherit;padding:7px 10px;border:1px solid #ccc;border-radius:8px;background:#fff}.bar input{flex:1;min-width:160px}.row{display:flex;gap:14px;background:#fff;border:1px solid #e2e2de;border-radius:10px;padding:14px 16px;margin:10px 0}.row.fresh{border-color:#1a9e54;box-shadow:0 0 0 1px #1a9e54}.rank{color:#5b6068;font-size:13px;min-width:52px}.rank b{display:block;color:#16181d;font-size:19px}.mid{flex:1;min-width:0}.repo{font-family:ui-monospace,monospace;font-size:13px;color:#5b6068}.title{font-weight:600;color:#16181d;text-decoration:none}.title:hover{text-decoration:underline}.meta{color:#5b6068;font-size:13px;margin-top:3px}.pay{text-align:right;min-width:104px}.pay b{font-size:19px;display:block}.pay span{color:#5b6068;font-size:13px}.new{background:#1a9e54;color:#fff;border-radius:999px;padding:1px 8px;font-size:12px;margin-left:6px}.empty{background:#fff;border:1px solid #e2e2de;border-radius:10px;padding:22px;text-align:center;color:#5b6068}footer{color:#5b6068;font-size:13px;margin-top:22px}@media(max-width:560px){.row{gap:9px}.pay{min-width:82px}}"
+    let body be "</style></head><body><main><h1>Open GitHub bounties, ranked.</h1><p class=sub>Served by Upi, rendered live in your browser. Check the issue rules before you start work; a stated reward is not a promise to pay.</p>"
+    let body be body + "<div class=live id=live><span class=dot></span><span id=livetext>Live</span><button id=pause type=button>Pause live updates</button></div>"
+    let body be body + "<div class=stats><div><b id=nshown>0</b><span>bounties shown</span></div><div><b id=ntotal>$0</b><span>stated rewards shown</span></div><div><b id=nquiet>0</b><span>with no comments</span></div></div>"
+    let body be body + "<div class=bar><input id=q type=search placeholder='Search title or repo'><select id=min><option value=0>Any reward</option><option value=25>$25+</option><option value=100>$100+</option><option value=250>$250+</option><option value=500>$500+</option><option value=1000>$1,000+</option></select><select id=lang><option value=''>All languages</option></select><select id=sort><option value=score>Best score</option><option value=reward>Highest reward</option><option value=comments>Fewest comments</option><option value=newest>Newest</option></select></div><div id=list></div>"
+    let body be body + "<footer>Backend and API by Upi (<a href=/api/items>/api/items</a>). Seed data in data.txt, re-read on every check. Rupiah is a rough estimate at Rp16,000 per dollar.</footer></main>"
+    let js be "<script>var items=[],seen={},first=true,paused=false,left=20,lastAt=0;function el(id){return document.getElementById(id)}function esc(s){return String(s).replace(/[&<>\"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c]})}function rp(n){return n?('about Rp'+(n*16000/1000000).toFixed(1).replace(/\\.0$/,'')+' jt'):''}"
+    let js be js + "function render(){var q=el('q').value.toLowerCase(),min=+el('min').value,lang=el('lang').value,sort=el('sort').value;var rows=items.filter(function(x){return x.reward>=min&&(!lang||x.language===lang)&&(!q||(x.title+' '+x.repo).toLowerCase().indexOf(q)>=0)});rows.sort(function(a,b){if(sort==='reward')return b.reward-a.reward;if(sort==='comments')return a.comments-b.comments;if(sort==='newest')return String(b.updated).localeCompare(String(a.updated));return b.score-a.score});el('nshown').textContent=rows.length;el('ntotal').textContent='$'+rows.reduce(function(s,x){return s+x.reward},0).toLocaleString('en-US');el('nquiet').textContent=rows.filter(function(x){return x.comments===0}).length;"
+    let js be js + "el('list').innerHTML=rows.length?rows.map(function(x,i){var fresh=!first&&!seen[x.url];return '<article class=\"row'+(fresh?' fresh':'')+'\"><div class=rank>#'+(i+1)+'<b>'+x.score+'/100</b></div><div class=mid><div class=repo>'+esc(x.repo)+' · '+esc(x.language)+(fresh?'<span class=new>New</span>':'')+'</div><a class=title href=\"'+esc(x.url)+'\" target=_blank rel=noopener>'+esc(x.title)+'</a><div class=meta>'+x.comments+' comments'+(x.updated?' · updated '+esc(x.updated):'')+(x.reasons&&x.reasons.length?' · '+esc(x.reasons.join(', ')):'')+'</div></div><div class=pay><b>'+(x.reward?'$'+x.reward.toLocaleString('en-US'):'not stated')+'</b><span>'+rp(x.reward)+'</span></div></article>'}).join(''):'<div class=empty>No bounties match these filters yet.</div>'}"
+    let js be js + "function langs(){var cur=el('lang').value,have={};items.forEach(function(x){have[x.language]=1});el('lang').innerHTML='<option value=\"\">All languages</option>'+Object.keys(have).sort().map(function(l){return '<option'+(l===cur?' selected':'')+'>'+esc(l)+'</option>'}).join('')}"
+    let js be js + "function load(){fetch('/api/items').then(function(r){return r.json()}).then(function(d){items=d.items||[];langs();render();items.forEach(function(x){seen[x.url]=1});first=false;lastAt=Date.now();left=20;tick()}).catch(function(){el('livetext').textContent='Could not reach the Upi API'})}"
+    let js be js + "function tick(){var ago=lastAt?Math.max(0,Math.round((Date.now()-lastAt)/1000)):0;el('livetext').textContent=paused?'Paused':('Live · updated '+(ago<60?ago+'s ago':Math.round(ago/60)+'m ago')+' · next check in '+left+'s');el('live').className='live'+(paused?' paused':'')}"
+    let js be js + "['q','min','lang','sort'].forEach(function(id){el(id).addEventListener('input',render);el(id).addEventListener('change',render)});el('pause').onclick=function(){paused=!paused;el('pause').textContent=paused?'Resume live updates':'Pause live updates';tick()};setInterval(function(){if(paused)return;left--;if(left<=0)load();tick()},1000);load();</script></body></html>"
+    give head + css + body + js
+
+to handle request:
+    when field "path" of request == "/api/items":
+        give record with status 200 and body items_json() and type "application/json"
+    when field "path" of request == "/api":
+        let all be load_bounties()
+        give record with status 200 and body "{\"name\":\"bounty-scout\",\"language\":\"upi\",\"count\":" + length of all + "}" and type "application/json"
+    when field "path" of request != "/":
+        give record with status 404 and body "not here" and type "text/plain; charset=utf-8"
+    give page_html()
+
+let chosen_port be 8080
+when length of arguments > 0:
+    let chosen_port be item 1 of arguments
+serve website on port chosen_port with handle

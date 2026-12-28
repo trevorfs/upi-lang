@@ -130,7 +130,7 @@ The rules, exactly:
 Response helpers build the record a `serve website` handler gives
 back (`status`, `body`, `type`, optional `headers`); see
 [LANGUAGE.md](LANGUAGE.md#websites-native-only) for the handler
-contract and its limits (text bodies of at most 1024 characters, a
+contract and its limits (text bodies of at most 262144 characters, a
 runtime error in the handler stops the server).
 
 | Call | Response |
