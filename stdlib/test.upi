@@ -1,0 +1,62 @@
+# Standard library test helpers. Load with: use "test"
+# Each assert prints "ok - <name>" or "FAIL - <name>", updates the
+# test_passed / test_failed counters, and gives back 1 (passed) or
+# 0 (failed). Finish a test program with test_finish: it prints the
+# summary and exits with status 1 when anything failed, else 0.
+# Call asserts with parentheses when an argument is a comparison,
+# so the comparison stays inside the call:
+#   assert_true("one is one", 1 == 1)
+# See docs/STDLIB.md and examples/stdlib-test.upi.
+
+global test_passed be 0
+global test_failed be 0
+
+to test_reset:
+    let test_passed be 0
+    let test_failed be 0
+    give 0
+
+to test_record name and passed:
+    when passed:
+        let test_passed be test_passed + 1
+        show "ok -" then name
+        give 1
+    let test_failed be test_failed + 1
+    show "FAIL -" then name
+    give 0
+
+to assert_true name and condition:
+    give test_record(name, condition)
+
+to assert_false name and condition:
+    give test_record(name, not condition)
+
+to assert_equal name and actual and expected:
+    let passed be test_record(name, actual == expected)
+    when passed == 0:
+        show "  expected" then expected then "got" then actual
+    give passed
+
+to assert_not_equal name and actual and unexpected:
+    let passed be test_record(name, actual != unexpected)
+    when passed == 0:
+        show "  did not expect" then unexpected
+    give passed
+
+# Works for text ("hello" contains "ell") and for lists alike.
+to assert_contains name and container and needle:
+    give test_record(name, container contains needle)
+
+# Prints the summary and gives back the number of failures, so a
+# caller can decide what to do: let failures be test_summary
+to test_summary:
+    show "summary:" then test_passed then "passed," then test_failed then "failed"
+    give test_failed
+
+# Prints the summary, then exits: status 1 if anything failed,
+# status 0 when everything passed. Put it last in a test program.
+to test_finish:
+    let failures be test_summary
+    when failures > 0:
+        exit with 1
+    exit with 0

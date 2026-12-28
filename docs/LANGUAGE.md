@@ -298,8 +298,25 @@ upi init [name]
 upi install <package-or-path>
 upi packages
 upi remove <name>
+upi check <file.upi>...
+upi fmt [--write|--check] <file.upi>...
 upi --version
 upi --help
 ```
 
 With no file, the program is read from standard input.
+
+`upi check` loads a program with its `use "..."` files, parses and
+compiles it, and never runs a statement: no file writes, no http, no
+website, no program exit code. Syntax and compile errors fail with
+the usual line number; tab indentation, trailing spaces, and indent
+that is not a multiple of 4 are warnings. Unknown variable names are
+still a run-time error, so check does not catch those yet.
+
+`upi fmt` prints a formatted program; `--write` rewrites in place
+and `--check` exits 1 listing files that would change. Formatting
+is safe and idempotent: leading tabs become 4 spaces, trailing
+spaces go, runs of spaces outside text and comments collapse to
+one, 2+ blank lines become one, and the file ends with one newline.
+It never reindents a block and never touches text inside `"..."`
+or after `#`.

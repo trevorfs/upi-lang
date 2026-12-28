@@ -41,6 +41,10 @@ int upi_run_source(const char *source, int argc, char **argv);
 /* Run a .upi file; `use "..."` resolves relative to that file. */
 int upi_run_file(const char *path, int argc, char **argv);
 
+/* Parse and compile source without running it (no side effects).
+ * Returns 0 when well-formed, 1 on error. This is `upi check`. */
+int upi_check_source(const char *source);
+
 #ifdef __cplusplus
 }
 #endif

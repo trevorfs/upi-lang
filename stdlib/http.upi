@@ -1,0 +1,57 @@
+# Standard library website helpers. Load with: use "http"
+# Response helpers build the record a serve website handler gives
+# back (status, body, type, optional headers), and http_route is a
+# small ready-made router: GET / serves a page, GET /api serves
+# JSON, other methods on those paths get 405, everything else 404.
+# Use it directly, or call it from your own handler for the paths
+# you do not handle yourself:
+#   serve website on port 8080 with http_route
+# See docs/STDLIB.md and examples/stdlib-http.upi.
+
+to http_response status and body and type:
+    give record with status status and body body and type type
+
+to http_html body:
+    give http_response 200 and body and "text/html; charset=utf-8"
+
+to http_text body:
+    give http_response 200 and body and "text/plain; charset=utf-8"
+
+# value is usually a record or list; it is sent as JSON text.
+# Note true/false become 1/0 in records, so send text like "ok"
+# when the JSON must not contain a bare 1.
+to http_json value:
+    give http_response 200 and json of value and "application/json"
+
+to http_not_found body:
+    give http_response 404 and body and "text/plain; charset=utf-8"
+
+to http_method_not_allowed body:
+    give http_response 405 and body and "text/plain; charset=utf-8"
+
+to http_redirect location:
+    give record with status 302 and body "" and type "text/plain; charset=utf-8" and headers (record with Location location)
+
+# HEAD is treated like GET, as in examples/website.upi.
+to http_is_get request:
+    let method be field "method" of request
+    when method == "GET" or method == "HEAD":
+        give 1
+    give 0
+
+to http_is_post request:
+    give field "method" of request == "POST"
+
+# The router. request is the record serve website hands the
+# handler (method, path, query, body, headers); path never contains
+# the query string, so "/api?x=1" still routes to "/api".
+to http_route request:
+    let method be field "method" of request
+    let path be field "path" of request
+    when (method == "GET" or method == "HEAD") and path == "/":
+        give http_html "<!doctype html><html><head><meta charset=\"utf-8\"><title>Hello from Upi</title></head><body><main><h1>Hello from Upi</h1><p>This page comes from the http standard library router.</p><p><a href=\"/api\">API</a></p></main></body></html>"
+    when (method == "GET" or method == "HEAD") and path == "/api":
+        give http_json(record with name "upi" and status "ok" and path "/api")
+    when path == "/" or path == "/api":
+        give http_method_not_allowed "method not allowed"
+    give http_not_found "not found"

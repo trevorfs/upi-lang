@@ -5,6 +5,30 @@ syntax and behavior may change between versions.
 
 ## Unreleased
 
+- GitHub Actions CI (Linux gcc/clang x TLS on/off, ASan+UBSan,
+  macOS, playground tests), a Pages workflow that builds the
+  playground WebAssembly engine and deploys it, and a release
+  workflow: pushing a `v*` tag builds prebuilt tarballs for Linux
+  and macOS (x86_64 and arm64) with SHA-256 files. Release binaries
+  are built without TLS (http works, https is a clear error, never a
+  downgrade); `install-release.sh` installs one with checksum
+  verification, and `packaging/homebrew/upi.rb` is a formula
+  template for a future tap.
+- Playground WebAssembly engine: the native C interpreter compiled
+  to wasm32-wasi (`playground/build-wasm.sh`, needs a WASI SDK), so
+  the deployed playground runs the same VM as the CLI. `index.html`
+  prefers `upi.wasm` when served next to it and falls back to the
+  inlined JS interpreter in a single-file preview. http/serve stay
+  clear native-only errors; files are in-memory per run.
+- Standard library: `stdlib/test.upi` (assert helpers, summary,
+  exit status), `stdlib/cli.upi` (flag parsing over `arguments`),
+  and `stdlib/http.upi` (response helpers and a small router for
+  `serve website`), with examples and `docs/STDLIB.md`.
+- `upi check <file.upi>...` parses and compiles without running a
+  statement (no side effects), with style warnings; `upi fmt
+  [--write|--check]` is a safe idempotent formatter. The embedding
+  API gains `upi_check_source()`.
+
 - Install/embed/upgrade packaging: `./install.sh` (no sudo, installs
   binary, `libupi.a`/`.so`, `include/upi.h`, pkg-config file, stdlib,
   docs, examples), `make lib` / `install` / `uninstall` / `dist`,

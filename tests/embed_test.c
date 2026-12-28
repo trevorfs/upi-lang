@@ -40,6 +40,11 @@ int main(void) {
         "    give sum\n"
         "show total 10 and 20 and 12\n", 0, NULL), 0);
 
+    /* check parses+compiles without running: no output, no exit. */
+    check("check ok", upi_check_source("show \"not printed\"\nexit with 7\n"), 0);
+    check("check syntax error", upi_check_source("when 5 > :\n    show 1\n"), 1);
+    check("check null", upi_check_source(NULL), 1);
+
     check("missing file", upi_run_file("no-such-file.upi", 0, NULL), 1);
     check("null source", upi_run_source(NULL, 0, NULL), 1);
 

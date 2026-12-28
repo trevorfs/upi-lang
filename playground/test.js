@@ -90,6 +90,9 @@ check('index.html inlines the interpreter (single-file playground)', () => {
   const interpreter = fs.readFileSync(path.join(__dirname, 'upi.js'), 'utf8');
   if (!html.includes(interpreter))
     throw new Error('inlined interpreter is out of sync with upi.js; run node build.js');
+  const wasmLoader = fs.readFileSync(path.join(__dirname, 'upi-wasm.js'), 'utf8');
+  if (!html.includes(wasmLoader))
+    throw new Error('inlined wasm loader is out of sync with upi-wasm.js; run node build.js');
   // run the inlined script alone (no external files) like a browser preview
   const vm = require('vm');
   const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);

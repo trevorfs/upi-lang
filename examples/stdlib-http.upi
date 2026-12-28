@@ -1,0 +1,40 @@
+# A website router from the standard library, tested without
+# serving: the handler is called directly with request records like
+# the ones serve website builds. Run from the repo root so stdlib/
+# is found:
+#   ./native/upi examples/stdlib-http.upi
+# To actually serve it, uncomment the last line and open
+# http://127.0.0.1:8080/ (stop with Ctrl+C).
+# In your own program this is use "http". The explicit path is
+# needed here because examples/http.upi sits next to this file and
+# would shadow stdlib/http.upi.
+use "../stdlib/http.upi"
+
+# One custom route; everything else falls through to the router,
+# which serves / as a page, /api as JSON, and 404 for the rest.
+to handle request:
+    let is_get be http_is_get(request)
+    when is_get and field "path" of request == "/hello":
+        give http_text "hello from a custom route"
+    give http_route(request)
+
+to fake_request method and path:
+    give record with method method and path path and query "" and body "" and headers (empty record)
+
+let home be handle(fake_request("GET", "/"))
+show "GET / ->" then field "status" of home then field "type" of home
+show field "body" of home
+
+let api be handle(fake_request("GET", "/api"))
+show "GET /api ->" then field "status" of api then field "type" of api
+show field "body" of api
+
+let hello be handle(fake_request("GET", "/hello"))
+show "GET /hello ->" then field "status" of hello then field "type" of hello
+show field "body" of hello
+
+let missing be handle(fake_request("GET", "/nope"))
+show "GET /nope ->" then field "status" of missing then field "type" of missing
+show field "body" of missing
+
+# serve website on port 8080 with handle

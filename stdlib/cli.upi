@@ -1,0 +1,83 @@
+# Standard library command-line flag parsing. Load with: use "cli"
+# Every function takes the argument list explicitly, so pass the
+# built-in arguments list: cli_has_flag arguments and "--verbose"
+# Flags are matched exactly as typed, dashes included ("--verbose",
+# "-v"). A valued flag may be written "--name value" or
+# "--name=value". A bare "--" ends flag parsing: everything after
+# it is positional, even text starting with "-".
+# See docs/STDLIB.md and examples/stdlib-cli.upi.
+
+# 1 when token looks like a flag: "-" plus at least one character.
+# A lone "-" is positional (the usual stdin convention).
+to cli_is_flag token:
+    give (length of token > 1) and (token starts with "-")
+
+# 1 when flag appears in args, bare or as "--flag=value".
+# "--name" does not match "--namex" or "--namex=1".
+to cli_has_flag args and flag:
+    for each arg in args:
+        when arg == "--":
+            give 0
+        when arg == flag or arg starts with flag + "=":
+            give 1
+    give 0
+
+# The value of flag: the text after "--flag=", or the next argument
+# after a bare "--flag". Gives fallback when the flag is absent or
+# has no value (last argument, or followed by another flag; write
+# "--offset=-5" for a value that starts with "-"). The first
+# occurrence with a value wins; "--flag=" is an explicit empty value.
+to cli_flag_value args and flag and fallback:
+    let index be 1
+    while index <= length of args:
+        let arg be item index of args
+        when arg == "--":
+            give fallback
+        when arg starts with flag + "=":
+            let parts be split arg by "="
+            let value be item 2 of parts
+            let part be 3
+            while part <= length of parts:
+                let value be value + "=" + item part of parts
+                let part be part + 1
+            give value
+        when arg == flag and index < length of args:
+            let next_index be index + 1
+            let next be item next_index of args
+            let next_is_flag be cli_is_flag next
+            when next_is_flag == 0:
+                give next
+        let index be index + 1
+    give fallback
+
+# The positional arguments: everything that is not a flag and not a
+# flag's value. valued_flags names the flags that take a separate
+# value ("--name value"), so their values are skipped too; pass an
+# empty list when every valued flag uses the "--flag=value" form.
+# Example: cli_positionals arguments and list of "--name" and "--port"
+to cli_positionals args and valued_flags:
+    let result be empty list
+    let index be 1
+    while index <= length of args:
+        let arg be item index of args
+        when arg == "--":
+            let index be index + 1
+            while index <= length of args:
+                add item index of args to result
+                let index be index + 1
+            give result
+        let arg_is_flag be cli_is_flag arg
+        when arg_is_flag:
+            when arg contains "=":
+                let index be index + 1
+            otherwise:
+                when valued_flags contains arg and index < length of args:
+                    let next_index be index + 1
+                    let next_is_flag be cli_is_flag item next_index of args
+                    when next_is_flag == 0:
+                        let index be index + 1
+                let index be index + 1
+        otherwise:
+            add arg to result
+            let index be index + 1
+    give result

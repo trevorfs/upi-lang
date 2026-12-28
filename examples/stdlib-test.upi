@@ -1,0 +1,16 @@
+# Testing with the standard library. Run from the repo root so
+# stdlib/ is found:
+#   ./native/upi examples/stdlib-test.upi
+# Exits with status 0 when everything passes, 1 when a test fails,
+# so it can gate a script or CI job.
+use "test"
+use "mathx"
+
+assert_equal("clamp caps at the high end", clamp(15, 0, 10), 10)
+assert_equal("clamp lifts to the low end", clamp(-3, 0, 10), 0)
+assert_equal("average of 10, 20, 30", average(list of 10 and 20 and 30), 20)
+assert_true("average is positive", average(list of 10 and 20 and 30) > 0)
+assert_false("one is not two", 1 == 2)
+assert_contains("greeting mentions upi", "hello upi", "upi")
+
+test_finish

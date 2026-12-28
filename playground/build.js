@@ -7,18 +7,23 @@ const fs = require('fs');
 const path = require('path');
 const dir = __dirname;
 const interpreter = fs.readFileSync(path.join(dir, 'upi.js'), 'utf8');
-if (interpreter.includes('</script'))
-  throw new Error('upi.js contains </script> and cannot be inlined safely');
+const wasmLoader = fs.readFileSync(path.join(dir, 'upi-wasm.js'), 'utf8');
+for (const [name, code] of [['upi.js', interpreter], ['upi-wasm.js', wasmLoader]])
+  if (code.includes('</script'))
+    throw new Error(name + ' contains </script> and cannot be inlined safely');
 const block =
   '<!-- BEGIN INLINED UPI INTERPRETER (generated from upi.js by build.js; do not edit) -->\n' +
   '<script>\n' + interpreter + '</script>\n' +
-  '<!-- END INLINED UPI INTERPRETER -->';
+  '<!-- END INLINED UPI INTERPRETER -->\n' +
+  '<!-- BEGIN INLINED UPI WASM LOADER (generated from upi-wasm.js by build.js; do not edit) -->\n' +
+  '<script>\n' + wasmLoader + '</script>\n' +
+  '<!-- END INLINED UPI WASM LOADER -->';
 const htmlPath = path.join(dir, 'index.html');
 let html = fs.readFileSync(htmlPath, 'utf8');
-const marked = /<!-- BEGIN INLINED UPI INTERPRETER[\s\S]*?<!-- END INLINED UPI INTERPRETER -->/;
+const marked = /<!-- BEGIN INLINED UPI INTERPRETER[\s\S]*?<!-- END INLINED UPI (?:INTERPRETER|WASM LOADER) -->/;
 if (marked.test(html)) html = html.replace(marked, block);
 else if (html.includes('<script src="upi.js"></script>'))
   html = html.replace('<script src="upi.js"></script>', block);
 else throw new Error('index.html has no inlined-interpreter markers or upi.js script tag');
 fs.writeFileSync(htmlPath, html);
-console.log('inlined upi.js into index.html (' + html.length + ' bytes)');
+console.log('inlined upi.js + upi-wasm.js into index.html (' + html.length + ' bytes)');

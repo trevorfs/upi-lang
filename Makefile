@@ -53,13 +53,19 @@ selfhost/upi-bootstrap: selfhost/bootstrap.c selfhost/compiler.upi
 
 test: native/upi
 	./tests/run_tests.sh
-	cd playground && node test.js
+	cd playground && node test.js && node test-wasm.js
+
+# playground/upi.wasm: native interpreter as WebAssembly (WASI SDK,
+# see playground/build-wasm.sh). Not committed; Pages builds it.
+wasm:
+	sh playground/build-wasm.sh
 
 clean:
 	rm -f native/upi selfhost/upi-bootstrap
 	rm -rf build
+	rm -f playground/upi.wasm
 
-.PHONY: all test clean bootstrap FORCE
+.PHONY: all test clean bootstrap wasm FORCE
 
 # ---- install / embed library / distribution ----
 #   make lib        build/libupi.a + build/libupi.so (embed API, include/upi.h)

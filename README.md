@@ -64,7 +64,21 @@ upi --version
 ```
 
 No sudo, no network, just a C compiler. Full details in
-[docs/INSTALL.md](docs/INSTALL.md). To run Upi inside your own
+[docs/INSTALL.md](docs/INSTALL.md).
+
+Prebuilt release binaries (Linux/macOS, x86_64/arm64, built by the
+release workflow on a `v*` tag) need no compiler at all:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/trevorfs/upi-lang/main/install-release.sh | sh
+upi check examples/hello.upi        # parse+compile, never runs it
+upi fmt --check examples/hello.upi  # formatting check (fmt --write fixes)
+```
+
+Release binaries are built without TLS: `http://` works, `https://`
+is a clear error, never a downgrade. Build from source for https.
+Standard library modules (`use "test"`, `use "cli"`, `use "http"`,
+`use "mathx"`) are documented in [docs/STDLIB.md](docs/STDLIB.md). To run Upi inside your own
 program instead of as a separate binary:
 
 ```c
@@ -287,6 +301,8 @@ Runnable programs in `examples/`:
   network access to the site in the program).
 - `website.upi` — a small website (`/`, `/about`, `/api`, `POST
   /echo`) served by Upi itself on `http://127.0.0.1:8080/`.
+- `stdlib-test.upi`, `stdlib-cli.upi`, `stdlib-http.upi` — the
+  standard library test helpers, flag parsing, and website router.
 - `expense-tracker.upi` — a small real program: it summarises a week
   of expenses, finds the biggest one, checks the budget, and writes a
   report to `expense-report.txt`.

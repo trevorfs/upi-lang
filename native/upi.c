@@ -63,13 +63,23 @@
 #include <errno.h>
 #include <time.h>
 #include <fcntl.h>
+#if defined(__wasi__) || defined(__EMSCRIPTEN__)
+/* Browser/WASI build (playground WebAssembly): no sockets. http
+ * get/post and serve website stay parseable but fail with a clear
+ * native-only error, exactly like the JS playground did. */
+#define UPI_NO_NETWORK 1
+#endif
+#ifndef UPI_NO_NETWORK
 #include <netdb.h>
 #include <arpa/inet.h>
-#include <dirent.h>
-#include <sys/stat.h>
-#include <signal.h>
 #include <sys/select.h>
 #include <sys/socket.h>
+#endif
+#include <dirent.h>
+#include <sys/stat.h>
+#ifndef UPI_NO_NETWORK
+#include <signal.h>
+#endif
 #include <sys/types.h>
 #include <setjmp.h>
 #ifdef UPI_WITH_TLS
@@ -1686,6 +1696,7 @@ static Value need_time(Value *v, const char *what) {
     if (!(v->kind == VK_TIME)) die(what);
     return *v;
 }
+#ifndef UPI_NO_NETWORK
 /* ---- HTTP/HTTPS client (native only) ----
  * http get/post over http:// using POSIX sockets, and over https://
  * when built with TLS support (-DUPI_WITH_TLS, OpenSSL; plain `make`
@@ -2966,6 +2977,24 @@ static void serve_website(Value port_value, Value host_value,
         close(fd);
     }
 }
+
+#else /* UPI_NO_NETWORK: browser/WASI stubs, same clear errors */
+typedef Value (*WebsiteHandler)(const char *name, Value request);
+static Value http_request(const char *method, const char *url_text,
+                          const char *body, size_t body_len,
+                          const char *default_content_type, Value headers) {
+    (void)method; (void)url_text; (void)body; (void)body_len;
+    (void)default_content_type; (void)headers;
+    die("http get/post is native only (not available in the browser playground)");
+    return make_null();
+}
+static void serve_website(Value port_value, Value host_value,
+                          const char *handler_name,
+                          WebsiteHandler handler) {
+    (void)port_value; (void)host_value; (void)handler_name; (void)handler;
+    die("serve website is native only (not available in the browser playground)");
+}
+#endif /* UPI_NO_NETWORK */
 
 /* Builtin logic on already-evaluated arguments. Consumes (frees) every
  * argument. aux carries the seconds factor for "between". The tree
@@ -5825,15 +5854,17 @@ static void upi_reset_state(void) {
 
 const char *upi_version(void) { return UPI_VERSION; }
 
-static int upi_run_loaded(void) {
+static int upi_run_loaded(int check_only) {
     prescan_functions();
     Stmt **program = NULL;
     int nprogram = 0;
     int pos = 0;
     parse_block(&pos, nlines, -1, &program, &nprogram);
     Chunk *chunk = compile_program(program, nprogram);
-    Value result = vm_run(chunk);
-    free_value(result);
+    if (!check_only) {
+        Value result = vm_run(chunk);
+        free_value(result);
+    }
     free_stmts(program, nprogram);
     return 0;
 }
@@ -5853,7 +5884,7 @@ int upi_run_source(const char *source, int argc, char **argv) {
     if (!in) { upi_embed_active = 0; return 1; }
     load_program_stream(in, "<embedded>", 0);
     fclose(in);
-    int status = upi_run_loaded();
+    int status = upi_run_loaded(0);
     upi_embed_active = 0;
     fflush(stdout);
     return status;
@@ -5871,13 +5902,256 @@ int upi_run_file(const char *path, int argc, char **argv) {
         return upi_embed_status;
     }
     load_program_file(path, 0);
-    int status = upi_run_loaded();
+    int status = upi_run_loaded(0);
     upi_embed_active = 0;
     fflush(stdout);
     return status;
 }
 
+/* Parse and compile without running: no statement executes, so no
+ * file, http, website, or exit side effect can happen. Returns 0
+ * when the program (with its use "..." files) is well-formed. */
+int upi_check_source(const char *source) {
+    if (!source) return 1;
+    upi_reset_state();
+    upi_embed_status = 0;
+    upi_embed_active = 1;
+    if (setjmp(upi_embed_jump)) {
+        upi_embed_active = 0;
+        return upi_embed_status;
+    }
+    FILE *in = fmemopen((void *)source, strlen(source), "r");
+    if (!in) { upi_embed_active = 0; return 1; }
+    load_program_stream(in, "<embedded>", 0);
+    fclose(in);
+    int status = upi_run_loaded(1);
+    upi_embed_active = 0;
+    return status;
+}
+
 #ifndef UPI_NO_MAIN
+/* ---- upi check / upi fmt ----
+ * check: load (with use "..."), parse, and compile, but never run a
+ * statement, so checking cannot write files, call http, serve a
+ * website, or exit with the program's code. Style warnings (tab
+ * indentation, trailing spaces, indent not a multiple of 4) print
+ * to stderr and do not fail the check; a syntax/compile error does.
+ * fmt: a safe, semantics-preserving formatter. It expands leading
+ * tabs to 4 spaces, removes trailing spaces, collapses runs of
+ * spaces outside text literals and comments to one, removes a space
+ * before , : and ), collapses 2+ blank lines to one, and ends the
+ * file with one newline. It never reindents a block, never touches
+ * text inside "..." or after #, and formatting formatted output is
+ * a no-op (idempotent), which the tests verify on every example. */
+static char *read_whole_file(const char *path, size_t *out_len) {
+    FILE *in = fopen(path, "rb");
+    if (!in) return NULL;
+    size_t cap = 65536, len = 0;
+    char *buf = malloc(cap);
+    if (!buf) { fclose(in); return NULL; }
+    for (;;) {
+        if (len + 8192 + 1 > cap) {
+            cap *= 2;
+            char *next = realloc(buf, cap);
+            if (!next) { free(buf); fclose(in); return NULL; }
+            buf = next;
+        }
+        size_t n = fread(buf + len, 1, 8192, in);
+        len += n;
+        if (n < 8192) break;
+    }
+    fclose(in);
+    buf[len] = 0;
+    if (out_len) *out_len = len;
+    return buf;
+}
+static void fmt_putc(char **out, size_t *len, size_t *cap, char c) {
+    if (*len + 2 > *cap) {
+        *cap = *cap ? *cap * 2 : 65536;
+        *out = realloc(*out, *cap);
+        if (!*out) { fprintf(stderr, "error: out of memory\n"); exit(1); }
+    }
+    (*out)[(*len)++] = c;
+    (*out)[*len] = 0;
+}
+static char *format_source(const char *src) {
+    char *out = NULL;
+    size_t olen = 0, ocap = 0;
+    int blank_run = 0;
+    const char *p = src;
+    while (*p) {
+        const char *eol = strchr(p, '\n');
+        size_t line_len = eol ? (size_t)(eol - p) : strlen(p);
+        while (line_len > 0 && (p[line_len - 1] == '\r' ||
+                                p[line_len - 1] == ' ' ||
+                                p[line_len - 1] == '\t'))
+            line_len--;
+        /* leading indent: tabs become 4 spaces, count preserved */
+        size_t i = 0;
+        int indent = 0;
+        while (i < line_len && (p[i] == ' ' || p[i] == '\t')) {
+            indent += (p[i] == '\t') ? 4 : 1;
+            i++;
+        }
+        if (i >= line_len) { /* blank line */
+            blank_run++;
+            if (blank_run <= 1 && olen > 0)
+                fmt_putc(&out, &olen, &ocap, '\n');
+            p = eol ? eol + 1 : p + line_len;
+            continue;
+        }
+        blank_run = 0;
+        for (int k = 0; k < indent; k++)
+            fmt_putc(&out, &olen, &ocap, ' ');
+        int in_text = 0, pending_space = 0;
+        for (; i < line_len; i++) {
+            char c = p[i];
+            if (in_text) {
+                fmt_putc(&out, &olen, &ocap, c);
+                if (c == '\\' && i + 1 < line_len)
+                    fmt_putc(&out, &olen, &ocap, p[++i]);
+                else if (c == '"')
+                    in_text = 0;
+                continue;
+            }
+            if (c == '#') { /* comment: copy the rest verbatim */
+                if (pending_space && olen > 0 && out[olen - 1] != ' ')
+                    fmt_putc(&out, &olen, &ocap, ' ');
+                for (; i < line_len; i++)
+                    fmt_putc(&out, &olen, &ocap, p[i]);
+                break;
+            }
+            if (c == ' ' || c == '\t') { pending_space = 1; continue; }
+            if (pending_space && olen > 0 && out[olen - 1] != ' ' &&
+                out[olen - 1] != '\n' && c != ',' && c != ':' &&
+                c != ')')
+                fmt_putc(&out, &olen, &ocap, ' ');
+            pending_space = 0;
+            fmt_putc(&out, &olen, &ocap, c);
+            if (c == '"') in_text = 1;
+            if (c == ',' && i + 1 < line_len && p[i + 1] != ' ' &&
+                p[i + 1] != '\t')
+                fmt_putc(&out, &olen, &ocap, ' ');
+        }
+        fmt_putc(&out, &olen, &ocap, '\n');
+        p = eol ? eol + 1 : p + line_len;
+    }
+    if (!out) {
+        out = malloc(1);
+        if (out) out[0] = 0;
+    }
+    return out;
+}
+static void style_warnings(const char *path, const char *src) {
+    int lineno = 0;
+    const char *p = src;
+    while (*p) {
+        lineno++;
+        const char *eol = strchr(p, '\n');
+        size_t len = eol ? (size_t)(eol - p) : strlen(p);
+        size_t i = 0;
+        int indent = 0, has_tab = 0;
+        while (i < len && (p[i] == ' ' || p[i] == '\t')) {
+            if (p[i] == '\t') has_tab = 1;
+            indent += (p[i] == '\t') ? 4 : 1;
+            i++;
+        }
+        if (has_tab)
+            fprintf(stderr, "warning %s:%d: tab indentation "
+                    "(upi fmt expands it to 4 spaces)\n", path, lineno);
+        if (i < len && indent % 4 != 0)
+            fprintf(stderr, "warning %s:%d: indent of %d is not a "
+                    "multiple of 4\n", path, lineno, indent);
+        if (len > 0 && (p[len - 1] == ' ' || p[len - 1] == '\t'))
+            fprintf(stderr, "warning %s:%d: trailing spaces\n",
+                    path, lineno);
+        p = eol ? eol + 1 : p + len;
+    }
+}
+/* Returns an exit code, or -1 when argv is not check/fmt. */
+static int check_fmt_command(int argc, char **argv) {
+    if (argc < 2) return -1;
+    if (!strcmp(argv[1], "check")) {
+        if (argc < 3) {
+            fprintf(stderr, "error: usage: upi check <file.upi>...\n");
+            return 1;
+        }
+        int status = 0;
+        for (int i = 2; i < argc; i++) {
+            char *src = read_whole_file(argv[i], NULL);
+            if (!src) {
+                fprintf(stderr, "error: cannot open '%s'\n", argv[i]);
+                status = 1;
+                continue;
+            }
+            style_warnings(argv[i], src);
+            free(src);
+            /* Fresh state per file, like separate runs. Errors die()
+             * with the usual line-numbered message. */
+            upi_reset_state();
+            load_program_file(argv[i], 0);
+            upi_run_loaded(1);
+            printf("ok %s\n", argv[i]);
+        }
+        return status;
+    }
+    if (!strcmp(argv[1], "fmt")) {
+        int write = 0, check = 0, first = 2;
+        while (first < argc && (!strcmp(argv[first], "--write") ||
+                                !strcmp(argv[first], "--check"))) {
+            if (!strcmp(argv[first], "--write")) write = 1;
+            else check = 1;
+            first++;
+        }
+        if (first >= argc || (!write && !check && argc - first > 1)) {
+            fprintf(stderr, "error: usage: upi fmt [--write|--check] "
+                    "<file.upi>...\n");
+            return 1;
+        }
+        int status = 0;
+        for (int i = first; i < argc; i++) {
+            size_t len = 0;
+            char *src = read_whole_file(argv[i], &len);
+            if (!src) {
+                fprintf(stderr, "error: cannot open '%s'\n", argv[i]);
+                status = 1;
+                continue;
+            }
+            char *formatted = format_source(src);
+            if (check) {
+                if (strcmp(src, formatted)) {
+                    printf("needs formatting: %s\n", argv[i]);
+                    status = 1;
+                } else {
+                    printf("ok %s\n", argv[i]);
+                }
+            } else if (write) {
+                if (strcmp(src, formatted)) {
+                    FILE *out_file = fopen(argv[i], "wb");
+                    if (!out_file ||
+                        fwrite(formatted, 1, strlen(formatted),
+                               out_file) != strlen(formatted) ||
+                        fclose(out_file) != 0) {
+                        fprintf(stderr, "error: cannot write '%s'\n",
+                                argv[i]);
+                        status = 1;
+                    } else {
+                        printf("formatted %s\n", argv[i]);
+                    }
+                } else {
+                    printf("ok %s\n", argv[i]);
+                }
+            } else {
+                fputs(formatted, stdout);
+            }
+            free(src);
+            free(formatted);
+        }
+        return status;
+    }
+    return -1;
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h"))) {
         printf("Upi %s (experimental, %s)\n"
@@ -5886,6 +6160,8 @@ int main(int argc, char **argv) {
                "       upi install <package-or-path>\n"
                "       upi packages\n"
                "       upi remove <name>\n"
+               "       upi check <file.upi>... (parse+compile, never runs)\n"
+               "       upi fmt [--write|--check] <file.upi>...\n"
                "  default: compile the AST to bytecode and run the VM\n"
                "  --tree:  run the old tree-walking executor\n"
                "  arguments after the file are the program's "
@@ -5908,6 +6184,8 @@ int main(int argc, char **argv) {
                );
         return 0;
     }
+    int check_fmt_result = check_fmt_command(argc, argv);
+    if (check_fmt_result >= 0) return check_fmt_result;
     int package_result = package_command(argc, argv);
     if (package_result >= 0) return package_result;
     int tree_mode = 0;

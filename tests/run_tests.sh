@@ -489,6 +489,67 @@ EOF
 else
     echo "SKIP selfhost (no C compiler found)"
 fi
+# upi check: parses+compiles without running (no side effects),
+# syntax errors fail, style problems warn. upi fmt: idempotent,
+# --check reports, --write fixes, text/comments untouched.
+printf 'write "no" to file "%s/check-side.txt"\nshow 1\n' "$tmp" > "$tmp/check-side.upi"
+if "$BIN" check "$tmp/check-side.upi" >"$tmp/out" 2>"$tmp/err" && \
+   grep -q "^ok " "$tmp/out" && [ ! -e "$tmp/check-side.txt" ]; then
+    echo "PASS check-no-side-effects"; pass=$((pass+1))
+else
+    echo "FAIL check-no-side-effects"; cat "$tmp/out" "$tmp/err"; fail=$((fail+1))
+fi
+printf 'when 5 > :\n    show 1\n' > "$tmp/check-bad.upi"
+if "$BIN" check "$tmp/check-bad.upi" >"$tmp/out" 2>"$tmp/err"; then
+    echo "FAIL check-syntax-error (no error)"; fail=$((fail+1))
+elif grep -q "error line 1" "$tmp/err"; then
+    echo "PASS check-syntax-error"; pass=$((pass+1))
+else
+    echo "FAIL check-syntax-error"; cat "$tmp/err"; fail=$((fail+1))
+fi
+printf 'to add a and b:\n\tgive a + b   \n\n\nshow add(2,3)  # keep  this\nshow "a  b"\n' > "$tmp/fmt.upi"
+printf 'to add a and b:\n    give a + b\n\nshow add(2, 3) # keep  this\nshow "a  b"\n' > "$tmp/fmt.expected"
+if "$BIN" fmt "$tmp/fmt.upi" > "$tmp/fmt.out" && cmp -s "$tmp/fmt.out" "$tmp/fmt.expected" && \
+   "$BIN" fmt "$tmp/fmt.out" > "$tmp/fmt2.out" && cmp -s "$tmp/fmt.out" "$tmp/fmt2.out"; then
+    echo "PASS fmt-idempotent"; pass=$((pass+1))
+else
+    echo "FAIL fmt-idempotent"; diff "$tmp/fmt.expected" "$tmp/fmt.out"; fail=$((fail+1))
+fi
+if "$BIN" fmt --check "$tmp/fmt.upi" >"$tmp/out" 2>"$tmp/err"; then
+    echo "FAIL fmt-check-reports (exit 0)"; fail=$((fail+1))
+elif "$BIN" fmt --write "$tmp/fmt.upi" >"$tmp/out" 2>"$tmp/err" && \
+     "$BIN" fmt --check "$tmp/fmt.upi" >>"$tmp/out" 2>>"$tmp/err"; then
+    echo "PASS fmt-check-and-write"; pass=$((pass+1))
+else
+    echo "FAIL fmt-check-and-write"; cat "$tmp/out" "$tmp/err"; fail=$((fail+1))
+fi
+fmt_ok=1
+for src in examples/*.upi stdlib/*.upi; do
+    "$BIN" fmt --check "$src" >/dev/null 2>&1 || { echo "FAIL fmt-clean $src"; fmt_ok=0; }
+done
+if [ "$fmt_ok" -eq 1 ]; then echo "PASS fmt-examples-clean"; pass=$((pass+1)); else fail=$((fail+1)); fi
+# Standard library examples: test helpers exit 0, cli parsing with
+# real arguments, http router called directly (no serving).
+if "$BIN" examples/stdlib-test.upi >"$tmp/out" 2>"$tmp/err" && \
+   grep -q "summary: 6 passed, 0 failed" "$tmp/out"; then
+    echo "PASS stdlib-test-example"; pass=$((pass+1))
+else
+    echo "FAIL stdlib-test-example"; cat "$tmp/out" "$tmp/err"; fail=$((fail+1))
+fi
+if "$BIN" examples/stdlib-cli.upi --verbose --name=lopan notes.txt --port 8080 draft.txt >"$tmp/out" 2>"$tmp/err" && \
+   grep -q 'files: \["notes.txt", "draft.txt"\]' "$tmp/out" && \
+   grep -q "name: lopan" "$tmp/out"; then
+    echo "PASS stdlib-cli-example"; pass=$((pass+1))
+else
+    echo "FAIL stdlib-cli-example"; cat "$tmp/out" "$tmp/err"; fail=$((fail+1))
+fi
+if "$BIN" examples/stdlib-http.upi >"$tmp/out" 2>"$tmp/err" && \
+   grep -q "GET /api -> 200 application/json" "$tmp/out" && \
+   grep -q "GET /nope -> 404" "$tmp/out"; then
+    echo "PASS stdlib-http-example"; pass=$((pass+1))
+else
+    echo "FAIL stdlib-http-example"; cat "$tmp/out" "$tmp/err"; fail=$((fail+1))
+fi
 rm -rf "$tmp"
 rm -f tests/file-test.txt
 echo "$pass passed, $fail failed"

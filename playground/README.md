@@ -11,8 +11,13 @@ that serve only the HTML. After editing `upi.js`, re-inline it with
 
 ## How it works
 
-Emscripten was not available, so instead of WebAssembly this uses
-`upi.js`, a JavaScript implementation of the Upi 0.4 sentence syntax:
+Two engines, one language. When `upi.wasm` is served next to
+`index.html` (the GitHub Pages deploy builds it), the page runs the
+native C interpreter compiled to WebAssembly (`upi-wasm.js` is the
+small WASI shim: stdin for `ask`, in-memory files, no sockets), so
+results are the CLI's results by construction. In a single-file
+preview with no `upi.wasm`, it falls back to `upi.js`, a JavaScript
+implementation of the Upi sentence syntax:
 tokenizer, recursive-descent expression parser, indentation blocks,
 functions with `give` and non-leaking locals, `when`/`otherwise`,
 `while`, `repeat`, `for each`, lists, records and JSON
@@ -30,8 +35,10 @@ Differences from native, on purpose:
   The browser interpreter is synchronous with no sockets, and `fetch`
   from `file://` would be blocked by CORS anyway. Run HTTP programs
   with the native binary.
-- A step safety cap stops runaway programs so the tab cannot hang;
-  native `while` has no cap.
+- The JS fallback has a step safety cap so the tab cannot hang;
+  the WASM engine, like native `while`, has no cap.
+- The WASM build needs WebAssembly exception handling (setjmp);
+  browsers without it use the JS fallback automatically.
 - It is a subset: anything outside the syntax above is a clear error
   with a line number, never a silent wrong result.
 - It is a tree-walking interpreter, not a bytecode VM: native Upi
@@ -43,7 +50,12 @@ Differences from native, on purpose:
 
 ```sh
 node test.js
+WASI_SDK=/path/to/wasi-sdk sh build-wasm.sh   # builds upi.wasm
+node test-wasm.js                             # native tests via WASM
 ```
 
-Runs all native test cases in `../tests/` plus the examples through
-the JS interpreter and compares output exactly.
+`test.js` runs all native test cases in `../tests/` plus the examples
+through the JS interpreter and compares output exactly.
+`test-wasm.js` does the same through `upi.wasm` and skips cleanly
+when it has not been built. `upi.wasm` is a build artifact and is
+not committed.

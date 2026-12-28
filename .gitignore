@@ -22,3 +22,6 @@ build/
 
 # Built VS Code extension package (rebuild from tools/vscode-upi)
 tools/vscode-upi/*.vsix
+
+# Built WebAssembly playground engine (playground/build-wasm.sh)
+playground/upi.wasm
