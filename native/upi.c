@@ -12,7 +12,7 @@
  *   show "Hello" then name
  *   to add a and b:
  *       give a + b
- *   show add 2 and 3
+ *   show add(2, 3)
  *   when 5 > 3:
  *       show "five wins"
  *   otherwise:
@@ -212,7 +212,9 @@ static Line lines[MAX_LINES];
 static int nlines = 0;
 
 static int cur_line = 0;
+static int cur_col = 0;
 static const char *cur_file = NULL;
+static int upi_check_mode = 0;
 static int cur_scope = 0;
 static int next_scope = 1;
 static int loop_break = 0;
@@ -286,7 +288,12 @@ static void die(const char *msg) {
         last_error_file = cur_file;
         longjmp(try_top->buf, 1);
     }
-    if (cur_line > 0 && cur_file)
+    if (cur_line > 0 && cur_file && cur_col > 0)
+        fprintf(stderr, "error line %d column %d in %s: %s\n",
+                cur_line, cur_col, cur_file, msg);
+    else if (cur_line > 0 && cur_col > 0)
+        fprintf(stderr, "error line %d column %d: %s\n", cur_line, cur_col, msg);
+    else if (cur_line > 0 && cur_file)
         fprintf(stderr, "error line %d in %s: %s\n", cur_line, cur_file, msg);
     else if (cur_line > 0) fprintf(stderr, "error line %d: %s\n", cur_line, msg);
     else fprintf(stderr, "error: %s\n", msg);
@@ -987,13 +994,13 @@ static Func *find_func(const char *name) {
     return NULL;
 }
 static int is_reserved(const char *s) {
-    /* Only core sentence words are reserved. Builtin words (length,
-     * date, item, list, record, field, trim, ...) are contextual:
-     * they may be variable/function names when the following words
-     * do not form the builtin phrase. */
-    static const char *kw[] = {"let","show","ask","when","otherwise","repeat","or",
-        "while","to","give","be","and","then","times","true","false","not",
-        "for","each","in","with","from","by","many","exit","global",
+    /* Core statement words and the true/false literals stay reserved.
+     * Connectors (be, and, then, times, each, in, with, from, by,
+     * many) and the operators and/or/not are contextual: they may be
+     * names when they are not filling their keyword role. Builtin
+     * words (length, date, item, ...) were already contextual. */
+    static const char *kw[] = {"let","show","ask","when","otherwise","repeat",
+        "while","to","give","true","false","for","exit","global",
         "try","break","continue","use","serve",NULL};
     for (int i = 0; kw[i]; i++) if (!strcmp(s, kw[i])) return 1;
     return 0;
@@ -1004,6 +1011,7 @@ typedef enum { T_END, T_NUM, T_STR, T_IDENT, T_OP, T_LPAREN, T_RPAREN, T_COMMA, 
 typedef struct {
     TokKind kind;
     double num;
+    int col; /* 1-based column in the original source line */
     char text[MAX_LITERAL + 1]; /* ident, operator, or string contents */
 } Token;
 
@@ -1016,15 +1024,17 @@ typedef struct {
     int no_of; /* parsing a field key / item index: 'of' ends it */
 } Parser;
 
-static void tokenize(const char *src, Parser *p) {
+static void tokenize_at(const char *src, Parser *p, int col_base) {
     p->ntoks = 0; p->pos = 0; p->ast_nodes = 0; p->parse_depth = 0; p->no_of = 0;
     const char *s = src;
+    const char *origin = src;
     while (*s) {
         if (isspace((unsigned char)*s)) { s++; continue; }
         if (*s == '#') break; /* comment to end of line */
         if (p->ntoks >= MAX_TOKENS - 1) die("line has too many tokens");
         Token *t = &p->toks[p->ntoks];
         t->text[0] = 0; t->num = 0;
+        t->col = col_base + (int)(s - origin);
         if (isdigit((unsigned char)*s) ||
             (*s == '.' && isdigit((unsigned char)s[1]))) {
             char *end;
@@ -1088,12 +1098,18 @@ static void tokenize(const char *src, Parser *p) {
     }
     p->toks[p->ntoks].kind = T_END;
     p->toks[p->ntoks].text[0] = 0;
+    p->toks[p->ntoks].col = col_base + (int)(s - origin);
     p->ntoks++;
 }
 
-static Token *peek(Parser *p) { return &p->toks[p->pos]; }
+static Token *peek(Parser *p) {
+    Token *t = &p->toks[p->pos];
+    if (t->col > 0) cur_col = t->col;
+    return t;
+}
 static Token *next_tok(Parser *p) {
     Token *t = &p->toks[p->pos];
+    if (t->col > 0) cur_col = t->col;
     if (p->pos < p->ntoks - 1) p->pos++;
     return t;
 }
@@ -1118,6 +1134,20 @@ static int next_is_value_end(Parser *p) {
             !strcmp(t->text, "and") || !strcmp(t->text, "or") ||
             !strcmp(t->text, "times")));
 }
+static int starts_value(Parser *p) {
+    Token *t = peek(p);
+    if (t->kind == T_NUM || t->kind == T_STR || t->kind == T_LPAREN) return 1;
+    if (t->kind == T_OP && (!strcmp(t->text, "-") || !strcmp(t->text, "+")))
+        return 1;
+    if (t->kind != T_IDENT) return 0;
+    if (!strcmp(t->text, "then") || !strcmp(t->text, "and") ||
+        !strcmp(t->text, "or") || !strcmp(t->text, "times") ||
+        !strcmp(t->text, "to") || !strcmp(t->text, "with") ||
+        !strcmp(t->text, "by") || !strcmp(t->text, "in") ||
+        !strcmp(t->text, "from") || !strcmp(t->text, "exists"))
+        return 0;
+    return 1;
+}
 static void expect(Parser *p, TokKind k, const char *what) {
     if (peek(p)->kind != k) {
         char buf[128];
@@ -1137,12 +1167,17 @@ static void expect_end(Parser *p) {
  * effects: function calls and file reads only happen during evaluation,
  * after the syntax of the line has been accepted.
  *
+ * or_expr        := and_expr ('or' and_expr)*
+ * and_expr       := not_expr ('and' not_expr)*
+ * not_expr       := 'not' not_expr | comparison
  * comparison     := additive (comp-op additive)*
  * additive       := multiplicative (('+'|'-') multiplicative)*
  * multiplicative := unary (('*'|'/'|'%') unary)*
- * unary          := '-' unary | 'not' unary | primary
+ * unary          := '-' unary | primary
  * primary        := number | string | '(' expr ')' | ident | call
- * call           := name arg ('and' arg)* | name '(' arg (',' arg)* ')'
+ * call           := name arg | name '(' arg (',' arg)* ')'
+ *                   0-arg: name or name(); 1-arg: name arg or name(arg);
+ *                   2+ args always need parentheses.
  */
 typedef enum {
     E_NUM, E_STR, E_VAR, E_LIST, E_RECORD, E_NULL,
@@ -1164,6 +1199,10 @@ struct Expr {
 static Expr *parse_expr(Parser *p);
 static Expr *parse_additive(Parser *p);
 static Expr *parse_unary(Parser *p);
+static Expr *parse_not_expr(Parser *p);
+static Expr *parse_call_arg(Parser *p);
+static int starts_value(Parser *p);
+static int starts_value_at_next(Parser *p);
 static void exec_stmts(Stmt **stmts, int nstmts);
 
 static Expr *new_expr(Parser *p, ExprKind kind, const char *text) {
@@ -1338,7 +1377,7 @@ static Expr *parse_primary(Parser *p) {
                 die("record with needs a field name");
             expr_add_child(e, new_expr(p, E_STR, key->text));
             next_tok(p);
-            expr_add_child(e, parse_additive(p));
+            expr_add_child(e, parse_call_arg(p));
             if (peek_is(p, T_IDENT, "and")) { next_tok(p); continue; }
             break;
         }
@@ -1348,7 +1387,7 @@ static Expr *parse_primary(Parser *p) {
         next_tok(p);
         expect_word(p, "json");
         Expr *e = builtin_expr(p, "parsejson");
-        expr_add_child(e, parse_additive(p));
+        expr_add_child(e, parse_call_arg(p));
         return e;
     }
     if (!strcmp(name, "json") && peek_at_is(p, 1, "of") && !p->no_of) {
@@ -1363,7 +1402,7 @@ static Expr *parse_primary(Parser *p) {
         Expr *e = builtin_expr(p, name);
         int saved_no_of = p->no_of;
         p->no_of = 1;
-        expr_add_child(e, parse_additive(p));
+        expr_add_child(e, parse_call_arg(p));
         p->no_of = saved_no_of;
         expect_word(p, "of");
         expr_add_child(e, parse_unary(p));
@@ -1374,7 +1413,7 @@ static Expr *parse_primary(Parser *p) {
         expect_word(p, "of");
         Expr *e = new_expr(p, E_LIST, NULL);
         for (;;) {
-            expr_add_child(e, parse_additive(p));
+            expr_add_child(e, parse_call_arg(p));
             if (peek_is(p, T_IDENT, "and")) { next_tok(p); continue; }
             break;
         }
@@ -1395,7 +1434,7 @@ static Expr *parse_primary(Parser *p) {
         Expr *e = builtin_expr(p, name);
         int saved_no_of = p->no_of;
         p->no_of = 1;
-        expr_add_child(e, parse_additive(p));
+        expr_add_child(e, parse_call_arg(p));
         p->no_of = saved_no_of;
         expect_word(p, "of");
         expr_add_child(e, parse_unary(p));
@@ -1588,6 +1627,7 @@ static Expr *parse_primary(Parser *p) {
     if (f) {
         next_tok(p); /* consume function name */
         Expr *e = new_expr(p, E_CALL, name);
+        int needed = f->variadic ? f->arity - 1 : f->arity;
         if (peek(p)->kind == T_LPAREN) {
             next_tok(p);
             if (peek(p)->kind != T_RPAREN) {
@@ -1599,80 +1639,55 @@ static Expr *parse_primary(Parser *p) {
                 }
             }
             expect(p, T_RPAREN, "')'");
-        } else if (f->variadic) {
-            /* Variadic sentence form: total 1 and 2 and 3, or greet
-             * "lopan" and "hi" and "there" with fixed parameters
-             * first. Extra and-separated arguments are collected
-             * greedily, so nest a variadic call in parentheses:
-             * add(total(1, 2), 3). With no fixed parameters and no
-             * argument starting here, total alone means zero extras. */
-            int fixed = f->arity - 1;
-            for (int k = 0; k < fixed; k++) {
-                if (k > 0) {
-                    if (!peek_is(p, T_IDENT, "and"))
-                        die("expected 'and' between arguments");
-                    next_tok(p);
-                }
-                expr_add_child(e, parse_additive(p));
-            }
-            Token *next = peek(p);
-            int starts_arg =
-                next->kind == T_NUM || next->kind == T_STR ||
-                next->kind == T_LPAREN ||
-                (next->kind == T_OP &&
-                 (!strcmp(next->text, "-") || !strcmp(next->text, "+"))) ||
-                (next->kind == T_IDENT &&
-                 strcmp(next->text, "then") && strcmp(next->text, "and") &&
-                 (!is_reserved(next->text) ||
-                  !strcmp(next->text, "true") ||
-                  !strcmp(next->text, "false") ||
-                  !strcmp(next->text, "nothing") ||
-                  !strcmp(next->text, "list") ||
-                  !strcmp(next->text, "record") ||
-                  !strcmp(next->text, "parse") ||
-                  !strcmp(next->text, "http") ||
-                  !strcmp(next->text, "read") ||
-                  !strcmp(next->text, "file") ||
-                  !strcmp(next->text, "now") ||
-                  !strcmp(next->text, "today") ||
-                  !strcmp(next->text, "date") ||
-                  !strcmp(next->text, "moment") ||
-                  !strcmp(next->text, "arguments") ||
-                  !strcmp(next->text, "length") ||
-                  !strcmp(next->text, "uppercase") ||
-                  !strcmp(next->text, "lowercase") ||
-                  !strcmp(next->text, "trim") ||
-                  !strcmp(next->text, "split") ||
-                  !strcmp(next->text, "join") ||
-                  !strcmp(next->text, "replace") ||
-                  !strcmp(next->text, "json") ||
-                  !strcmp(next->text, "field") ||
-                  !strcmp(next->text, "fields") ||
-                  !strcmp(next->text, "first") ||
-                  !strcmp(next->text, "last") ||
-                  !strcmp(next->text, "item") ||
-                  !strcmp(next->text, "not")));
-            if (fixed > 0 || starts_arg) {
-                if (fixed == 0) expr_add_child(e, parse_additive(p));
-                while (peek_is(p, T_IDENT, "and")) {
-                    next_tok(p);
-                    if (e->nchildren >= 64) die("too many arguments");
-                    expr_add_child(e, parse_additive(p));
+        } else if (needed >= 2 || (f->variadic && needed >= 1 && starts_value(p) &&
+                   peek_at_is(p, 1, "and"))) {
+            /* Two or more arguments always need parentheses, so the
+             * function name and the argument list cannot be confused
+             * with boolean `and`. Old sentence calls such as
+             * `add 2 and 3` are a clear error, never a guess. */
+            char buf[192];
+            snprintf(buf, sizeof(buf),
+                     "function '%s' needs parentheses for its arguments, "
+                     "like %s(...)",
+                     name, name);
+            die(buf);
+        } else if (needed == 1 || (f->variadic && needed == 0 && starts_value(p))) {
+            expr_add_child(e, parse_call_arg(p));
+            if (f->variadic && peek_is(p, T_IDENT, "and") &&
+                peek_at(p, 1)->kind != T_END) {
+                Token *after = peek_at(p, 1);
+                int more = after->kind == T_NUM || after->kind == T_STR ||
+                           after->kind == T_LPAREN || after->kind == T_IDENT ||
+                           (after->kind == T_OP &&
+                            (!strcmp(after->text, "-") || !strcmp(after->text, "+")));
+                if (more) {
+                    char buf[192];
+                    snprintf(buf, sizeof(buf),
+                             "function '%s' needs parentheses for several "
+                             "arguments, like %s(...)",
+                             name, name);
+                    die(buf);
                 }
             }
-        } else {
-            /* Sentence form: add 2 and 3. Exactly arity arguments, so a
-             * nested sentence call like add add 1 and 2 and 3 groups as
-             * (1+2)+3. Each argument is additive, so a comparison after
-             * the call applies to the call result. */
-            for (int k = 0; k < f->arity; k++) {
-                if (k > 0) {
-                    if (!peek_is(p, T_IDENT, "and"))
-                        die("expected 'and' between arguments");
-                    next_tok(p);
-                }
-                expr_add_child(e, parse_additive(p));
-            }
+        } else if (needed > 0) {
+            char buf[160];
+            snprintf(buf, sizeof(buf),
+                     "function '%s' needs %d argument(s)", name, needed);
+            die(buf);
+        }
+        if (!f->variadic && e->nchildren != f->arity) {
+            char buf[160];
+            snprintf(buf, sizeof(buf),
+                     "function '%s' needs %d argument(s), got %d",
+                     name, f->arity, e->nchildren);
+            die(buf);
+        }
+        if (f->variadic && e->nchildren < needed) {
+            char buf[160];
+            snprintf(buf, sizeof(buf),
+                     "function '%s' needs at least %d argument(s), got %d",
+                     name, needed, e->nchildren);
+            die(buf);
         }
         return e;
     }
@@ -1682,11 +1697,33 @@ static Expr *parse_primary(Parser *p) {
     return new_expr(p, E_VAR, name);
 }
 
+static int starts_value_at_next(Parser *p) {
+    Token *t = peek_at(p, 1);
+    if (t->kind == T_NUM || t->kind == T_STR || t->kind == T_LPAREN) return 1;
+    if (t->kind == T_OP && (!strcmp(t->text, "-") || !strcmp(t->text, "+")))
+        return 1;
+    if (t->kind != T_IDENT) return 0;
+    if (!strcmp(t->text, "then") || !strcmp(t->text, "and") ||
+        !strcmp(t->text, "or") || !strcmp(t->text, "times"))
+        return 0;
+    return 1;
+}
+
+static Expr *parse_call_arg(Parser *p) {
+    if (peek_is(p, T_IDENT, "not") &&
+        (starts_value_at_next(p) || peek_at_is(p, 1, "not"))) {
+        next_tok(p);
+        Expr *e = new_expr(p, E_UNARY, "not");
+        e->left = parse_call_arg(p);
+        return e;
+    }
+    return parse_additive(p);
+}
+
 static Expr *parse_unary(Parser *p) {
     if (++p->parse_depth > MAX_PARSE_DEPTH) die("expression nested too deeply");
     Expr *e;
-    if (peek_is(p, T_OP, "-") || peek_is(p, T_OP, "+") ||
-        peek_is(p, T_IDENT, "not")) {
+    if (peek_is(p, T_OP, "-") || peek_is(p, T_OP, "+")) {
         char op[MAX_NAME + 1];
         strcpy(op, next_tok(p)->text);
         e = new_expr(p, E_UNARY, op);
@@ -1758,24 +1795,45 @@ static Expr *parse_comparison(Parser *p) {
     return e;
 }
 
-/* Conventional precedence: or loosest, then and, then comparison.
- * Both short-circuit: the right side is only evaluated when the
- * left side does not already decide the result. Sentence-call and
- * list arguments are additive, so add 1 and 2 still means two
- * arguments, while when score > 1 and score < 10: is one condition. */
+/* Conventional precedence: or loosest, then and, then not, then
+ * comparison. Comparisons bind tighter than not, so `not 1 == 0`
+ * means `not (1 == 0)`. Both and/or short-circuit. A call with two
+ * or more arguments uses parentheses, so `and` in a condition is
+ * never an argument separator. */
+static Expr *parse_not_expr(Parser *p) {
+    if (peek_is(p, T_IDENT, "not") &&
+        (starts_value_at_next(p) || peek_at_is(p, 1, "not"))) {
+        next_tok(p);
+        Expr *e = new_expr(p, E_UNARY, "not");
+        e->left = parse_not_expr(p);
+        return e;
+    }
+    return parse_comparison(p);
+}
 static Expr *parse_and_expr(Parser *p) {
-    Expr *e = parse_comparison(p);
+    Expr *e = parse_not_expr(p);
     while (peek_is(p, T_IDENT, "and")) {
         next_tok(p);
-        e = binary_expr(p, "and", e, parse_comparison(p));
+        e = binary_expr(p, "and", e, parse_not_expr(p));
     }
     return e;
 }
 static Expr *parse_expr(Parser *p) {
+    int saw_and = 0, saw_or = 0;
     Expr *e = parse_and_expr(p);
+    if (e->kind == E_BINARY && !strcmp(e->text, "and")) saw_and = 1;
     while (peek_is(p, T_IDENT, "or")) {
+        saw_or = 1;
         next_tok(p);
-        e = binary_expr(p, "or", e, parse_and_expr(p));
+        Expr *rhs = parse_and_expr(p);
+        if (rhs->kind == E_BINARY && !strcmp(rhs->text, "and")) saw_and = 1;
+        e = binary_expr(p, "or", e, rhs);
+    }
+    if (saw_and && saw_or && upi_check_mode) {
+        fprintf(stderr,
+                "warning line %d column %d: mixed 'and'/'or' without "
+                "parentheses\n",
+                cur_line, cur_col > 0 ? cur_col : 1);
     }
     return e;
 }
@@ -3884,7 +3942,10 @@ static Parser *line_parser(int i) {
     if (!p) die("out of memory");
     cur_line = lines[i].lineno;
     cur_file = source_files[lines[i].file_idx];
-    tokenize(trimmed(i), p);
+    const char *raw = lines[i].text;
+    const char *trim = trimmed(i);
+    cur_col = (int)(trim - raw) + 1;
+    tokenize_at(trim, p, cur_col);
     return p;
 }
 static void copy_name(char *dst, Parser *p, const char *what) {
@@ -3902,7 +3963,9 @@ static void prescan_functions(void) {
     for (int i = 0; i < nlines; i++) {
         if (lines[i].blank) continue;
         cur_line = lines[i].lineno;
-        tokenize(trimmed(i), p);
+        const char *raw = lines[i].text;
+        const char *trim = trimmed(i);
+        tokenize_at(trim, p, (int)(trim - raw) + 1);
         if (!peek_is(p, T_IDENT, "to")) continue;
         next_tok(p);
         if (peek(p)->kind != T_IDENT) continue; /* parse will report it */
@@ -6637,6 +6700,7 @@ static void upi_reset_state(void) {
 const char *upi_version(void) { return UPI_VERSION; }
 
 static int upi_run_loaded(int check_only) {
+    upi_check_mode = check_only;
     prescan_functions();
     Stmt **program = NULL;
     int nprogram = 0;

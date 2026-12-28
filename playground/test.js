@@ -174,7 +174,7 @@ check('contextual keywords: length/date/item etc. as variables', () => {
   runEq('let length be 5\nlet xs be list of 7 and 8\n' +
         'show length of xs then item 2 of xs then length\nshow date "2026-12-28"\n',
         '2 8 5\n2026-12-28 00:00:00 UTC\n');
-  runEq('to f length and date and item:\n    give length + date + item\nshow f 1 and 2 and 3\n', '6\n');
+  runEq('to f length and date and item:\n    give length + date + item\nshow f(1, 2, 3)\n', '6\n');
   runEq('for each item in list of 10 and 20:\n    show item\n', '10\n20\n');
   runEq('let text be "hi"\nlet number be 5\nlet list be 6\nlet record be 7\n' +
         'show text then number then list + record\nshow list of 1 and 2\nshow record with a 1\n',

@@ -18,7 +18,7 @@ show "Hello" then name
 to add a and b:
     give a + b
 
-show add 2 and 3
+show add(2, 3)
 ```
 
 ## Install from a .vsix

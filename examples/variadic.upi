@@ -9,5 +9,5 @@ to greet name and many words:
     give name + ": " + join words with " "
 
 show total
-show total 1 and 2 and 3 and 4
-show greet "lopan" and "hi" and "there"
+show total(1, 2, 3, 4)
+show greet("lopan", "hi", "there")

@@ -12,9 +12,9 @@ to tip_for amount and percent:
 to share_of total and count:
     give total / count
 
-let tip be tip_for bill and tip_percent
+let tip be tip_for(bill, tip_percent)
 let total be bill + tip
-let share be share_of total and length of people
+let share be share_of(total, length of people)
 
 when length of arguments > 0:
     show "bill for" then item 1 of arguments

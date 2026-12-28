@@ -5,5 +5,5 @@ to max a and b:
     show "checking"
     give bigger
     show "never"
-show max 10 and 3
-show max 3 and 10
+show max(10, 3)
+show max(3, 10)

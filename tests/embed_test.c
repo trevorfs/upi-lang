@@ -38,7 +38,7 @@ int main(void) {
         "    for each n in numbers:\n"
         "        let sum be sum + n\n"
         "    give sum\n"
-        "show total 10 and 20 and 12\n", 0, NULL), 0);
+        "show total(10, 20, 12)\n", 0, NULL), 0);
 
     /* check parses+compiles without running: no output, no exit. */
     check("check ok", upi_check_source("show \"not printed\"\nexit with 7\n"), 0);

@@ -7,4 +7,4 @@ let week be list of 45000 and 12000 and 80000 and 25000 and 60000
 let total be total_of week
 show "total" then total
 show "biggest" then biggest_of week
-show verdict total and 200000
+show verdict(total, 200000)

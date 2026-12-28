@@ -2,7 +2,7 @@ let a be 99
 to add a and b:
     let c be a + b
     give c
-show add add 1 and 2 and 3
+show add(add(1, 2), 3)
 show a
 to hunt n:
     repeat 100 times:

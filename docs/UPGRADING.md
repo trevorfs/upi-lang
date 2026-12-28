@@ -44,6 +44,18 @@ your tests; `upi_version()` tells you what you linked.
 - Package manifests (`upi.json`, `upi-package.json`) only gain
   optional fields within `0.x`; old manifests keep working.
 
+## Migration notes (unreleased)
+
+- Multi-argument calls need parentheses: write `add(2, 3)` instead of
+  `add 2 and 3`, and `total(1, 2, 3)` instead of `total 1 and 2 and 3`.
+  One-argument sentence calls such as `greet "lopan"` still work.
+  The old form fails with a line and column and a hint to use
+  parentheses.
+- `not 1 == 0` now means `not (1 == 0)`. If you relied on the old
+  tighter `not`, write `(not 1) == 0`.
+- `and`, `or`, `not`, and connector words such as `then` and `times`
+  may now be used as names when they are not acting as keywords.
+
 ## Before you upgrade a real project
 
 1. Read the new `CHANGELOG.md` entries since your version.

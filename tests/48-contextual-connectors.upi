@@ -1,0 +1,8 @@
+let then be 1
+let and be 2
+let times be 3
+let with be 4
+show then then and then times then with
+to many n:
+    give n + 1
+show many 4

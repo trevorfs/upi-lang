@@ -41,11 +41,13 @@ global try_depth be 0
 global try_counter be 0
 global current_file be ""
 
+global ecol be 1
+
 to fail message:
     when current_file != "":
-        show "error line" then eline then "in" then current_file + ":" then message
+        show "error line" then eline then "column" then ecol then "in" then current_file + ":" then message
     otherwise:
-        show "error line" then eline then ":" then message
+        show "error line" then eline then "column" then ecol then ":" then message
     exit with 1
 
 to emit code:
@@ -114,6 +116,7 @@ to lex text:
                 let i be n + 1
             otherwise:
                 when ch == "\"":
+                    let start be i
                     let value be ""
                     let i be i + 1
                     let closed be 0
@@ -138,30 +141,33 @@ to lex text:
                                 let i be i + 1
                     when closed == 0:
                         fail "string is not closed"
-                    add list of "str" and value to toks
+                    add list of "str" and value and start to toks
                 otherwise:
                     when is_digit ch:
+                        let start be i
                         let value be ""
-                        while is_digit char_at text and i or char_at text and i == ".":
+                        while is_digit char_at(text, i) or char_at(text, i) == ".":
                             let value be value + item i of text
                             let i be i + 1
-                        add list of "num" and value to toks
+                        add list of "num" and value and start to toks
                     otherwise:
                         when is_alpha ch:
+                            let start be i
                             let value be ""
-                            while is_alpha char_at text and i or is_digit char_at text and i:
+                            while is_alpha char_at(text, i) or is_digit char_at(text, i):
                                 let value be value + item i of text
                                 let i be i + 1
-                            add list of "word" and value to toks
+                            add list of "word" and value and start to toks
                         otherwise:
+                            let start be i
                             let two be ""
                             when i < n:
                                 let two be ch + item i + 1 of text
                             when two == "==" or two == "!=" or two == ">=" or two == "<=":
-                                add list of "op" and two to toks
+                                add list of "op" and two and start to toks
                                 let i be i + 2
                             otherwise:
-                                add list of "op" and ch to toks
+                                add list of "op" and ch and start to toks
                                 let i be i + 1
     give toks
 
@@ -174,6 +180,11 @@ to peek_text:
     when epos > length of etoks:
         give ""
     give item 2 of item epos of etoks
+
+to peek_col:
+    when epos > length of etoks:
+        give ecol
+    give item 3 of item epos of etoks
 
 to peek2_text:
     when epos + 1 > length of etoks:
@@ -196,6 +207,7 @@ to peek2_is_word word:
 
 to next_tok:
     let tok be item epos of etoks
+    let ecol be peek_col
     let epos be epos + 1
     give tok
 
@@ -238,11 +250,17 @@ to parse_expr:
         let left be "(truthy(" + left + ")?num(1):num(truthy(" + right + ")))"
     give left
 
+to parse_not_expr:
+    when peek_is_word "not":
+        let ignored be next_tok
+        give "notv(" + parse_not_expr + ")"
+    give parse_comparison
+
 to parse_and_expr:
-    let left be parse_comparison
+    let left be parse_not_expr
     while peek_is_word "and":
         let ignored be next_tok
-        let right be parse_comparison
+        let right be parse_not_expr
         let left be "(truthy(" + left + ")?num(truthy(" + right + ")):num(0))"
     give left
 
@@ -617,18 +635,15 @@ to parse_primary:
                     add parse_expr to args
             expect_op ")"
         otherwise:
-            let k be 1
-            while k <= fixed:
-                when k > 1:
-                    expect_word "and"
+            when fixed >= 2:
+                fail "function '" + text + "' needs parentheses for its arguments, like " + text + "(...)"
+            when fixed == 1 or (is_many == 1 and fixed == 0 and can_start_arg == 1):
                 add parse_additive to args
-                let k be k + 1
-            when is_many == 1:
-                when fixed == 0 and can_start_arg == 1:
-                    add parse_additive to args
-                while peek_is_word "and":
-                    let ignored be next_tok
-                    add parse_additive to args
+                when is_many == 1 and peek_is_word "and":
+                    fail "function '" + text + "' needs parentheses for several arguments, like " + text + "(...)"
+            otherwise:
+                when fixed > 0:
+                    fail "not enough arguments for " + text
         when length of args < fixed:
             fail "not enough arguments for " + text
         when is_many == 0 and length of args > fixed:
@@ -684,6 +699,7 @@ to parse_stmt indent:
     let current_file be line_file lpos
     let etoks be lex text
     let epos be 1
+    let ecol be 1
     let lpos be lpos + 1
     let word be peek_text
     let escaped_file be escape_c current_file
@@ -732,7 +748,7 @@ to parse_stmt indent:
         when error_name != "":
             when in_function == 1 and current_locals contains error_name == 0:
                 add error_name to current_locals
-            emit_assign error_name and "str(upi_error_msg)"
+            emit_assign(error_name, "str(upi_error_msg)")
         parse_block body_indent indent
         emit "}}\n"
         give 0
@@ -742,7 +758,7 @@ to parse_stmt indent:
         expect_word "be"
         let value be parse_expr
         activate_local name
-        emit_assign name and "copyv(" + value + ")"
+        emit_assign(name, "copyv(" + value + ")")
     otherwise:
         when word == "show":
             let ignored be next_tok
@@ -832,7 +848,7 @@ to parse_stmt indent:
                             let loop_counter be loop_counter + 1
                             activate_local name
                             emit "{Value upi__iter" + loop_counter + "=copyv(" + inner + ");for(int upi__i" + loop_counter + "=0;upi__i" + loop_counter + "<iter_len(upi__iter" + loop_counter + ");upi__i" + loop_counter + "++){\n"
-                            emit_assign name and "iter_item(upi__iter" + loop_counter + ",upi__i" + loop_counter + ")"
+                            emit_assign(name, "iter_item(upi__iter" + loop_counter + ",upi__i" + loop_counter + ")")
                             add try_depth to loop_try_stack
                             parse_block body_indent indent
                             remove last from loop_try_stack
@@ -860,7 +876,7 @@ to parse_stmt indent:
                                             let ignored be next_tok
                                             let name be item 2 of next_tok
                                             activate_local name
-                                            emit_assign name and "ask_value()"
+                                            emit_assign(name, "ask_value()")
                                         otherwise:
                                             when word == "add":
                                                 let ignored be next_tok
@@ -868,7 +884,7 @@ to parse_stmt indent:
                                                 expect_word "to"
                                                 let name be item 2 of next_tok
                                                 shadow_mutation name
-                                                emit_assign name and "add_to(upi_" + name + "," + value + ")"
+                                                emit_assign(name, "add_to(upi_" + name + "," + value + ")")
                                             otherwise:
                                                 when word == "write" or word == "append":
                                                     let ignored be next_tok
@@ -888,14 +904,14 @@ to parse_stmt indent:
                                                             expect_word "from"
                                                             let name be item 2 of next_tok
                                                             shadow_mutation name
-                                                            emit_assign name and "remove_first(upi_" + name + ")"
+                                                            emit_assign(name, "remove_first(upi_" + name + ")")
                                                         otherwise:
                                                             when peek_is_word "last":
                                                                 let ignored be next_tok
                                                                 expect_word "from"
                                                                 let name be item 2 of next_tok
                                                                 shadow_mutation name
-                                                                emit_assign name and "remove_last(upi_" + name + ")"
+                                                                emit_assign(name, "remove_last(upi_" + name + ")")
                                                             otherwise:
                                                                 when peek_is_word "item":
                                                                     let ignored be next_tok
@@ -903,14 +919,14 @@ to parse_stmt indent:
                                                                     expect_word "from"
                                                                     let name be item 2 of next_tok
                                                                     shadow_mutation name
-                                                                    emit_assign name and "remove_item(upi_" + name + "," + index + ")"
+                                                                    emit_assign(name, "remove_item(upi_" + name + "," + index + ")")
                                                                 otherwise:
                                                                     expect_word "field"
                                                                     let fname be parse_additive
                                                                     expect_word "from"
                                                                     let name be item 2 of next_tok
                                                                     shadow_mutation name
-                                                                    emit_assign name and "remove_field(upi_" + name + "," + fname + ")"
+                                                                    emit_assign(name, "remove_field(upi_" + name + "," + fname + ")")
                                                     otherwise:
                                                         when word == "set":
                                                             let ignored be next_tok
@@ -922,7 +938,7 @@ to parse_stmt indent:
                                                                 expect_word "to"
                                                                 let value be parse_expr
                                                                 shadow_mutation name
-                                                                emit_assign name and "set_item(upi_" + name + "," + index + "," + value + ")"
+                                                                emit_assign(name, "set_item(upi_" + name + "," + index + "," + value + ")")
                                                             otherwise:
                                                                 expect_word "field"
                                                                 let fname be parse_additive
@@ -931,7 +947,7 @@ to parse_stmt indent:
                                                                 expect_word "to"
                                                                 let value be parse_expr
                                                                 shadow_mutation name
-                                                                emit_assign name and "set_field(upi_" + name + "," + fname + "," + value + ")"
+                                                                emit_assign(name, "set_field(upi_" + name + "," + fname + "," + value + ")")
                                                         otherwise:
                                                             when word == "use":
                                                                 fail "use must be at the top level"
@@ -1014,7 +1030,7 @@ to parse_function indent:
                 otherwise:
                     let done be 1
     expect_op ":"
-    let locals be collect_locals lpos and indent
+    let locals be collect_locals(lpos, indent)
     let try_depth be 0
     let loop_try_stack be empty list
     let in_function be 1
@@ -1241,7 +1257,7 @@ to load_file path:
         let text be item i of raw
         let indent be 0
         let j be 1
-        while char_at text and j == " " or char_at text and j == "\t":
+        while char_at(text, j) == " " or char_at(text, j) == "\t":
             when item j of text == "\t":
                 let indent be indent + 4
             otherwise:
@@ -1255,7 +1271,7 @@ to load_file path:
                 while k < length of trimmed:
                     let name be name + item k of trimmed
                     let k be k + 1
-                let ignored be load_file resolve_use name and from_dir
+                let ignored be load_file resolve_use(name, from_dir)
             otherwise:
                 add list of indent and trimmed and i and path to src_lines
         let i be i + 1

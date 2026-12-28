@@ -443,5 +443,41 @@ printf 'show substring of "abc" from 2 to 9\n' > "$tmp/14-error-substring-range.
 : > "$tmp/14-error-substring-range.out"
 run_case 14-error-substring-range err "out of range"
 
+cat > "$tmp/15-not-precedence.upi" <<'EOF'
+show not 1 == 0
+show not false
+show (not 1) == 0
+EOF
+cat > "$tmp/15-not-precedence.out" <<'EOF'
+1
+1
+1
+EOF
+run_case 15-not-precedence ok
+
+cat > "$tmp/16-call-parens.upi" <<'EOF'
+to add a and b:
+    give a + b
+to greet name:
+    give "hi " + name
+show add(2, 3)
+show greet "lopan"
+show add(add(1, 2), 3)
+EOF
+cat > "$tmp/16-call-parens.out" <<'EOF'
+5
+hi lopan
+6
+EOF
+run_case 16-call-parens ok
+
+cat > "$tmp/17-old-call-syntax.upi" <<'EOF'
+to add a and b:
+    give a + b
+show add 2 and 3
+EOF
+: > "$tmp/17-old-call-syntax.out"
+run_case 17-old-call-syntax err "parentheses"
+
 echo "conformance: $pass passed, $fail failed, $skip skipped"
 [ "$fail" -eq 0 ]
