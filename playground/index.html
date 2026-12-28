@@ -83,9 +83,7 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
    global names, never its caller's locals; writes are local unless the
    name is global), value semantics for lists/records via copy-on-write
    (assignment shares, mutation detaches a shallow copy first), and
-   short-circuit `and`/`or` (`and` binds tighter than `or`), `not`
-   looser than comparisons, and parentheses required for calls with
-   two or more arguments. */
+   short-circuit `and`/`or` (`and` binds tighter than `or`). */
 (function (root, factory) {
   const api = factory();
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
@@ -100,11 +98,10 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
     week: 604800, weeks: 604800 };
 
   class UpiError extends Error {
-    constructor(message, line, col) {
-      super(line ? (col ? `line ${line} column ${col}: ${message}` : `line ${line}: ${message}`) : message);
+    constructor(message, line) {
+      super(line ? `line ${line}: ${message}` : message);
       this.baseMessage = message; // what `error` holds in a try handler
       this.line = line;
-      this.col = col;
       this.frames = []; // {name, line} per function call, innermost first
       this.fatal = false; // playground safety cap: try must not catch it
     }
@@ -141,7 +138,7 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
           } else { out += src[j]; j++; }
         }
         if (j >= src.length) throw new UpiError('unterminated text', lineNo);
-        tokens.push({ type: 'string', value: out, col: i + 1 });
+        tokens.push({ type: 'string', value: out });
         i = j + 1; continue;
       }
       if (/[0-9]/.test(c) || (c === '.' && /[0-9]/.test(src[i + 1] || ''))) {
@@ -152,23 +149,23 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
         if (!isFinite(value)) throw new UpiError('bad number ' + text, lineNo);
         if (Number.isInteger(value) && Math.abs(value) > MAX_SAFE)
           throw new UpiError('number too large to represent exactly', lineNo);
-        tokens.push({ type: 'number', value, col: i + 1 });
+        tokens.push({ type: 'number', value });
         i = j; continue;
       }
       if (/[A-Za-z_]/.test(c)) {
         let j = i;
         while (j < src.length && /[A-Za-z0-9_]/.test(src[j])) j++;
-        tokens.push({ type: 'word', value: src.slice(i, j), col: i + 1 });
+        tokens.push({ type: 'word', value: src.slice(i, j) });
         i = j; continue;
       }
       const two = src.slice(i, i + 2);
       if (['==', '!=', '>=', '<='].includes(two)) {
-        tokens.push({ type: 'op', value: two, col: i + 1 }); i += 2; continue;
+        tokens.push({ type: 'op', value: two }); i += 2; continue;
       }
       if ('+-*/%><(),:'.includes(c)) {
-        tokens.push({ type: 'op', value: c, col: i + 1 }); i++; continue;
+        tokens.push({ type: 'op', value: c }); i++; continue;
       }
-      throw new UpiError('unexpected character ' + JSON.stringify(c), lineNo, i + 1);
+      throw new UpiError('unexpected character ' + JSON.stringify(c), lineNo);
     }
     return tokens;
   }
@@ -180,8 +177,6 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
     }
     peek() { return this.t[this.pos]; }
     next() { return this.t[this.pos++]; }
-    col() { const t = this.peek(); return t && t.col ? t.col : 1; }
-    err(message) { throw new UpiError(message, this.line, this.col()); }
     atEnd() { return this.pos >= this.t.length; }
     isWord(w) { const t = this.peek(); return t && t.type === 'word' && t.value === w; }
     isOp(o) { const t = this.peek(); return t && t.type === 'op' && t.value === o; }
@@ -219,16 +214,16 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
       return false;
     }
     expectWord(w) {
-      if (!this.isWord(w)) this.err(`expected "${w}"`);
+      if (!this.isWord(w)) throw new UpiError(`expected "${w}"`, this.line);
       this.next();
     }
     expectOp(o) {
-      if (!this.isOp(o)) this.err(`expected "${o}"`);
+      if (!this.isOp(o)) throw new UpiError(`expected "${o}"`, this.line);
       this.next();
     }
     parse() {
       const e = this.parseOr();
-      if (!this.atEnd()) this.err('unexpected extra words');
+      if (!this.atEnd()) throw new UpiError('unexpected extra words', this.line);
       return e;
     }
     parseOr() {
@@ -239,24 +234,11 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
       }
       return left;
     }
-    parseNot() {
-      if (this.isWord('not')) {
-        const nxt = this.t[this.pos + 1];
-        const starts = nxt && (nxt.type === 'number' || nxt.type === 'string' ||
-          (nxt.type === 'op' && ['(', '-', '+'].includes(nxt.value)) ||
-          (nxt.type === 'word' && !['then', 'and', 'or', 'times'].includes(nxt.value)));
-        if (starts || (nxt && nxt.type === 'word' && nxt.value === 'not')) {
-          this.next();
-          return { kind: 'not', expr: this.parseNot(), line: this.line };
-        }
-      }
-      return this.parseComparison();
-    }
     parseAnd() {
-      let left = this.parseNot();
+      let left = this.parseComparison();
       while (this.isWord('and')) {
         this.next();
-        left = { kind: 'binary', op: 'and', left, right: this.parseNot(), line: this.line };
+        left = { kind: 'binary', op: 'and', left, right: this.parseComparison(), line: this.line };
       }
       return left;
     }
@@ -295,16 +277,7 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
     }
     parseUnary() {
       if (this.isOp('-')) { this.next(); return { kind: 'negate', expr: this.parseUnary(), line: this.line }; }
-      if (this.isWord('not')) {
-        const nxt = this.t[this.pos + 1];
-        const starts = nxt && (nxt.type === 'number' || nxt.type === 'string' ||
-          (nxt.type === 'op' && ['(', '-', '+'].includes(nxt.value)) ||
-          (nxt.type === 'word' && !['then', 'and', 'or', 'times'].includes(nxt.value)));
-        if (starts || (nxt && nxt.type === 'word' && nxt.value === 'not')) {
-          this.next();
-          return { kind: 'not', expr: this.parseUnary(), line: this.line };
-        }
-      }
+      if (this.isWord('not')) { this.next(); return { kind: 'not', expr: this.parseUnary(), line: this.line }; }
       const expr = this.parsePrimary();
       // A duration: 7 days, 2 hours. A plain number of seconds.
       const t = this.peek();
@@ -508,39 +481,43 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
         this.expectOp(')');
         return { kind: 'call', name: word, args, line: this.line };
       }
-      // Call syntax is unambiguous: 0 args = name / name(); 1 arg =
-      // name arg / name(arg); 2+ args always need parentheses.
+      // function call, sentence form: name 1 and 2  (arity known from "to")
       const info = this.functions[word];
-      if (info !== undefined) {
-        const needed = info.variadic ? info.arity - 1 : info.arity;
+      if (info !== undefined && info.variadic) {
+        // total 1 and 2 and 3; greet "lopan" and "hi" (fixed first).
+        // Extra and-separated arguments are collected greedily, so
+        // nest a variadic call in parentheses: add(total(1, 2), 3).
+        const fixed = info.arity - 1;
+        const args = [];
+        for (let k = 0; k < fixed; k++) {
+          if (k > 0) this.expectWord('and');
+          args.push(this.parseArg());
+        }
         const next = this.peek();
         const startsArg = next && (next.type === 'number' ||
           next.type === 'string' ||
           (next.type === 'op' && ['(', '-', '+'].includes(next.value)) ||
-          (next.type === 'word' && !['then', 'and', 'or'].includes(next.value)));
-        if (needed >= 2) {
-          this.err(`function "${word}" needs parentheses for its arguments, like ${word}(...)`);
-        }
-        const args = [];
-        if (needed === 1 || (info.variadic && needed === 0 && startsArg)) {
-          args.push(this.parseArg());
-          if (info.variadic && this.isWord('and')) {
-            const after = this.t[this.pos + 1];
-            if (after && (after.type === 'number' || after.type === 'string' ||
-                after.type === 'word' ||
-                (after.type === 'op' && ['(', '-', '+'].includes(after.value)))) {
-              this.err(`function "${word}" needs parentheses for several arguments, like ${word}(...)`);
-            }
+          (next.type === 'word' && !['then', 'and'].includes(next.value)));
+        if (fixed > 0 || startsArg) {
+          if (fixed === 0) args.push(this.parseArg());
+          while (this.isWord('and')) {
+            this.next();
+            if (args.length >= 64) throw new UpiError('too many arguments', this.line);
+            args.push(this.parseArg());
           }
-        } else if (needed > 0) {
-          this.err(`function "${word}" needs ${needed} argument(s)`);
         }
-        if (!info.variadic && args.length !== info.arity)
-          this.err(`function "${word}" needs ${info.arity} argument(s), got ${args.length}`);
-        if (info.variadic && args.length < needed)
-          this.err(`function "${word}" needs at least ${needed} argument(s), got ${args.length}`);
         return { kind: 'call', name: word, args, line: this.line };
       }
+      const arity = info ? info.arity : undefined;
+      if (arity !== undefined && arity > 0) {
+        const args = [this.parseArg()];
+        for (let k = 1; k < arity; k++) {
+          this.expectWord('and');
+          args.push(this.parseArg());
+        }
+        return { kind: 'call', name: word, args, line: this.line };
+      }
+      if (arity === 0) return { kind: 'call', name: word, args: [], line: this.line };
       return { kind: 'variable', name: word, line: this.line };
     }
   }
@@ -621,18 +598,16 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
       if ((m = text.match(/^let\s+([A-Za-z_]\w*)\s+be\s+(.+)$/)))
         return { kind: 'let', name: m[1], expr: exprFrom(m[2], line), line };
       if ((m = text.match(/^show\s+(.+)$/))) {
-        // Parse values separated by `then`. A variable named `then` is
-        // a value, so only a `then` that follows a complete expression
-        // is the separator (same rule as the native interpreter).
+        // split top-level "then" (strings are single tokens, so safe)
         const tokens = tokenize(m[1], line);
-        const parser = new ExprParser(tokens, line, functions);
-        const exprs = [parser.parseOr()];
-        while (parser.isWord('then')) {
-          parser.next();
-          exprs.push(parser.parseOr());
+        const parts = [[]]; let depth = 0;
+        for (const tok of tokens) {
+          if (tok.type === 'op' && tok.value === '(') depth++;
+          if (tok.type === 'op' && tok.value === ')') depth--;
+          if (depth === 0 && tok.type === 'word' && tok.value === 'then') parts.push([]);
+          else parts[parts.length - 1].push(tok);
         }
-        if (!parser.atEnd()) parser.err('unexpected extra words');
-        return { kind: 'show', exprs, line };
+        return { kind: 'show', exprs: parts.map(p => new ExprParser(p, line, functions).parse()), line };
       }
       if ((m = text.match(/^exit(?:\s+with\s+(.+))?$/)))
         return { kind: 'exit', expr: m[1] ? exprFrom(m[1], line) : null, line };
@@ -1737,460 +1712,6 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
 });
 </script>
 <!-- END INLINED UPI WASM LOADER -->
-<!-- BEGIN INLINED UPI WASM LOADER (generated from upi-wasm.js by build.js; do not edit) -->
-<script>
-/* Upi WebAssembly engine: the native C interpreter (../native/upi.c)
- * compiled to wasm32-wasi, so the playground runs the exact same
- * bytecode VM as the CLI instead of a second implementation.
- * Build it with ./build-wasm.sh (needs a WASI SDK); the GitHub Pages
- * workflow builds and ships upi.wasm next to index.html. When the
- * .wasm file is absent (single-file preview, file://) or the browser
- * cannot instantiate it (setjmp needs WebAssembly exception handling),
- * index.html falls back to the JS interpreter in upi.js.
- *
- * The WASI shim below is deliberately small: stdout/stderr capture,
- * stdin lines for `ask`, an in-memory file system reset per run
- * (same contract as the JS playground), clock, and randomness.
- * Sockets do not exist here: http get/post and serve website are
- * clear native-only errors from the C code itself. There is no step
- * safety cap in the WASM engine (native `while` has no cap either);
- * the JS fallback keeps its cap. */
-(function (root, factory) {
-  const api = factory();
-  if (typeof module !== 'undefined' && module.exports) module.exports = api;
-  else root.UpiWasm = api;
-})(typeof self !== 'undefined' ? self : this, function () {
-  'use strict';
-  const ERRNO_BADF = 8, ERRNO_NOENT = 44, ERRNO_ISDIR = 31;
-
-  async function load(source) {
-    let bytes = source;
-    if (typeof source === 'string') {
-      const response = await fetch(source);
-      if (!response.ok) throw new Error('cannot fetch ' + source);
-      bytes = await response.arrayBuffer();
-    }
-    const module = await WebAssembly.compile(bytes);
-    return { run: (src, options) => runOnce(module, src, options || {}) };
-  }
-
-  async function runOnce(module, source, options) {
-    let memory = null;
-    let stdout = '', stderr = '';
-    const stdin = new TextEncoder().encode(
-      (options.input || []).map(line => line + '\n').join(''));
-    let stdinPos = 0;
-    const files = new Map(); /* path -> Uint8Array, reset per run */
-    const fds = new Map();   /* fd -> {path, pos, append} */
-    let nextFd = 4; /* fd 3 is the preopened '.' directory */
-    const view = () => new DataView(memory.buffer);
-    const bytesAt = (ptr, len) => new Uint8Array(memory.buffer, ptr, len);
-    const writeU32 = (ptr, v) => view().setUint32(ptr, v, true);
-    const writeU64 = (ptr, v) => view().setBigUint64(ptr, BigInt(v), true);
-
-    function filestat(buf, size, filetype) {
-      bytesAt(buf, 64).fill(0);
-      view().setUint8(buf + 16, filetype);
-      writeU64(buf + 32, size);
-      return 0;
-    }
-    const wasi = {
-      environ_sizes_get: (countPtr, sizePtr) => {
-        writeU32(countPtr, 0); writeU32(sizePtr, 0); return 0;
-      },
-      environ_get: () => 0,
-      clock_time_get: (id, precision, resultPtr) => {
-        writeU64(resultPtr, BigInt(Date.now()) * 1000000n); return 0;
-      },
-      random_get: (buf, len) => {
-        const target = bytesAt(buf, len);
-        if (typeof crypto !== 'undefined' && crypto.getRandomValues)
-          crypto.getRandomValues(target);
-        else for (let i = 0; i < len; i++) target[i] = Math.random() * 256;
-        return 0;
-      },
-      proc_exit: (code) => { throw { upiExit: code }; },
-      sched_yield: () => 0,
-      fd_prestat_get: (fd, buf) => {
-        if (fd !== 3) return ERRNO_BADF;
-        view().setUint8(buf, 0); /* prestat type: directory */
-        writeU32(buf + 4, 1);    /* name length: '.' */
-        return 0;
-      },
-      fd_prestat_dir_name: (fd, pathPtr, pathLen) => {
-        if (fd !== 3) return ERRNO_BADF;
-        bytesAt(pathPtr, Math.min(pathLen, 1)).set([46]); /* '.' */
-        return 0;
-      },
-      fd_fdstat_get: (fd, buf) => {
-        bytesAt(buf, 24).fill(0);
-        const isFile = fds.has(fd);
-        view().setUint8(buf, fd === 3 ? 3 : isFile ? 4 : 2); /* regular file / character device */
-        if (isFile && fds.get(fd).append) view().setUint16(buf + 2, 1, true);
-        return (fd <= 3 || isFile) ? 0 : ERRNO_BADF;
-      },
-      fd_fdstat_set_flags: () => 0,
-      fd_filestat_get: (fd, buf) => {
-        if (fd <= 2) return filestat(buf, 0, 2);
-        const entry = fds.get(fd);
-        if (!entry) return ERRNO_BADF;
-        return filestat(buf, files.get(entry.path).length, 4);
-      },
-      fd_close: (fd) => { fds.delete(fd); return 0; },
-      fd_seek: (fd, offset, whence, newPosPtr) => {
-        const entry = fds.get(fd);
-        if (!entry) return ERRNO_BADF;
-        const size = files.get(entry.path).length;
-        let pos = whence === 0 ? Number(offset)
-          : whence === 1 ? entry.pos + Number(offset)
-          : size + Number(offset);
-        if (pos < 0) return 28; /* EINVAL */
-        entry.pos = pos;
-        writeU64(newPosPtr, pos);
-        return 0;
-      },
-      fd_read: (fd, iovs, iovsLen, resultPtr) => {
-        let total = 0;
-        for (let i = 0; i < iovsLen; i++) {
-          const ptr = view().getUint32(iovs + i * 8, true);
-          const len = view().getUint32(iovs + i * 8 + 4, true);
-          let chunk;
-          if (fd === 0) {
-            chunk = stdin.subarray(stdinPos, stdinPos + len);
-            stdinPos += chunk.length;
-          } else {
-            const entry = fds.get(fd);
-            if (!entry) return ERRNO_BADF;
-            const data = files.get(entry.path);
-            chunk = data.subarray(entry.pos, entry.pos + len);
-            entry.pos += chunk.length;
-          }
-          bytesAt(ptr, chunk.length).set(chunk);
-          total += chunk.length;
-          if (chunk.length < len) break;
-        }
-        writeU32(resultPtr, total);
-        return 0;
-      },
-      fd_write: (fd, iovs, iovsLen, resultPtr) => {
-        let total = 0;
-        for (let i = 0; i < iovsLen; i++) {
-          const ptr = view().getUint32(iovs + i * 8, true);
-          const len = view().getUint32(iovs + i * 8 + 4, true);
-          const chunk = bytesAt(ptr, len).slice();
-          if (fd === 1) stdout += new TextDecoder().decode(chunk);
-          else if (fd === 2) stderr += new TextDecoder().decode(chunk);
-          else {
-            const entry = fds.get(fd);
-            if (!entry) return ERRNO_BADF;
-            let data = files.get(entry.path);
-            const end = entry.pos + chunk.length;
-            if (end > data.length) {
-              const grown = new Uint8Array(end);
-              grown.set(data);
-              data = grown;
-              files.set(entry.path, data);
-            }
-            data.set(chunk, entry.pos);
-            entry.pos = end;
-          }
-          total += len;
-        }
-        writeU32(resultPtr, total);
-        return 0;
-      },
-      path_open: (dirfd, dirflags, pathPtr, pathLen, oflags,
-                  rightsBase, rightsInh, fdflags, openedFdPtr) => {
-        let path = new TextDecoder().decode(bytesAt(pathPtr, pathLen));
-        path = path.replace(/^\.\//, '');
-        const CREAT = 1, DIRECTORY = 2, TRUNC = 8;
-        if (oflags & DIRECTORY) return ERRNO_ISDIR;
-        if (!files.has(path)) {
-          if (!(oflags & CREAT)) return ERRNO_NOENT;
-          files.set(path, new Uint8Array(0));
-        }
-        if (oflags & TRUNC) files.set(path, new Uint8Array(0));
-        const append = (fdflags & 1) !== 0;
-        const fd = nextFd++;
-        fds.set(fd, { path, pos: append ? files.get(path).length : 0, append });
-        writeU32(openedFdPtr, fd);
-        return 0;
-      },
-      path_filestat_get: (fd, flags, pathPtr, pathLen, buf) => {
-        let path = new TextDecoder().decode(bytesAt(pathPtr, pathLen));
-        path = path.replace(/^\.\//, '');
-        if (!files.has(path)) return ERRNO_NOENT;
-        return filestat(buf, files.get(path).length, 4);
-      },
-      path_readlink: () => ERRNO_NOENT,
-      poll_oneoff: (inPtr, outPtr, nsubscriptions, resultPtr) => {
-        writeU32(resultPtr, 0);
-        return 0;
-      },
-    };
-    /* Any other WASI import the libc asks for gets a clear errno
-     * instead of failing instantiation. */
-    const imports = {};
-    for (const imp of WebAssembly.Module.imports(module)) {
-      if (imp.module !== 'wasi_snapshot_preview1') continue;
-      imports[imp.name] = wasi[imp.name] || (() => ERRNO_BADF);
-    }
-    const instance = await WebAssembly.instantiate(module, {
-      wasi_snapshot_preview1: imports,
-    });
-    memory = instance.exports.memory;
-    if (instance.exports._initialize) instance.exports._initialize();
-    const encoded = new TextEncoder().encode(source);
-    const ptr = instance.exports.malloc(encoded.length + 1);
-    bytesAt(ptr, encoded.length).set(encoded);
-    view().setUint8(ptr + encoded.length, 0);
-    let status;
-    try {
-      status = instance.exports.upi_run_source(ptr, 0, 0);
-    } catch (e) {
-      if (e && typeof e.upiExit === 'number') status = e.upiExit;
-      else throw e;
-    }
-    if (status !== 0 && stderr) {
-      const message = stderr.trim().replace(/^error /, '');
-      const err = new Error(message);
-      err.output = stdout;
-      err.exitCode = status;
-      throw err;
-    }
-    return { output: stdout, exitCode: status };
-  }
-  return { load };
-});
-</script>
-<!-- END INLINED UPI WASM LOADER -->
-<!-- BEGIN INLINED UPI WASM LOADER (generated from upi-wasm.js by build.js; do not edit) -->
-<script>
-/* Upi WebAssembly engine: the native C interpreter (../native/upi.c)
- * compiled to wasm32-wasi, so the playground runs the exact same
- * bytecode VM as the CLI instead of a second implementation.
- * Build it with ./build-wasm.sh (needs a WASI SDK); the GitHub Pages
- * workflow builds and ships upi.wasm next to index.html. When the
- * .wasm file is absent (single-file preview, file://) or the browser
- * cannot instantiate it (setjmp needs WebAssembly exception handling),
- * index.html falls back to the JS interpreter in upi.js.
- *
- * The WASI shim below is deliberately small: stdout/stderr capture,
- * stdin lines for `ask`, an in-memory file system reset per run
- * (same contract as the JS playground), clock, and randomness.
- * Sockets do not exist here: http get/post and serve website are
- * clear native-only errors from the C code itself. There is no step
- * safety cap in the WASM engine (native `while` has no cap either);
- * the JS fallback keeps its cap. */
-(function (root, factory) {
-  const api = factory();
-  if (typeof module !== 'undefined' && module.exports) module.exports = api;
-  else root.UpiWasm = api;
-})(typeof self !== 'undefined' ? self : this, function () {
-  'use strict';
-  const ERRNO_BADF = 8, ERRNO_NOENT = 44, ERRNO_ISDIR = 31;
-
-  async function load(source) {
-    let bytes = source;
-    if (typeof source === 'string') {
-      const response = await fetch(source);
-      if (!response.ok) throw new Error('cannot fetch ' + source);
-      bytes = await response.arrayBuffer();
-    }
-    const module = await WebAssembly.compile(bytes);
-    return { run: (src, options) => runOnce(module, src, options || {}) };
-  }
-
-  async function runOnce(module, source, options) {
-    let memory = null;
-    let stdout = '', stderr = '';
-    const stdin = new TextEncoder().encode(
-      (options.input || []).map(line => line + '\n').join(''));
-    let stdinPos = 0;
-    const files = new Map(); /* path -> Uint8Array, reset per run */
-    const fds = new Map();   /* fd -> {path, pos, append} */
-    let nextFd = 4; /* fd 3 is the preopened '.' directory */
-    const view = () => new DataView(memory.buffer);
-    const bytesAt = (ptr, len) => new Uint8Array(memory.buffer, ptr, len);
-    const writeU32 = (ptr, v) => view().setUint32(ptr, v, true);
-    const writeU64 = (ptr, v) => view().setBigUint64(ptr, BigInt(v), true);
-
-    function filestat(buf, size, filetype) {
-      bytesAt(buf, 64).fill(0);
-      view().setUint8(buf + 16, filetype);
-      writeU64(buf + 32, size);
-      return 0;
-    }
-    const wasi = {
-      environ_sizes_get: (countPtr, sizePtr) => {
-        writeU32(countPtr, 0); writeU32(sizePtr, 0); return 0;
-      },
-      environ_get: () => 0,
-      clock_time_get: (id, precision, resultPtr) => {
-        writeU64(resultPtr, BigInt(Date.now()) * 1000000n); return 0;
-      },
-      random_get: (buf, len) => {
-        const target = bytesAt(buf, len);
-        if (typeof crypto !== 'undefined' && crypto.getRandomValues)
-          crypto.getRandomValues(target);
-        else for (let i = 0; i < len; i++) target[i] = Math.random() * 256;
-        return 0;
-      },
-      proc_exit: (code) => { throw { upiExit: code }; },
-      sched_yield: () => 0,
-      fd_prestat_get: (fd, buf) => {
-        if (fd !== 3) return ERRNO_BADF;
-        view().setUint8(buf, 0); /* prestat type: directory */
-        writeU32(buf + 4, 1);    /* name length: '.' */
-        return 0;
-      },
-      fd_prestat_dir_name: (fd, pathPtr, pathLen) => {
-        if (fd !== 3) return ERRNO_BADF;
-        bytesAt(pathPtr, Math.min(pathLen, 1)).set([46]); /* '.' */
-        return 0;
-      },
-      fd_fdstat_get: (fd, buf) => {
-        bytesAt(buf, 24).fill(0);
-        const isFile = fds.has(fd);
-        view().setUint8(buf, fd === 3 ? 3 : isFile ? 4 : 2); /* regular file / character device */
-        if (isFile && fds.get(fd).append) view().setUint16(buf + 2, 1, true);
-        return (fd <= 3 || isFile) ? 0 : ERRNO_BADF;
-      },
-      fd_fdstat_set_flags: () => 0,
-      fd_filestat_get: (fd, buf) => {
-        if (fd <= 2) return filestat(buf, 0, 2);
-        const entry = fds.get(fd);
-        if (!entry) return ERRNO_BADF;
-        return filestat(buf, files.get(entry.path).length, 4);
-      },
-      fd_close: (fd) => { fds.delete(fd); return 0; },
-      fd_seek: (fd, offset, whence, newPosPtr) => {
-        const entry = fds.get(fd);
-        if (!entry) return ERRNO_BADF;
-        const size = files.get(entry.path).length;
-        let pos = whence === 0 ? Number(offset)
-          : whence === 1 ? entry.pos + Number(offset)
-          : size + Number(offset);
-        if (pos < 0) return 28; /* EINVAL */
-        entry.pos = pos;
-        writeU64(newPosPtr, pos);
-        return 0;
-      },
-      fd_read: (fd, iovs, iovsLen, resultPtr) => {
-        let total = 0;
-        for (let i = 0; i < iovsLen; i++) {
-          const ptr = view().getUint32(iovs + i * 8, true);
-          const len = view().getUint32(iovs + i * 8 + 4, true);
-          let chunk;
-          if (fd === 0) {
-            chunk = stdin.subarray(stdinPos, stdinPos + len);
-            stdinPos += chunk.length;
-          } else {
-            const entry = fds.get(fd);
-            if (!entry) return ERRNO_BADF;
-            const data = files.get(entry.path);
-            chunk = data.subarray(entry.pos, entry.pos + len);
-            entry.pos += chunk.length;
-          }
-          bytesAt(ptr, chunk.length).set(chunk);
-          total += chunk.length;
-          if (chunk.length < len) break;
-        }
-        writeU32(resultPtr, total);
-        return 0;
-      },
-      fd_write: (fd, iovs, iovsLen, resultPtr) => {
-        let total = 0;
-        for (let i = 0; i < iovsLen; i++) {
-          const ptr = view().getUint32(iovs + i * 8, true);
-          const len = view().getUint32(iovs + i * 8 + 4, true);
-          const chunk = bytesAt(ptr, len).slice();
-          if (fd === 1) stdout += new TextDecoder().decode(chunk);
-          else if (fd === 2) stderr += new TextDecoder().decode(chunk);
-          else {
-            const entry = fds.get(fd);
-            if (!entry) return ERRNO_BADF;
-            let data = files.get(entry.path);
-            const end = entry.pos + chunk.length;
-            if (end > data.length) {
-              const grown = new Uint8Array(end);
-              grown.set(data);
-              data = grown;
-              files.set(entry.path, data);
-            }
-            data.set(chunk, entry.pos);
-            entry.pos = end;
-          }
-          total += len;
-        }
-        writeU32(resultPtr, total);
-        return 0;
-      },
-      path_open: (dirfd, dirflags, pathPtr, pathLen, oflags,
-                  rightsBase, rightsInh, fdflags, openedFdPtr) => {
-        let path = new TextDecoder().decode(bytesAt(pathPtr, pathLen));
-        path = path.replace(/^\.\//, '');
-        const CREAT = 1, DIRECTORY = 2, TRUNC = 8;
-        if (oflags & DIRECTORY) return ERRNO_ISDIR;
-        if (!files.has(path)) {
-          if (!(oflags & CREAT)) return ERRNO_NOENT;
-          files.set(path, new Uint8Array(0));
-        }
-        if (oflags & TRUNC) files.set(path, new Uint8Array(0));
-        const append = (fdflags & 1) !== 0;
-        const fd = nextFd++;
-        fds.set(fd, { path, pos: append ? files.get(path).length : 0, append });
-        writeU32(openedFdPtr, fd);
-        return 0;
-      },
-      path_filestat_get: (fd, flags, pathPtr, pathLen, buf) => {
-        let path = new TextDecoder().decode(bytesAt(pathPtr, pathLen));
-        path = path.replace(/^\.\//, '');
-        if (!files.has(path)) return ERRNO_NOENT;
-        return filestat(buf, files.get(path).length, 4);
-      },
-      path_readlink: () => ERRNO_NOENT,
-      poll_oneoff: (inPtr, outPtr, nsubscriptions, resultPtr) => {
-        writeU32(resultPtr, 0);
-        return 0;
-      },
-    };
-    /* Any other WASI import the libc asks for gets a clear errno
-     * instead of failing instantiation. */
-    const imports = {};
-    for (const imp of WebAssembly.Module.imports(module)) {
-      if (imp.module !== 'wasi_snapshot_preview1') continue;
-      imports[imp.name] = wasi[imp.name] || (() => ERRNO_BADF);
-    }
-    const instance = await WebAssembly.instantiate(module, {
-      wasi_snapshot_preview1: imports,
-    });
-    memory = instance.exports.memory;
-    if (instance.exports._initialize) instance.exports._initialize();
-    const encoded = new TextEncoder().encode(source);
-    const ptr = instance.exports.malloc(encoded.length + 1);
-    bytesAt(ptr, encoded.length).set(encoded);
-    view().setUint8(ptr + encoded.length, 0);
-    let status;
-    try {
-      status = instance.exports.upi_run_source(ptr, 0, 0);
-    } catch (e) {
-      if (e && typeof e.upiExit === 'number') status = e.upiExit;
-      else throw e;
-    }
-    if (status !== 0 && stderr) {
-      const message = stderr.trim().replace(/^error /, '');
-      const err = new Error(message);
-      err.output = stdout;
-      err.exitCode = status;
-      throw err;
-    }
-    return { output: stdout, exitCode: status };
-  }
-  return { load };
-});
-</script>
-<!-- END INLINED UPI WASM LOADER -->
 <script>
 'use strict';
 const EXAMPLES = {
@@ -2200,7 +1721,7 @@ show "Hello" then name
 to add a and b:
     give a + b
 
-show add(2, 3)
+show add 2 and 3
 
 when 5 > 3:
     show "five wins"

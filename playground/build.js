@@ -20,7 +20,10 @@ const block =
   '<!-- END INLINED UPI WASM LOADER -->';
 const htmlPath = path.join(dir, 'index.html');
 let html = fs.readFileSync(htmlPath, 'utf8');
-const marked = /<!-- BEGIN INLINED UPI INTERPRETER[\s\S]*?<!-- END INLINED UPI (?:INTERPRETER|WASM LOADER) -->/;
+/* Consume the interpreter block plus every following wasm-loader
+   block (older regens could duplicate the loader); stopping at the
+   first END marker would leave a stale loader copy behind. */
+const marked = /<!-- BEGIN INLINED UPI INTERPRETER[\s\S]*?<!-- END INLINED UPI INTERPRETER -->(?:\s*<!-- BEGIN INLINED UPI WASM LOADER[\s\S]*?<!-- END INLINED UPI WASM LOADER -->)*/;
 if (marked.test(html)) html = html.replace(marked, block);
 else if (html.includes('<script src="upi.js"></script>'))
   html = html.replace('<script src="upi.js"></script>', block);
