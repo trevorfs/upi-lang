@@ -1,0 +1,9 @@
+let secret be 7
+let guess be 0
+while guess != secret:
+    ask guess
+    when guess < secret:
+        show "too small"
+    when guess > secret:
+        show "too big"
+show "correct"

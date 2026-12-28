@@ -1,0 +1,6 @@
+let n be 0
+let acc be 0
+while n < 2000000:
+    let acc be acc + n * 3 - n / 2
+    let n be n + 1
+show acc

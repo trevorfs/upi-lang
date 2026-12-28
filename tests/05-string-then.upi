@@ -1,0 +1,4 @@
+show "roti then selai"
+show "Hello" then "lopan"
+let dish be "nasi then ayam"
+show dish

@@ -1,0 +1,6 @@
+# HTTPS needs a TLS build (plain `make`) and network access.
+# The server certificate is always verified; there is no insecure mode.
+# Run: ./native/upi examples/https.upi
+let reply be http get "https://api.github.com/zen"
+show field "status" of reply then field "ok" of reply
+show field "body" of reply

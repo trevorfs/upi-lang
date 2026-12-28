@@ -1,0 +1,7 @@
+# First install the greet package from this repo, from this folder:
+#   ../../native/upi install ../../packages/greet
+# then run: ../../native/upi main.upi
+use "greet"
+
+show greet "lopan"
+show shout "lopan"

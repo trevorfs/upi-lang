@@ -1,0 +1,2 @@
+let x be record with a 1
+show field "b" of x

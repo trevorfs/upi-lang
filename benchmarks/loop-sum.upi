@@ -1,0 +1,6 @@
+let n be 0
+let total be 0
+while n < 5000000:
+    let total be total + n
+    let n be n + 1
+show total

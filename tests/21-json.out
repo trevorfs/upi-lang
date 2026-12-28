@@ -1,0 +1,19 @@
+{"name": "lopan", "age": 30, "tags": ["a", "b"], "admin": 1, "note": nothing}
+lopan 30
+b
+1 nothing
+["name", "age", "tags", "admin", "note"] 5
+1 0
+{"name":"lopan","age":31,"tags":["a","b"],"admin":1,"city":"Medan"}
+{"name": "upi", "version": 4} {"name":"upi","version":4}
+[1,"two",null,1]
+[1, 2.5, -3]
+{} 0
+Medan
+31 99
+changed lopan
+name
+version
+1
+1
+nothing is false

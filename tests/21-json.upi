@@ -1,0 +1,33 @@
+let user be parse json "{\"name\": \"lopan\", \"age\": 30, \"tags\": [\"a\", \"b\"], \"admin\": true, \"note\": null}"
+show user
+show field "name" of user then field "age" of user
+show item 2 of field "tags" of user
+show field "admin" of user then field "note" of user
+show fields of user then length of user
+show user contains "age" then user contains "city"
+set field "age" of user to 31
+set field "city" of user to "Medan"
+remove field "note" from user
+show json of user
+let made be record with name "upi" and version 4
+show made then json of made
+show json of list of 1 and "two" and nothing and true
+show parse json "[1, 2.5, -3]"
+show empty record then length of empty record
+let nested be parse json "{\"address\": {\"city\": \"Medan\"}}"
+show field "city" of field "address" of nested
+let copy be user
+set field "age" of copy to 99
+show field "age" of user then field "age" of copy
+to rename person:
+    set field "name" of person to "changed"
+    give field "name" of person
+show rename user then field "name" of user
+for each key in made:
+    show key
+show record with a 1 and b 2 == record with b 2 and a 1
+show nothing == parse json "null"
+when nothing:
+    show "bad"
+otherwise:
+    show "nothing is false"

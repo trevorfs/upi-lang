@@ -1,0 +1,1107 @@
+# The Upi compiler, written in Upi (self-hosting stage 1-3).
+#
+#   upi selfhost/compiler.upi program.upi program.c
+#   gcc -O2 -o program program.c -lm
+#   ./program
+#
+# It lexes, parses, and generates C for a subset of Upi: numbers,
+# text, variables and globals, show, when/otherwise, while, repeat,
+# functions with give, ask, exit, arithmetic, comparisons, contains /
+# starts with / ends with, length/uppercase/lowercase/trim/first/
+# last/item of text. Anything else is a clear error with a line
+# number, never silently wrong code. See selfhost/README.md for the
+# stages still to come (lists, records, JSON, dates, HTTP, packages,
+# variadic functions, then compiling this compiler with itself).
+
+global src_lines be empty list
+global lpos be 1
+global funcs be empty record
+global global_vars be empty list
+global main_chunks be empty list
+global func_chunks be empty list
+global in_function be 0
+global etoks be empty list
+global epos be 1
+global eline be 0
+global shared_vars be empty list
+global loop_counter be 0
+global uses_http be 0
+global used_files be empty list
+global main_buf be ""
+global current_locals be empty list
+global top_vars be empty list
+global func_buf be ""
+
+to fail message:
+    show "error line" then eline then ":" then message
+    exit with 1
+
+to emit code:
+    when in_function == 1:
+        when func_buf != "" and length of func_buf + length of code > 900:
+            add func_buf to func_chunks
+            let func_buf be ""
+        let func_buf be func_buf + code
+    otherwise:
+        when main_buf != "" and length of main_buf + length of code > 900:
+            add main_buf to main_chunks
+            let main_buf be ""
+        let main_buf be main_buf + code
+
+to flush_chunks:
+    when func_buf != "":
+        add func_buf to func_chunks
+        let func_buf be ""
+    when main_buf != "":
+        add main_buf to main_chunks
+        let main_buf be ""
+
+to emit_assign name and code:
+    emit "upi_" + name + "=" + code + ";\n"
+    when in_function == 1 and current_locals contains name:
+        emit "upi__set_" + name + "=1;frame_set(\"" + name + "\",upi_" + name + ");\n"
+    otherwise:
+        when in_function == 0 or shared_vars contains name or top_vars contains name:
+            emit "global_set(\"" + name + "\",upi_" + name + ");\n"
+
+to activate_local name:
+    when in_function == 1 and shared_vars contains name == 0 and current_locals contains name == 0:
+        add name to current_locals
+
+to is_digit ch:
+    give ch >= "0" and ch <= "9"
+
+to is_alpha ch:
+    give (ch >= "a" and ch <= "z") or (ch >= "A" and ch <= "Z") or ch == "_"
+
+to char_at text and i:
+    when i < 1 or i > length of text:
+        give ""
+    give item i of text
+
+to lex text:
+    let toks be empty list
+    let i be 1
+    let n be length of text
+    while i <= n:
+        let ch be item i of text
+        when ch == " " or ch == "\t":
+            let i be i + 1
+        otherwise:
+            when ch == "#":
+                let i be n + 1
+            otherwise:
+                when ch == "\"":
+                    let value be ""
+                    let i be i + 1
+                    let closed be 0
+                    while i <= n and closed == 0:
+                        let c be item i of text
+                        when c == "\"":
+                            let closed be 1
+                            let i be i + 1
+                        otherwise:
+                            when c == "\\" and i < n:
+                                let esc be item i + 1 of text
+                                when esc == "n":
+                                    let value be value + "\n"
+                                otherwise:
+                                    when esc == "t":
+                                        let value be value + "\t"
+                                    otherwise:
+                                        let value be value + esc
+                                let i be i + 2
+                            otherwise:
+                                let value be value + c
+                                let i be i + 1
+                    when closed == 0:
+                        fail "string is not closed"
+                    add list of "str" and value to toks
+                otherwise:
+                    when is_digit ch:
+                        let value be ""
+                        while is_digit char_at text and i or char_at text and i == ".":
+                            let value be value + item i of text
+                            let i be i + 1
+                        add list of "num" and value to toks
+                    otherwise:
+                        when is_alpha ch:
+                            let value be ""
+                            while is_alpha char_at text and i or is_digit char_at text and i:
+                                let value be value + item i of text
+                                let i be i + 1
+                            add list of "word" and value to toks
+                        otherwise:
+                            let two be ""
+                            when i < n:
+                                let two be ch + item i + 1 of text
+                            when two == "==" or two == "!=" or two == ">=" or two == "<=":
+                                add list of "op" and two to toks
+                                let i be i + 2
+                            otherwise:
+                                add list of "op" and ch to toks
+                                let i be i + 1
+    give toks
+
+to peek_kind:
+    when epos > length of etoks:
+        give "end"
+    give item 1 of item epos of etoks
+
+to peek_text:
+    when epos > length of etoks:
+        give ""
+    give item 2 of item epos of etoks
+
+to peek2_text:
+    when epos + 1 > length of etoks:
+        give ""
+    give item 2 of item epos + 1 of etoks
+
+to peek2_kind:
+    when epos + 1 > length of etoks:
+        give "end"
+    give item 1 of item epos + 1 of etoks
+
+to peek_is_word word:
+    give peek_kind == "word" and peek_text == word
+
+to peek_is_op op:
+    give peek_kind == "op" and peek_text == op
+
+to peek2_is_word word:
+    give peek2_kind == "word" and peek2_text == word
+
+to next_tok:
+    let tok be item epos of etoks
+    let epos be epos + 1
+    give tok
+
+to expect_word word:
+    when peek_is_word word == 0:
+        fail "expected " + word
+    let ignored be next_tok
+
+to expect_op op:
+    when peek_is_op op == 0:
+        fail "expected " + op
+    let ignored be next_tok
+
+to escape_c text:
+    let out be ""
+    let i be 1
+    while i <= length of text:
+        let ch be item i of text
+        when ch == "\"":
+            let out be out + "\\\""
+        otherwise:
+            when ch == "\\":
+                let out be out + "\\\\"
+            otherwise:
+                when ch == "\n":
+                    let out be out + "\\n"
+                otherwise:
+                    when ch == "\t":
+                        let out be out + "\\t"
+                    otherwise:
+                        let out be out + ch
+        let i be i + 1
+    give out
+
+to parse_expr:
+    let left be parse_comparison
+    while peek_is_word "and" or peek_is_word "or":
+        let op be item 2 of next_tok
+        let right be parse_comparison
+        when op == "and":
+            let left be "andv(" + left + "," + right + ")"
+        otherwise:
+            let left be "orv(" + left + "," + right + ")"
+    give left
+
+to parse_comparison:
+    let left be parse_additive
+    let done be 0
+    while done == 0:
+        let op be peek_text
+        let op_kind be peek_kind
+        when op_kind == "op" and (op == "==" or op == "!=" or op == ">" or op == "<" or op == ">=" or op == "<="):
+            let ignored be next_tok
+            let right be parse_additive
+            when op == "==":
+                let left be "eq(" + left + "," + right + ")"
+            otherwise:
+                when op == "!=":
+                    let left be "ne(" + left + "," + right + ")"
+                otherwise:
+                    when op == ">":
+                        let left be "gt(" + left + "," + right + ")"
+                    otherwise:
+                        when op == "<":
+                            let left be "lt(" + left + "," + right + ")"
+                        otherwise:
+                            when op == ">=":
+                                let left be "ge(" + left + "," + right + ")"
+                            otherwise:
+                                let left be "le(" + left + "," + right + ")"
+        otherwise:
+            when op_kind == "word" and op == "contains":
+                let ignored be next_tok
+                let right be parse_additive
+                let left be "contains(" + left + "," + right + ")"
+            otherwise:
+                when op_kind == "word" and (op == "starts" or op == "ends"):
+                    let ignored be next_tok
+                    expect_word "with"
+                    let right be parse_additive
+                    when op == "starts":
+                        let left be "starts(" + left + "," + right + ")"
+                    otherwise:
+                        let left be "ends(" + left + "," + right + ")"
+                otherwise:
+                    let done be 1
+    give left
+
+to parse_additive:
+    let left be parse_multiplicative
+    while peek_is_op "+" or peek_is_op "-":
+        let op be item 2 of next_tok
+        let right be parse_multiplicative
+        when op == "+":
+            let left be "add(" + left + "," + right + ")"
+        otherwise:
+            let left be "sub(" + left + "," + right + ")"
+    give left
+
+to parse_multiplicative:
+    let left be parse_unary
+    while peek_is_op "*" or peek_is_op "/" or peek_is_op "%":
+        let op be item 2 of next_tok
+        let right be parse_unary
+        when op == "*":
+            let left be "mul(" + left + "," + right + ")"
+        otherwise:
+            when op == "/":
+                let left be "divv(" + left + "," + right + ")"
+            otherwise:
+                let left be "modv(" + left + "," + right + ")"
+    give left
+
+to parse_unary:
+    when peek_is_op "-":
+        let ignored be next_tok
+        give "neg(" + parse_unary + ")"
+    when peek_is_op "+":
+        let ignored be next_tok
+        give parse_unary
+    when peek_is_word "not":
+        let ignored be next_tok
+        give "notv(" + parse_unary + ")"
+    give parse_primary
+
+to can_start_arg:
+    let kind be peek_kind
+    let text be peek_text
+    when kind == "num" or kind == "str":
+        give 1
+    when kind == "op" and (text == "(" or text == "-"):
+        give 1
+    when kind != "word":
+        give 0
+    when text == "then" or text == "and" or text == "or" or text == "times" or text == "to" or text == "with" or text == "by" or text == "in" or text == "from" or text == "exists":
+        give 0
+    give 1
+
+to parse_primary:
+    let kind be peek_kind
+    let text be peek_text
+    when kind == "num":
+        let ignored be next_tok
+        let unit be peek_text
+        when unit == "second" or unit == "seconds" or unit == "minute" or unit == "minutes" or unit == "hour" or unit == "hours" or unit == "day" or unit == "days" or unit == "week" or unit == "weeks":
+            let ignored be next_tok
+            let mult be 1
+            when unit == "minute" or unit == "minutes":
+                let mult be 60
+            when unit == "hour" or unit == "hours":
+                let mult be 3600
+            when unit == "day" or unit == "days":
+                let mult be 86400
+            when unit == "week" or unit == "weeks":
+                let mult be 604800
+            give "num(" + text + "*" + mult + ")"
+        give "num(" + text + ")"
+    when kind == "str":
+        let ignored be next_tok
+        let escaped be escape_c text
+        give "str(\"" + escaped + "\")"
+    when text == "(":
+        let ignored be next_tok
+        let inner be parse_expr
+        expect_op ")"
+        give inner
+    when kind != "word":
+        fail "expected a value"
+    when text == "true":
+        let ignored be next_tok
+        give "num(1)"
+    when text == "false":
+        let ignored be next_tok
+        give "num(0)"
+    when text == "nothing":
+        let ignored be next_tok
+        give "nothingv()"
+    when text == "arguments":
+        let ignored be next_tok
+        give "upi_arguments"
+    when text == "now":
+        let ignored be next_tok
+        give "nowv()"
+    when text == "today":
+        let ignored be next_tok
+        give "todayv()"
+    when text == "empty":
+        let ignored be next_tok
+        when peek_is_word "list":
+            let ignored be next_tok
+            give "listv(0,NULL)"
+        when peek_is_word "record":
+            let ignored be next_tok
+            give "recordv(0,NULL)"
+        fail "expected list or record after empty"
+    when text == "list":
+        let ignored be next_tok
+        expect_word "of"
+        let items be parse_additive
+        let count be 1
+        while peek_is_word "and":
+            let ignored be next_tok
+            let items be items + "," + parse_additive
+            let count be count + 1
+        give "listv(" + count + ",(Value[]){" + items + "})"
+    when text == "record":
+        let ignored be next_tok
+        expect_word "with"
+        let pairs be ""
+        let count be 0
+        let done be 0
+        while done == 0:
+            let key_kind be peek_kind
+            let key be item 2 of next_tok
+            when key_kind == "str":
+                let key be escape_c key
+            when count > 0:
+                let pairs be pairs + ","
+            let pairs be pairs + "str(\"" + key + "\")," + parse_additive
+            let count be count + 1
+            when peek_is_word "and":
+                let ignored be next_tok
+            otherwise:
+                let done be 1
+        give "recordv(" + count + ",(Value[]){" + pairs + "})"
+    when text == "parse":
+        let ignored be next_tok
+        expect_word "json"
+        give "parse_json(" + parse_unary + ")"
+    when text == "json":
+        let ignored be next_tok
+        expect_word "of"
+        give "json_of(" + parse_unary + ")"
+    when text == "field":
+        let ignored be next_tok
+        let name be parse_additive
+        expect_word "of"
+        give "fieldv(" + name + "," + parse_unary + ")"
+    when text == "fields":
+        let ignored be next_tok
+        expect_word "of"
+        give "fieldsv(" + parse_unary + ")"
+    when text == "split":
+        let ignored be next_tok
+        let inner be parse_additive
+        expect_word "by"
+        give "splitv(" + inner + "," + parse_unary + ")"
+    when text == "join":
+        let ignored be next_tok
+        let inner be parse_additive
+        expect_word "with"
+        give "joinv(" + inner + "," + parse_unary + ")"
+    when text == "replace":
+        let ignored be next_tok
+        let old be parse_additive
+        expect_word "with"
+        let new be parse_additive
+        expect_word "in"
+        give "replacev(" + old + "," + new + "," + parse_unary + ")"
+    when text == "read":
+        let ignored be next_tok
+        when peek_is_word "lines":
+            let ignored be next_tok
+            expect_word "from"
+            expect_word "file"
+            give "read_linesv(" + parse_unary + ")"
+        expect_word "file"
+        give "read_filev(" + parse_unary + ")"
+    when text == "file":
+        let ignored be next_tok
+        let path be parse_additive
+        expect_word "exists"
+        give "file_existsv(" + path + ")"
+    when text == "http":
+        let ignored be next_tok
+        let uses_http be 1
+        let method be item 2 of next_tok
+        when method != "get" and method != "post":
+            fail "expected http get or http post"
+        let is_json be 0
+        when method == "post" and peek_is_word "json":
+            let ignored be next_tok
+            let is_json be 1
+        let url be parse_unary
+        let body be "nothingv()"
+        let has_body be 0
+        let hdrs be "nothingv()"
+        when method == "post":
+            expect_word "with"
+            let body be parse_additive
+            let has_body be 1
+            when peek_is_word "and" and peek2_is_word "headers":
+                let ignored be next_tok
+                let ignored be next_tok
+                let hdrs be parse_unary
+        otherwise:
+            when peek_is_word "with" and peek2_is_word "headers":
+                let ignored be next_tok
+                let ignored be next_tok
+                let hdrs be parse_unary
+        when method == "get":
+            give "httpv(\"GET\"," + url + "," + body + "," + has_body + "," + is_json + "," + hdrs + ")"
+        give "httpv(\"POST\"," + url + "," + body + "," + has_body + "," + is_json + "," + hdrs + ")"
+    when text == "date" and peek2_is_word "of":
+        let ignored be next_tok
+        let ignored be next_tok
+        give "date_ofv(" + parse_unary + ")"
+    when text == "time" and peek2_is_word "of":
+        let ignored be next_tok
+        let ignored be next_tok
+        give "time_ofv(" + parse_unary + ")"
+    when text == "date" and (peek2_kind == "str" or peek2_text == "("):
+        let ignored be next_tok
+        give "datev(" + parse_unary + ")"
+    when text == "moment" and peek2_is_word "at":
+        let ignored be next_tok
+        let ignored be next_tok
+        expect_word "timestamp"
+        give "moment_atv(" + parse_unary + ")"
+    when text == "moment" and (peek2_kind == "str" or peek2_text == "("):
+        let ignored be next_tok
+        give "momentv(" + parse_unary + ")"
+    when text == "weekday" and peek2_is_word "of":
+        let ignored be next_tok
+        let ignored be next_tok
+        give "weekdayv(" + parse_unary + ")"
+    when text == "month" and peek2_is_word "name":
+        let ignored be next_tok
+        let ignored be next_tok
+        expect_word "of"
+        give "month_namev(" + parse_unary + ")"
+    when (text == "year" or text == "month" or text == "day" or text == "hour" or text == "minute" or text == "second" or text == "timestamp") and peek2_is_word "of":
+        let ignored be next_tok
+        let ignored be next_tok
+        let inner be parse_unary
+        when text == "year":
+            give "yearv(" + inner + ")"
+        when text == "month":
+            give "monthv(" + inner + ")"
+        when text == "day":
+            give "dayv(" + inner + ")"
+        when text == "hour":
+            give "hourv(" + inner + ")"
+        when text == "minute":
+            give "minutev(" + inner + ")"
+        when text == "second":
+            give "secondv(" + inner + ")"
+        give "timestampv(" + inner + ")"
+    when (text == "days" or text == "hours" or text == "minutes" or text == "seconds") and peek2_is_word "between":
+        let ignored be next_tok
+        let ignored be next_tok
+        let startv be parse_additive
+        expect_word "and"
+        let endv be parse_additive
+        let unit be 1
+        when text == "minutes":
+            let unit be 60
+        when text == "hours":
+            let unit be 3600
+        when text == "days":
+            let unit be 86400
+        give "betweenv(" + startv + "," + endv + "," + unit + ")"
+    when text == "length" or text == "uppercase" or text == "lowercase" or text == "trim" or text == "first" or text == "last":
+        let ignored be next_tok
+        when peek_is_word "of":
+            let ignored be next_tok
+        let inner be parse_unary
+        when text == "length":
+            give "lengthv(" + inner + ")"
+        when text == "uppercase":
+            give "upper(" + inner + ")"
+        when text == "lowercase":
+            give "lower(" + inner + ")"
+        when text == "trim":
+            give "trimv(" + inner + ")"
+        when text == "first":
+            give "firstv(" + inner + ")"
+        give "lastv(" + inner + ")"
+    when text == "item":
+        let ignored be next_tok
+        let index be parse_additive
+        expect_word "of"
+        let inner be parse_unary
+        give "itemv(" + inner + "," + index + ")"
+    when funcs contains text:
+        let ignored be next_tok
+        let encoded be field text of funcs
+        let fixed be encoded % 100
+        let is_many be 0
+        when encoded >= 100:
+            let is_many be 1
+        let args be empty list
+        when peek_is_op "(":
+            let ignored be next_tok
+            when peek_is_op ")" == 0:
+                add parse_expr to args
+                while peek_is_op ",":
+                    let ignored be next_tok
+                    add parse_expr to args
+            expect_op ")"
+        otherwise:
+            let k be 1
+            while k <= fixed:
+                when k > 1:
+                    expect_word "and"
+                add parse_additive to args
+                let k be k + 1
+            when is_many == 1:
+                when fixed == 0 and can_start_arg == 1:
+                    add parse_additive to args
+                while peek_is_word "and":
+                    let ignored be next_tok
+                    add parse_additive to args
+        when length of args < fixed:
+            fail "not enough arguments for " + text
+        when is_many == 0 and length of args > fixed:
+            fail "too many arguments for " + text
+        when length of args == 0:
+            give "fn_" + text + "(0,NULL)"
+        give "fn_" + text + "(" + length of args + ",(Value[]){" + join args with "," + "})"
+    let ignored be next_tok
+    when current_locals contains text:
+        give "(upi__set_" + text + "?upi_" + text + ":dyn_get(\"" + text + "\"))"
+    when global_vars contains text or shared_vars contains text:
+        give "dyn_get(\"" + text + "\")"
+    fail "unknown name '" + text + "'"
+
+to line_indent index:
+    when index < 1 or index > length of src_lines:
+        give -1
+    give item 1 of item index of src_lines
+
+to line_text index:
+    when index < 1 or index > length of src_lines:
+        give ""
+    give item 2 of item index of src_lines
+
+to line_no index:
+    when index < 1 or index > length of src_lines:
+        give 0
+    give item 3 of item index of src_lines
+
+to parse_block indent:
+    while lpos <= length of src_lines and line_indent lpos == indent:
+        parse_stmt indent
+    when lpos <= length of src_lines and line_indent lpos > indent:
+        let eline be line_no lpos
+        fail "unexpected indentation"
+
+to body_indent parent:
+    when lpos > length of src_lines or line_indent lpos <= parent:
+        fail "expected an indented block"
+    give line_indent lpos
+
+to unsupported word:
+    fail word + " is not supported by the self-hosting compiler yet"
+
+to parse_stmt indent:
+    let text be line_text lpos
+    let eline be line_no lpos
+    let etoks be lex text
+    let epos be 1
+    let lpos be lpos + 1
+    let word be peek_text
+    emit "upi_line=" + eline + ";\n"
+    when word == "let" or word == "global":
+        let ignored be next_tok
+        let name be item 2 of next_tok
+        expect_word "be"
+        let value be parse_expr
+        activate_local name
+        emit_assign name and "copyv(" + value + ")"
+    otherwise:
+        when word == "show":
+            let ignored be next_tok
+            let is_first be 1
+            let done be 0
+            while done == 0:
+                let value be parse_expr
+                when is_first == 1:
+                    emit "show_value(" + value + ",0);\n"
+                otherwise:
+                    emit "show_value(" + value + ",1);\n"
+                let is_first be 0
+                when peek_is_word "then":
+                    let ignored be next_tok
+                otherwise:
+                    let done be 1
+            emit "show_end();\n"
+        otherwise:
+            when word == "when":
+                let ignored be next_tok
+                let cond be parse_expr
+                expect_op ":"
+                when epos <= length of etoks:
+                    fail "unexpected extra words"
+                emit "if(truthy(" + cond + ")){\n"
+                parse_block body_indent indent
+                emit "}\n"
+                when lpos <= length of src_lines and line_indent lpos == indent and line_text lpos == "otherwise:":
+                    let lpos be lpos + 1
+                    emit "else{\n"
+                    parse_block body_indent indent
+                    emit "}\n"
+            otherwise:
+                when word == "while":
+                    let ignored be next_tok
+                    let cond be parse_expr
+                    expect_op ":"
+                    when epos <= length of etoks:
+                        fail "unexpected extra words"
+                    emit "while(truthy(" + cond + ")){\n"
+                    parse_block body_indent indent
+                    emit "}\n"
+                otherwise:
+                    when word == "repeat":
+                        let ignored be next_tok
+                        let count be parse_expr
+                        expect_word "times"
+                        expect_op ":"
+                        when epos <= length of etoks:
+                            fail "unexpected extra words"
+                        let loop_counter be loop_counter + 1
+                        emit "for(long long upi__i" + loop_counter + "=0;upi__i" + loop_counter + "<(long long)num_of(" + count + ");upi__i" + loop_counter + "++){\n"
+                        parse_block body_indent indent
+                        emit "}\n"
+                    otherwise:
+                        when word == "for":
+                            let ignored be next_tok
+                            expect_word "each"
+                            let name be item 2 of next_tok
+                            expect_word "in"
+                            let inner be parse_expr
+                            expect_op ":"
+                            when epos <= length of etoks:
+                                fail "unexpected extra words"
+                            let loop_counter be loop_counter + 1
+                            activate_local name
+                            emit "{Value upi__iter" + loop_counter + "=copyv(" + inner + ");for(int upi__i" + loop_counter + "=0;upi__i" + loop_counter + "<iter_len(upi__iter" + loop_counter + ");upi__i" + loop_counter + "++){\n"
+                            emit_assign name and "iter_item(upi__iter" + loop_counter + ",upi__i" + loop_counter + ")"
+                            parse_block body_indent indent
+                            emit "}}\n"
+                        otherwise:
+                            when word == "to":
+                                parse_function indent
+                            otherwise:
+                                when word == "give":
+                                    let ignored be next_tok
+                                    emit "return " + parse_expr + ";\n"
+                                otherwise:
+                                    when word == "exit":
+                                        let ignored be next_tok
+                                        when peek_is_word "with":
+                                            let ignored be next_tok
+                                            emit "exit((int)num_of(" + parse_expr + "));\n"
+                                        otherwise:
+                                            emit "exit(0);\n"
+                                    otherwise:
+                                        when word == "ask":
+                                            let ignored be next_tok
+                                            let name be item 2 of next_tok
+                                            activate_local name
+                                            emit_assign name and "ask_value()"
+                                        otherwise:
+                                            when word == "add":
+                                                let ignored be next_tok
+                                                let value be parse_expr
+                                                expect_word "to"
+                                                let name be item 2 of next_tok
+                                                emit_assign name and "add_to(upi_" + name + "," + value + ")"
+                                            otherwise:
+                                                when word == "write" or word == "append":
+                                                    let ignored be next_tok
+                                                    let value be parse_expr
+                                                    expect_word "to"
+                                                    expect_word "file"
+                                                    let path be parse_expr
+                                                    when word == "write":
+                                                        emit "write_filev(" + value + "," + path + ",0);\n"
+                                                    otherwise:
+                                                        emit "write_filev(" + value + "," + path + ",1);\n"
+                                                otherwise:
+                                                    when word == "remove":
+                                                        let ignored be next_tok
+                                                        when peek_is_word "first":
+                                                            let ignored be next_tok
+                                                            expect_word "from"
+                                                            let name be item 2 of next_tok
+                                                            emit_assign name and "remove_first(upi_" + name + ")"
+                                                        otherwise:
+                                                            when peek_is_word "last":
+                                                                let ignored be next_tok
+                                                                expect_word "from"
+                                                                let name be item 2 of next_tok
+                                                                emit_assign name and "remove_last(upi_" + name + ")"
+                                                            otherwise:
+                                                                when peek_is_word "item":
+                                                                    let ignored be next_tok
+                                                                    let index be parse_additive
+                                                                    expect_word "from"
+                                                                    let name be item 2 of next_tok
+                                                                    emit_assign name and "remove_item(upi_" + name + "," + index + ")"
+                                                                otherwise:
+                                                                    expect_word "field"
+                                                                    let fname be parse_additive
+                                                                    expect_word "from"
+                                                                    let name be item 2 of next_tok
+                                                                    emit_assign name and "remove_field(upi_" + name + "," + fname + ")"
+                                                    otherwise:
+                                                        when word == "set":
+                                                            let ignored be next_tok
+                                                            when peek_is_word "item":
+                                                                let ignored be next_tok
+                                                                let index be parse_additive
+                                                                expect_word "of"
+                                                                let name be item 2 of next_tok
+                                                                expect_word "to"
+                                                                let value be parse_expr
+                                                                emit_assign name and "set_item(upi_" + name + "," + index + "," + value + ")"
+                                                            otherwise:
+                                                                expect_word "field"
+                                                                let fname be parse_additive
+                                                                expect_word "of"
+                                                                let name be item 2 of next_tok
+                                                                expect_word "to"
+                                                                let value be parse_expr
+                                                                emit_assign name and "set_field(upi_" + name + "," + fname + "," + value + ")"
+                                                        otherwise:
+                                                            when word == "use":
+                                                                fail "use must be at the top level"
+                                                            otherwise:
+                                                                when word == "serve":
+                                                                    unsupported "serve website"
+                                                                otherwise:
+                                                                    emit parse_expr + ";\n"
+    when word != "when" and word != "while" and word != "repeat" and word != "for" and word != "to" and epos <= length of etoks:
+        fail "unexpected extra words"
+
+to collect_locals start and indent:
+    let names be empty list
+    let i be start
+    while i <= length of src_lines and line_indent i > indent:
+        let toks be lex line_text i
+        let first_word be item 2 of item 1 of toks
+        when length of toks >= 2 and (first_word == "let" or first_word == "ask"):
+            let name be item 2 of item 2 of toks
+            when names contains name or shared_vars contains name:
+                let same be 1
+            otherwise:
+                add name to names
+        when length of toks >= 3 and first_word == "for":
+            let name be item 2 of item 3 of toks
+            when names contains name or shared_vars contains name:
+                let same be 1
+            otherwise:
+                add name to names
+        let i be i + 1
+    give names
+
+to parse_function indent:
+    when indent != 0:
+        fail "functions must be at the top level"
+    when in_function == 1:
+        fail "nested functions are not supported yet"
+    let ignored be next_tok
+    let name be item 2 of next_tok
+    let params be empty list
+    let many_name be ""
+    when peek_is_op ":" == 0:
+        let done be 0
+        while done == 0:
+            when peek_is_word "many":
+                let ignored be next_tok
+                let many_name be item 2 of next_tok
+                let done be 1
+            otherwise:
+                add item 2 of next_tok to params
+                when peek_is_word "and":
+                    let ignored be next_tok
+                    when peek_is_word "many":
+                        let ignored be next_tok
+                        let many_name be item 2 of next_tok
+                        let done be 1
+                otherwise:
+                    let done be 1
+    expect_op ":"
+    let locals be collect_locals lpos and indent
+    let in_function be 1
+    let current_locals be empty list
+    for each param in params:
+        add param to current_locals
+    when many_name != "":
+        add many_name to current_locals
+    emit "Value fn_" + name + "_body(int upi__argc,Value*upi__argv){\n"
+    emit "if(upi__argc<" + length of params + ")die(\"not enough arguments for " + name + "\");\n"
+    let k be 1
+    while k <= length of params:
+        emit "Value upi_" + item k of params + "=copyv(upi__argv[" + (k - 1) + "]);int upi__set_" + item k of params + "=1;frame_set(\"" + item k of params + "\",upi_" + item k of params + ");\n"
+        let k be k + 1
+    when many_name != "":
+        emit "Value upi_" + many_name + "=listv(upi__argc>" + length of params + "?upi__argc-" + length of params + ":0,upi__argc>" + length of params + "?upi__argv+" + length of params + ":NULL);int upi__set_" + many_name + "=1;frame_set(\"" + many_name + "\",upi_" + many_name + ");\n"
+    let k be 1
+    while k <= length of locals:
+        when params contains item k of locals or item k of locals == many_name:
+            let same be 1
+        otherwise:
+            emit "Value upi_" + item k of locals + "=num(0);int upi__set_" + item k of locals + "=0;\n"
+        let k be k + 1
+    parse_block body_indent indent
+    let current_locals be empty list
+    emit "return num(0);}\n"
+    emit "Value fn_" + name + "(int upi__argc,Value*upi__argv){enter_call();Value upi__ret=fn_" + name + "_body(upi__argc,upi__argv);leave_call();return upi__ret;}\n"
+    let in_function be 0
+
+to collect_top:
+    let i be 1
+    while i <= length of src_lines:
+        let toks be lex line_text i
+        let word be item 2 of item 1 of toks
+        when line_indent i == 0 and word == "to":
+            let name be item 2 of item 2 of toks
+            let arity be 0
+            let k be 3
+            while k <= length of toks and item 2 of item k of toks != ":":
+                when item 2 of item k of toks == "many":
+                    let arity be arity + 100
+                    let k be k + 2
+                otherwise:
+                    when item 2 of item k of toks != "and":
+                        let arity be arity + 1
+                    let k be k + 1
+            set field name of funcs to arity
+        when line_indent i == 0 and word == "global":
+            let name be item 2 of item 2 of toks
+            when shared_vars contains name:
+                let same be 1
+            otherwise:
+                add name to shared_vars
+            when global_vars contains name:
+                let same be 1
+            otherwise:
+                add name to global_vars
+        when line_indent i == 0 and (word == "let" or word == "ask" or word == "global"):
+            let name be item 2 of item 2 of toks
+            when top_vars contains name:
+                let same be 1
+            otherwise:
+                add name to top_vars
+        when word == "let" or word == "ask":
+            let name be item 2 of item 2 of toks
+            when global_vars contains name:
+                let same be 1
+            otherwise:
+                add name to global_vars
+        when line_indent i == 0 and word == "for" and length of toks >= 3:
+            let name be item 2 of item 3 of toks
+            when top_vars contains name:
+                let same be 1
+            otherwise:
+                add name to top_vars
+        when word == "for" and length of toks >= 3:
+            let name be item 2 of item 3 of toks
+            when global_vars contains name:
+                let same be 1
+            otherwise:
+                add name to global_vars
+        let i be i + 1
+
+to write_prelude path:
+    write "/* Generated by the Upi compiler written in Upi. */\n#define _GNU_SOURCE\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <math.h>\n#include <ctype.h>\n#include <time.h>\n#pragma GCC diagnostic ignored \"-Wunused-function\"\n#pragma GCC diagnostic ignored \"-Walloc-size-larger-than=\"\n#pragma GCC diagnostic ignored \"-Wunused-parameter\"\n#pragma GCC diagnostic ignored \"-Wunused-but-set-variable\"\ntypedef struct Value Value;\nstruct Value{int kind;double num;char*str;Value*items;char**keys;int len;int cap;};\nstatic int upi_line=0;\nstatic int upi_depth=0;\nstatic void die(const char*m){if(upi_line)fprintf(stderr,\"error line %d: %s\\n\",upi_line,m);else fprintf(stderr,\"error: %s\\n\",m);exit(1);}\nstatic void* xmalloc(size_t n){void*p=malloc(n?n:1);if(!p)die(\"out of memory\");return p;}\n" to file path
+    append "static char* xstrdup(const char*s){char*p=strdup(s?s:\"\");if(!p)die(\"out of memory\");return p;}\nstatic Value mk(int kind){Value v;v.kind=kind;v.num=0;v.str=NULL;v.items=NULL;v.keys=NULL;v.len=0;v.cap=0;return v;}\nstatic Value num(double n){Value v=mk(0);v.num=n;return v;}\nstatic Value str(const char*s){Value v=mk(1);v.str=xstrdup(s);return v;}\nstatic Value nothingv(void){return mk(4);}\nstatic Value timev(double t){Value v=mk(5);v.num=t;return v;}\n" to file path
+    append "static Value copyv(Value v){Value r=v;r.cap=v.len;if(v.kind==2||v.kind==3){r.items=xmalloc(sizeof(Value)*(v.len?v.len:1));for(int i=0;i<v.len;i++)r.items[i]=v.items[i];if(v.kind==3){r.keys=xmalloc(sizeof(char*)*(v.len?v.len:1));for(int i=0;i<v.len;i++)r.keys[i]=xstrdup(v.keys[i]);}}return r;}\nstatic Value listv(int n,Value*items){Value v=mk(2);v.len=n;v.cap=n;v.items=xmalloc(sizeof(Value)*(n?n:1));for(int i=0;i<n;i++)v.items[i]=copyv(items[i]);return v;}\n" to file path
+    append "static Value recordv(int n,Value*pairs){Value v=mk(3);v.len=n;v.cap=n;v.items=xmalloc(sizeof(Value)*(n?n:1));v.keys=xmalloc(sizeof(char*)*(n?n:1));for(int i=0;i<n;i++){if(pairs[2*i].kind!=1)die(\"record field name must be text\");v.keys[i]=xstrdup(pairs[2*i].str);v.items[i]=copyv(pairs[2*i+1]);}return v;}\nstatic int truthy(Value v){if(v.kind==0||v.kind==5)return v.num!=0;if(v.kind==1)return v.str&&v.str[0];if(v.kind==4)return 0;return 1;}\nstatic double num_of(Value v){if(v.kind!=0)die(\"expected a number\");return v.num;}\nstatic const char* text_of(Value v){if(v.kind!=1)die(\"expected text\");return v.str;}\n" to file path
+    append "static Value*upi_frame_stack=NULL;static int upi_frame_len=0,upi_frame_cap=0;static Value upi_globals;static Value recordv(int,Value*);static void enter_call(void){if(++upi_depth>512)die(\"calls nested too deep\");if(upi_frame_len==upi_frame_cap){upi_frame_cap=upi_frame_cap?upi_frame_cap*2:16;upi_frame_stack=realloc(upi_frame_stack,sizeof(Value)*upi_frame_cap);}upi_frame_stack[upi_frame_len++]=recordv(0,NULL);}\nstatic void leave_call(void){upi_depth--;if(upi_frame_len)upi_frame_len--;}\ntypedef struct{char*buf;size_t len,cap;} SB;\nstatic void sb_put(SB*b,const char*s){size_t n=strlen(s);if(b->len+n+1>b->cap){b->cap=(b->len+n+1)*2;b->buf=realloc(b->buf,b->cap);if(!b->buf)die(\"out of memory\");}memcpy(b->buf+b->len,s,n+1);b->len+=n;}\n" to file path
+    append "static void sb_json_str(SB*b,const char*s){sb_put(b,\"\\\"\");for(const unsigned char*p=(const unsigned char*)s;*p;p++){char tmp[8];if(*p=='\"')sb_put(b,\"\\\\\\\"\");else if(*p=='\\\\')sb_put(b,\"\\\\\\\\\");else if(*p=='\\n')sb_put(b,\"\\\\n\");else if(*p=='\\r')sb_put(b,\"\\\\r\");else if(*p=='\\t')sb_put(b,\"\\\\t\");else if(*p<0x20){snprintf(tmp,sizeof tmp,\"\\\\u%04x\",*p);sb_put(b,tmp);}else{tmp[0]=*p;tmp[1]=0;sb_put(b,tmp);}}sb_put(b,\"\\\"\");}\n" to file path
+    append "static long long days_from_civil(int y,int m,int d){y-=m<=2;long long era=(y>=0?y:y-399)/400;unsigned yoe=(unsigned)(y-era*400);unsigned doy=(153*(m+(m>2?-3:9))+2)/5+d-1;unsigned doe=yoe*365+yoe/4-yoe/100+doy;return era*146097+(long long)doe-719468;}\nstatic void civil_from_days(long long z,int*y,int*m,int*d){z+=719468;long long era=(z>=0?z:z-146096)/146097;unsigned doe=(unsigned)(z-era*146097);unsigned yoe=(doe-doe/1460+doe/36524-doe/146096)/365;long long yy=(long long)yoe+era*400;unsigned doy=doe-(365*yoe+yoe/4-yoe/100);unsigned mp=(5*doy+2)/153;*d=doy-(153*mp+2)/5+1;*m=mp+(mp<10?3:-9);*y=(int)(yy+(*m<=2));}\n" to file path
+    append "typedef struct{int year,month,day,hour,minute,second;} Parts;\nstatic Parts time_parts(double t){long long s=(long long)floor(t);long long days=s/86400;long long rem=s%86400;if(rem<0){rem+=86400;days--;}Parts p;civil_from_days(days,&p.year,&p.month,&p.day);p.hour=rem/3600;p.minute=(rem%3600)/60;p.second=rem%60;return p;}\n" to file path
+    append "static void repr(SB*b,Value v,int json,int nested){char tmp[128];if(v.kind==1){if(json||nested)sb_json_str(b,v.str);else sb_put(b,v.str);return;}if(v.kind==4){sb_put(b,json?\"null\":\"nothing\");return;}if(v.kind==5){Parts p=time_parts(v.num);if(json)snprintf(tmp,sizeof tmp,\"\\\"%04d-%02d-%02dT%02d:%02d:%02dZ\\\"\",p.year,p.month,p.day,p.hour,p.minute,p.second);else snprintf(tmp,sizeof tmp,\"%04d-%02d-%02d %02d:%02d:%02d UTC\",p.year,p.month,p.day,p.hour,p.minute,p.second);sb_put(b,tmp);return;}if(v.kind==2){sb_put(b,\"[\");for(int i=0;i<v.len;i++){if(i)sb_put(b,json?\",\":\", \");repr(b,v.items[i],json,1);}sb_put(b,\"]\");return;}if(v.kind==3){sb_put(b,\"{\");fo" to file path
+    append "r(int i=0;i<v.len;i++){if(i)sb_put(b,json?\",\":\", \");sb_json_str(b,v.keys[i]);sb_put(b,json?\":\":\": \");repr(b,v.items[i],json,1);}sb_put(b,\"}\");return;}if(v.num==floor(v.num)&&fabs(v.num)<=9007199254740991.0)snprintf(tmp,sizeof tmp,\"%lld\",(long long)v.num);else snprintf(tmp,sizeof tmp,\"%.15g\",v.num);sb_put(b,tmp);}\nstatic char* fmtv(Value v){SB b={0};repr(&b,v,0,0);return b.buf?b.buf:xstrdup(\"\");}\nstatic Value json_of(Value v){SB b={0};repr(&b,v,1,0);Value r=str(b.buf?b.buf:\"\");free(b.buf);return r;}\n" to file path
+    append "static int eqv(Value a,Value b){if(a.kind!=b.kind)return 0;if(a.kind==0||a.kind==5)return a.num==b.num;if(a.kind==1)return !strcmp(a.str,b.str);if(a.kind==4)return 1;if(a.kind==2){if(a.len!=b.len)return 0;for(int i=0;i<a.len;i++)if(!eqv(a.items[i],b.items[i]))return 0;return 1;}if(a.len!=b.len)return 0;for(int i=0;i<a.len;i++){int found=0;for(int j=0;j<b.len;j++)if(!strcmp(a.keys[i],b.keys[j])){found=eqv(a.items[i],b.items[j]);break;}if(!found)return 0;}return 1;}\n" to file path
+    append "static double checked(double r,double a,double b){if(!isfinite(r))die(\"number too large\");if(fabs(r)>9007199254740991.0&&a==floor(a)&&b==floor(b)&&r==floor(r))die(\"number too large to represent exactly\");return r;}static Value add(Value a,Value b){if(a.kind==0&&b.kind==0)return num(checked(a.num+b.num,a.num,b.num));if(a.kind==5&&b.kind==0)return timev(a.num+b.num);if(a.kind==0&&b.kind==5)return timev(a.num+b.num);if(a.kind==2&&b.kind==2){Value v=mk(2);v.len=a.len+b.len;v.items=xmalloc(sizeof(Value)*(v.len?v.len:1));for(int i=0;i<a.len;i++)v.items[i]=copyv(a.items[i]);for(int i=0;i<b.len;i++)v.items[a.len+i]=copyv(b.items[i]);return v;}if(a.kind==3&&b.kind==3){Value v=copyv(a);for(int i=0;i<b.len;i++){int at=-1;for(int j=0;j<v.len;j++)if(!strcmp(v.keys[j],b.keys[i]))at=j;if(at>=0)v.items[at]=copyv(b.items[i]);else{v.items=realloc(v.items,sizeof(Value)*(v.len+1));v.keys=real" to file path
+    append "loc(v.keys,sizeof(char*)*(v.len+1));v.keys[v.len]=xstrdup(b.keys[i]);v.items[v.len]=copyv(b.items[i]);v.len++;}}return v;}if(a.kind==1||b.kind==1){char*x=fmtv(a),*y=fmtv(b);SB s={0};sb_put(&s,x);sb_put(&s,y);Value r=str(s.buf);free(x);free(y);free(s.buf);return r;}die(\"cannot add these values\");return num(0);}\nstatic Value add_to(Value a,Value b){if(a.kind==2){if(a.len<a.cap){a.items[a.len]=copyv(b);a.len++;return a;}Value v=mk(2);v.len=a.len+1;v.cap=v.len*2;v.items=xmalloc(sizeof(Value)*v.cap);for(int i=0;i<a.len;i++)v.items[i]=a.items[i];v.items[a.len]=copyv(b);return v;}return add(a,b);}\n" to file path
+    append "static Value sub(Value a,Value b){if(a.kind==5&&b.kind==5)return num(a.num-b.num);if(a.kind==5&&b.kind==0)return timev(a.num-b.num);return num(checked(num_of(a)-num_of(b),num_of(a),num_of(b)));}\nstatic Value mul(Value a,Value b){return num(checked(num_of(a)*num_of(b),num_of(a),num_of(b)));}\nstatic Value divv(Value a,Value b){if(num_of(b)==0)die(\"division by zero\");return num(checked(num_of(a)/num_of(b),num_of(a),num_of(b)));}\nstatic Value modv(Value a,Value b){if(num_of(b)==0)die(\"division by zero\");return num(checked(fmod(num_of(a),num_of(b)),num_of(a),num_of(b)));}\nstatic Value neg(Value a){return num(checked(-num_of(a),num_of(a),0));}\nstatic Value notv(Value a){return num(!truthy(a));}\nstatic Value andv(Value a,Value b){return num(truthy(a)&&truthy(b));}\n" to file path
+    append "static Value orv(Value a,Value b){return num(truthy(a)||truthy(b));}\nstatic int cmpv(Value a,Value b){if(a.kind==0&&b.kind==0)return a.num<b.num?-1:a.num>b.num?1:0;if(a.kind==5&&b.kind==5)return a.num<b.num?-1:a.num>b.num?1:0;if(a.kind==1&&b.kind==1)return strcmp(a.str,b.str);die(\"cannot compare these values\");return 0;}\nstatic Value eq(Value a,Value b){return num(eqv(a,b));}\nstatic Value ne(Value a,Value b){return num(!eqv(a,b));}\nstatic Value gt(Value a,Value b){return num(cmpv(a,b)>0);}\nstatic Value lt(Value a,Value b){return num(cmpv(a,b)<0);}\nstatic Value ge(Value a,Value b){return num(cmpv(a,b)>=0);}\n" to file path
+    append "static Value le(Value a,Value b){return num(cmpv(a,b)<=0);}\nstatic Value contains(Value a,Value b){if(a.kind==1&&b.kind==1)return num(strstr(a.str,b.str)!=NULL);if(a.kind==2){for(int i=0;i<a.len;i++)if(eqv(a.items[i],b))return num(1);return num(0);}if(a.kind==3&&b.kind==1){for(int i=0;i<a.len;i++)if(!strcmp(a.keys[i],b.str))return num(1);return num(0);}die(\"contains needs a list, a record and a field name, or text containing text\");return num(0);}\nstatic Value starts(Value a,Value b){const char*x=text_of(a),*y=text_of(b);return num(!strncmp(x,y,strlen(y)));}\n" to file path
+    append "static Value ends(Value a,Value b){const char*x=text_of(a),*y=text_of(b);size_t n=strlen(x),m=strlen(y);return num(m<=n&&!strcmp(x+n-m,y));}\nstatic Value lengthv(Value a){if(a.kind==1)return num((double)strlen(a.str));if(a.kind==2||a.kind==3)return num(a.len);die(\"length needs text, a list, or a record\");return num(0);}\nstatic Value upper(Value a){const char*x=text_of(a);char*z=xstrdup(x);for(int i=0;z[i];i++)z[i]=toupper((unsigned char)z[i]);Value v=str(z);free(z);return v;}\nstatic Value lower(Value a){const char*x=text_of(a);char*z=xstrdup(x);for(int i=0;z[i];i++)z[i]=tolower((unsigned char)z[i]);Value v=str(z);free(z);return v;}\n" to file path
+    append "static Value trimv(Value a){const char*x=text_of(a);while(*x&&isspace((unsigned char)*x))x++;size_t n=strlen(x);while(n&&isspace((unsigned char)x[n-1]))n--;char*z=xmalloc(n+1);memcpy(z,x,n);z[n]=0;Value v=str(z);free(z);return v;}\nstatic Value firstv(Value a){if(a.kind==2){if(!a.len)die(\"first of an empty list\");return copyv(a.items[0]);}const char*x=text_of(a);if(!x[0])die(\"first of empty text\");char z[2]={x[0],0};return str(z);}\n" to file path
+    append "static Value lastv(Value a){if(a.kind==2){if(!a.len)die(\"last of an empty list\");return copyv(a.items[a.len-1]);}const char*x=text_of(a);size_t n=strlen(x);if(!n)die(\"last of empty text\");char z[2]={x[n-1],0};return str(z);}\nstatic Value itemv(Value a,Value i){long long k=(long long)num_of(i);if(a.kind==2){if(k<1||k>a.len)die(\"item index out of range\");return copyv(a.items[k-1]);}const char*x=text_of(a);if(k<1||k>(long long)strlen(x))die(\"item index out of range\");char z[2]={x[k-1],0};return str(z);}\n" to file path
+    append "static Value set_item(Value a,Value i,Value val){if(a.kind!=2)die(\"set item needs a list\");long long k=(long long)num_of(i);if(k<1||k>a.len)die(\"item index out of range\");Value v=copyv(a);v.items[k-1]=copyv(val);return v;}\nstatic Value remove_item(Value a,Value i){if(a.kind!=2)die(\"remove item needs a list\");long long k=(long long)num_of(i);if(k<1||k>a.len)die(\"item index out of range\");Value v=mk(2);v.len=a.len-1;v.items=xmalloc(sizeof(Value)*(v.len?v.len:1));int at=0;for(int j=0;j<a.len;j++)if(j!=k-1)v.items[at++]=copyv(a.items[j]);return v;}\nstatic Value remove_first(Value a){return remove_item(a,num(1));}\n" to file path
+    append "static Value remove_last(Value a){if(a.kind!=2||!a.len)die(\"remove last needs a non-empty list\");return remove_item(a,num(a.len));}\nstatic int field_at(Value r,const char*name){for(int i=0;i<r.len;i++)if(!strcmp(r.keys[i],name))return i;return -1;}\nstatic Value fieldv(Value name,Value r){if(r.kind!=3)die(\"field needs a record\");const char*n=text_of(name);int at=field_at(r,n);if(at<0){char buf[256];snprintf(buf,sizeof buf,\"record has no field \\\"%s\\\"\",n);die(buf);}return copyv(r.items[at]);}\n" to file path
+    append "static Value fieldsv(Value r){if(r.kind!=3)die(\"fields needs a record\");Value v=mk(2);v.len=r.len;v.items=xmalloc(sizeof(Value)*(v.len?v.len:1));for(int i=0;i<r.len;i++)v.items[i]=str(r.keys[i]);return v;}\nstatic Value set_field(Value r,Value name,Value val){if(r.kind!=3)die(\"set field needs a record\");const char*n=text_of(name);Value v=copyv(r);int at=field_at(v,n);if(at>=0)v.items[at]=copyv(val);else{v.items=realloc(v.items,sizeof(Value)*(v.len+1));v.keys=realloc(v.keys,sizeof(char*)*(v.len+1));v.keys[v.len]=xstrdup(n);v.items[v.len]=copyv(val);v.len++;}return v;}\n" to file path
+    append "static Value remove_field(Value r,Value name){if(r.kind!=3)die(\"remove field needs a record\");const char*n=text_of(name);Value v=mk(3);v.items=xmalloc(sizeof(Value)*(r.len?r.len:1));v.keys=xmalloc(sizeof(char*)*(r.len?r.len:1));for(int i=0;i<r.len;i++)if(strcmp(r.keys[i],n)){v.keys[v.len]=xstrdup(r.keys[i]);v.items[v.len]=copyv(r.items[i]);v.len++;}return v;}\n" to file path
+    append "static Value splitv(Value a,Value b){const char*x=text_of(a),*sep=text_of(b);if(!sep[0])die(\"split separator cannot be empty\");Value v=mk(2);size_t sl=strlen(sep);const char*p=x;for(;;){const char*hit=strstr(p,sep);size_t n=hit?(size_t)(hit-p):strlen(p);char*z=xmalloc(n+1);memcpy(z,p,n);z[n]=0;v.items=realloc(v.items,sizeof(Value)*(v.len+1));v.items[v.len++]=str(z);free(z);if(!hit)break;p=hit+sl;}return v;}\n" to file path
+    append "static Value joinv(Value a,Value b){if(a.kind!=2)die(\"join needs a list\");const char*sep=text_of(b);SB s={0};for(int i=0;i<a.len;i++){if(i)sb_put(&s,sep);char*x=fmtv(a.items[i]);sb_put(&s,x);free(x);}Value r=str(s.buf?s.buf:\"\");free(s.buf);return r;}\n" to file path
+    append "static Value replacev(Value oldv,Value newv,Value a){const char*x=text_of(a),*old=text_of(oldv),*nw=text_of(newv);if(!old[0])die(\"replace needs non-empty text to find\");SB s={0};size_t ol=strlen(old);const char*p=x;for(;;){const char*hit=strstr(p,old);if(!hit){sb_put(&s,p);break;}char*z=xmalloc(hit-p+1);memcpy(z,p,hit-p);z[hit-p]=0;sb_put(&s,z);free(z);sb_put(&s,nw);p=hit+ol;}Value r=str(s.buf?s.buf:\"\");free(s.buf);return r;}\nstatic int iter_len(Value v){if(v.kind==2||v.kind==3)return v.len;die(\"for each needs a list or a record\");return 0;}\nstatic Value iter_item(Value v,int i){if(v.kind==2)return copyv(v.items[i]);return str(v.keys[i]);}\n" to file path
+    append "static void show_value(Value v,int sep){char*x=fmtv(v);printf(\"%s%s\",sep?\" \":\"\",x);free(x);}\nstatic void show_end(void){printf(\"\\n\");fflush(stdout);}\nstatic Value ask_value(void){char*line=NULL;size_t cap=0;ssize_t n=getline(&line,&cap,stdin);if(n<0){free(line);return str(\"\");}while(n>0&&(line[n-1]=='\\n'||line[n-1]=='\\r'))line[--n]=0;char*end=NULL;double d=strtod(line,&end);Value v=(end&&*end==0&&n>0)?num(d):str(line);free(line);return v;}\nstatic Value upi_arguments;\n" to file path
+    append "static void set_arguments(int argc,char**argv){upi_globals=recordv(0,NULL);upi_arguments=mk(2);upi_arguments.len=argc>1?argc-1:0;upi_arguments.items=xmalloc(sizeof(Value)*(upi_arguments.len?upi_arguments.len:1));for(int i=1;i<argc;i++)upi_arguments.items[i-1]=str(argv[i]);}\ntypedef struct{const char*s;int pos;} JP;\nstatic void json_die(JP*j,const char*what){char buf[256];snprintf(buf,sizeof buf,\"invalid json at character %d: %s\",j->pos+1,what);die(buf);}\nstatic void json_skip(JP*j){while(j->s[j->pos]==' '||j->s[j->pos]=='\\t'||j->s[j->pos]=='\\n'||j->s[j->pos]=='\\r')j->pos++;}\n" to file path
+    append "static unsigned json_hex4(JP*j){unsigned v=0;for(int i=0;i<4;i++){char c=j->s[j->pos];v<<=4;if(c>='0'&&c<='9')v|=c-'0';else if(c>='a'&&c<='f')v|=c-'a'+10;else if(c>='A'&&c<='F')v|=c-'A'+10;else json_die(j,\"bad \\\\u escape\");j->pos++;}return v;}\nstatic void sb_utf8(SB*b,unsigned cp){char z[5];int n=0;if(cp<0x80)z[n++]=cp;else if(cp<0x800){z[n++]=0xC0|(cp>>6);z[n++]=0x80|(cp&63);}else if(cp<0x10000){z[n++]=0xE0|(cp>>12);z[n++]=0x80|((cp>>6)&63);z[n++]=0x80|(cp&63);}else{z[n++]=0xF0|(cp>>18);z[n++]=0x80|((cp>>12)&63);z[n++]=0x80|((cp>>6)&63);z[n++]=0x80|(cp&63);}z[n]=0;sb_put(b,z);}\n" to file path
+    append "static char* json_string(JP*j){if(j->s[j->pos]!='\"')json_die(j,\"expected a string\");j->pos++;SB b={0};for(;;){unsigned char c=j->s[j->pos];if(!c)json_die(j,\"string is not closed\");if(c=='\"'){j->pos++;break;}if(c=='\\\\'){j->pos++;char e=j->s[j->pos++];if(e=='n')sb_put(&b,\"\\n\");else if(e=='t')sb_put(&b,\"\\t\");else if(e=='r')sb_put(&b,\"\\r\");else if(e=='b')sb_put(&b,\"\\b\");else if(e=='f')sb_put(&b,\"\\f\");else if(e=='u'){unsigned cp=json_hex4(j);if(cp>=0xD800&&cp<=0xDBFF&&j->s[j->pos]=='\\\\'&&j->s[j->pos+1]=='u'){j->pos+=2;unsigned lo=json_hex4(j);if(lo>=0xDC00&&lo<=0xDFFF)cp=0x10000+((cp-0xD800)<<10)+(lo-0xDC00);}sb_utf8(&b,cp);}else if(e=='\"'||e=='\\\\" to file path
+    append "'||e=='/'){char z[2]={e,0};sb_put(&b,z);}else json_die(j,\"bad escape\");}else{char z[2]={(char)c,0};sb_put(&b,z);j->pos++;}}return b.buf?b.buf:xstrdup(\"\");}\nstatic Value json_value(JP*j,int depth);\n" to file path
+    append "static Value json_value(JP*j,int depth){if(depth>64)json_die(j,\"nested too deep\");json_skip(j);char c=j->s[j->pos];if(c=='{'){j->pos++;Value v=mk(3);json_skip(j);if(j->s[j->pos]=='}'){j->pos++;return v;}for(;;){json_skip(j);char*key=json_string(j);json_skip(j);if(j->s[j->pos]!=':')json_die(j,\"expected :\");j->pos++;Value val=json_value(j,depth+1);int at=field_at(v,key);if(at>=0)v.items[at]=val;else{v.items=realloc(v.items,sizeof(Value)*(v.len+1));v.keys=realloc(v.keys,sizeof(char*)*(v.len+1));v.keys[v.len]=key;v.items[v.len]=val;v.len++;}json_skip(j);if(j->s[j->pos]==','){j->pos++;continue;}if(j->s[j->pos]=='}'){j->pos++;break;}json_die(j,\"exp" to file path
+    append "ected , or }\");}return v;}if(c=='['){j->pos++;Value v=mk(2);json_skip(j);if(j->s[j->pos]==']'){j->pos++;return v;}for(;;){Value val=json_value(j,depth+1);v.items=realloc(v.items,sizeof(Value)*(v.len+1));v.items[v.len++]=val;json_skip(j);if(j->s[j->pos]==','){j->pos++;continue;}if(j->s[j->pos]==']'){j->pos++;break;}json_die(j,\"expected , or ]\");}return v;}if(c=='\"'){char*s=json_string(j);Value v=str(s);free(s);return v;}if(!strncmp(j->s+j->pos,\"true\",4)){j->pos+=4;return num(1);}if(!strncmp(j->s+j->pos,\"false\",5)){j->pos+=5;return num(0);}if(!strncmp(j->s+j->pos,\"null\",4)){j->pos+=4;return nothingv();}char*end=NULL;double d=strtod(j->s+j->pos," to file path
+    append "&end);if(end==j->s+j->pos)json_die(j,\"expected a value\");j->pos=end-j->s;return num(d);}\nstatic Value parse_json(Value a){JP j={text_of(a),0};Value v=json_value(&j,0);json_skip(&j);if(j.s[j.pos])json_die(&j,\"extra characters after the value\");return v;}\nstatic int leap(int y){return y%4==0&&(y%100!=0||y%400==0);}\nstatic int valid_date(int y,int m,int d){static const int days[]={31,28,31,30,31,30,31,31,30,31,30,31};if(y<1||y>9999||m<1||m>12)return 0;int max=days[m-1]+(m==2&&leap(y));return d>=1&&d<=max;}\n" to file path
+    append "static int digits_at(const char*s,int at,int n){int v=0;for(int i=0;i<n;i++){if(!isdigit((unsigned char)s[at+i]))return -1;v=v*10+s[at+i]-'0';}return v;}\nstatic Value datev(Value a){const char*s=text_of(a);if(strlen(s)!=10||s[4]!='-'||s[7]!='-')die(\"invalid date, write it like \\\"2026-12-28\\\"\");int y=digits_at(s,0,4),m=digits_at(s,5,2),d=digits_at(s,8,2);if(!valid_date(y,m,d))die(\"invalid date, write it like \\\"2026-12-28\\\"\");return timev(days_from_civil(y,m,d)*86400.0);}\n" to file path
+    append "static Value momentv(Value a){const char*s=text_of(a);size_t n=strlen(s);if(n<10||s[4]!='-'||s[7]!='-')die(\"invalid moment, write it like \\\"2026-12-28 20:55:18\\\"\");int y=digits_at(s,0,4),mo=digits_at(s,5,2),d=digits_at(s,8,2);if(!valid_date(y,mo,d))die(\"invalid moment, write it like \\\"2026-12-28 20:55:18\\\"\");int h=0,mi=0,se=0;if(n>10){if(s[10]!=' '&&s[10]!='T')die(\"invalid moment, write it like \\\"2026-12-28 20:55:18\\\"\");h=digits_at(s,11,2);if(n>13&&s[13]==':')mi=digits_at(s,14,2);if(n>16&&s[16]==':')se=digits_at(s,17,2);if(h<0||h>23||mi<0||mi>59||se<0||se>59)die(\"invalid moment, write it like \\\"2026-12-28 20:55:18\\\"\");}return timev(days_from_" to file path
+    append "civil(y,mo,d)*86400.0+h*3600+mi*60+se);}\nstatic Parts parts_of(Value v){if(v.kind!=5)die(\"expected a date or moment\");return time_parts(v.num);}\nstatic Value weekdayv(Value v){static const char*names[]={\"Thursday\",\"Friday\",\"Saturday\",\"Sunday\",\"Monday\",\"Tuesday\",\"Wednesday\"};Parts p=parts_of(v);long long days=days_from_civil(p.year,p.month,p.day);long long w=((days%7)+7)%7;return str(names[w]);}\nstatic Value month_namev(Value v){static const char*names[]={\"January\",\"February\",\"March\",\"April\",\"May\",\"June\",\"July\",\"August\",\"September\",\"October\",\"November\",\"December\"};return str(names[parts_of(v).month-1]);}\n" to file path
+    append "static Value yearv(Value v){return num(parts_of(v).year);}\nstatic Value monthv(Value v){return num(parts_of(v).month);}\nstatic Value dayv(Value v){return num(parts_of(v).day);}\nstatic Value hourv(Value v){return num(parts_of(v).hour);}\nstatic Value minutev(Value v){return num(parts_of(v).minute);}\nstatic Value secondv(Value v){return num(parts_of(v).second);}\nstatic Value date_ofv(Value v){Parts p=parts_of(v);char buf[32];snprintf(buf,sizeof buf,\"%04d-%02d-%02d\",p.year,p.month,p.day);return str(buf);}\n" to file path
+    append "static Value time_ofv(Value v){Parts p=parts_of(v);char buf[32];snprintf(buf,sizeof buf,\"%02d:%02d:%02d\",p.hour,p.minute,p.second);return str(buf);}\nstatic Value timestampv(Value v){if(v.kind!=5)die(\"timestamp needs a date or moment\");return num(v.num);}\nstatic Value moment_atv(Value v){return timev(num_of(v));}\nstatic Value betweenv(Value a,Value b,double unit){if(a.kind!=5||b.kind!=5)die(\"between needs two dates or moments\");return num((b.num-a.num)/unit);}\nstatic Value nowv(void){return timev((double)time(NULL));}\nstatic Value todayv(void){long long t=time(NULL);long long days=t/86400;if(t%86400<0)days--;return timev(days*86400.0);}\n" to file path
+    append "static char* read_all(const char*path,long*out_len){FILE*f=fopen(path,\"rb\");if(!f){char buf[512];snprintf(buf,sizeof buf,\"cannot open file \\\"%s\\\"\",path);die(buf);}SB b={0};char chunk[4096];size_t n;while((n=fread(chunk,1,sizeof chunk,f))>0){char*z=xmalloc(n+1);memcpy(z,chunk,n);z[n]=0;sb_put(&b,z);free(z);}fclose(f);if(out_len)*out_len=b.len;return b.buf?b.buf:xstrdup(\"\");}\nstatic Value read_filev(Value path){char*s=read_all(text_of(path),NULL);if(strlen(s)>1024)die(\"file is too long to read at once, use read lines from file\");Value v=str(s);free(s);return v;}\n" to file path
+    append "static Value read_linesv(Value path){char*s=read_all(text_of(path),NULL);Value v=mk(2);char*p=s;while(*p){char*nl=strchr(p,'\\n');size_t n=nl?(size_t)(nl-p):strlen(p);while(n&&p[n-1]=='\\r')n--;char*z=xmalloc(n+1);memcpy(z,p,n);z[n]=0;v.items=realloc(v.items,sizeof(Value)*(v.len+1));v.items[v.len++]=str(z);free(z);if(!nl)break;p=nl+1;}free(s);return v;}\nstatic Value write_filev(Value val,Value path,int append){const char*p=text_of(path);FILE*f=fopen(p,append?\"ab\":\"wb\");if(!f){char buf[512];snprintf(buf,sizeof buf,\"cannot open file \\\"%s\\\"\",p);die(buf);}char*x=fmtv(val);fputs(x,f);free(x);fclose(f);return num(1);}\n" to file path
+    append "static Value file_existsv(Value path){FILE*f=fopen(text_of(path),\"rb\");if(f){fclose(f);return num(1);}return num(0);}\n" to file path
+    append "static void record_set_inplace(Value*r,const char*name,Value v){int at=field_at(*r,name);if(at>=0){r->items[at]=v;return;}r->items=realloc(r->items,sizeof(Value)*(r->len+1));r->keys=realloc(r->keys,sizeof(char*)*(r->len+1));r->keys[r->len]=xstrdup(name);r->items[r->len]=v;r->len++;}static void frame_set(const char*name,Value v){if(upi_frame_len)record_set_inplace(&upi_frame_stack[upi_frame_len-1],name,v);}static void global_set(const char*name,Value v){record_set_inplace(&upi_globals,name,v);}" to file path
+    append "static Value dyn_get(const char*name){for(int i=upi_frame_len-1;i>=0;i--){int at=field_at(upi_frame_stack[i],name);if(at>=0)return upi_frame_stack[i].items[at];}int at=field_at(upi_globals,name);if(at>=0)return upi_globals.items[at];char buf[256];snprintf(buf,sizeof buf,\"unknown name '%s'\",name);die(buf);return num(0);}\n" to file path
+    when uses_http == 1:
+        append "#include <unistd.h>\n#include <strings.h>\n#include <netdb.h>\n#include <sys/socket.h>\n#include <sys/time.h>\n#include <errno.h>\n#include <openssl/ssl.h>\n#include <openssl/err.h>\ntypedef struct{int https;char host[256];char port[16];char path[1024];} Url;\n" to file path
+        append "static void parse_url(const char*url,Url*u){const char*p;if(!strncmp(url,\"http://\",7)){u->https=0;p=url+7;strcpy(u->port,\"80\");}else if(!strncmp(url,\"https://\",8)){u->https=1;p=url+8;strcpy(u->port,\"443\");}else die(\"http url must start with http:// or https://\");const char*slash=strchr(p,'/');const char*auth_end=slash?slash:p+strlen(p);if(memchr(p,'@',auth_end-p))die(\"http url must not contain a user name or password\");const char*colon=NULL;if(p[0]=='['){const char*close=strchr(p,']');if(!close||close>auth_end)die(\"invalid http url\");size_t n=close-p-1;if(n>=sizeof u->host)die(\"http host is too long\");memcpy(u->host,p+1,n);u->host[n]=0;if(clo" to file path
+        append "se+1<auth_end){if(close[1]!=':')die(\"invalid http url\");colon=close+1;}}else{colon=memchr(p,':',auth_end-p);const char*host_end=colon?colon:auth_end;size_t n=host_end-p;if(!n||n>=sizeof u->host)die(\"invalid http url\");memcpy(u->host,p,n);u->host[n]=0;}if(colon){size_t n=auth_end-colon-1;if(!n||n>=sizeof u->port)die(\"invalid http port\");memcpy(u->port,colon+1,n);u->port[n]=0;}const char*path=slash?slash:\"/\";const char*frag=strchr(path,'#');size_t n=frag?(size_t)(frag-path):strlen(path);if(n>=sizeof u->path)die(\"http url is too long\");memcpy(u->path,path,n);u->path[n]=0;if(!u->path[0])strcpy(u->path,\"/\");}\n" to file path
+        append "static int connect_host(Url*u){struct addrinfo hints={0},*res=NULL;hints.ai_socktype=SOCK_STREAM;hints.ai_family=AF_UNSPEC;if(getaddrinfo(u->host,u->port,&hints,&res)){char buf[512];snprintf(buf,sizeof buf,\"cannot connect to %s:%s\",u->host,u->port);die(buf);}int fd=-1;for(struct addrinfo*ai=res;ai;ai=ai->ai_next){fd=socket(ai->ai_family,ai->ai_socktype,ai->ai_protocol);if(fd<0)continue;struct timeval tv={10,0};setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof tv);setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&tv,sizeof tv);if(!connect(fd,ai->ai_addr,ai->ai_addrlen))break;close(fd);fd=-1;}freeaddrinfo(res);if(fd<0){char buf[512];snprintf(buf,sizeof buf,\"" to file path
+        append "cannot connect to %s:%s: %s\",u->host,u->port,strerror(errno));die(buf);}return fd;}\ntypedef struct{int fd;SSL*ssl;SSL_CTX*ctx;} Conn;\n" to file path
+        append "static Conn open_conn(Url*u){Conn c={0};c.fd=connect_host(u);if(u->https){SSL_library_init();SSL_load_error_strings();c.ctx=SSL_CTX_new(TLS_client_method());if(!c.ctx)die(\"https handshake failed\");SSL_CTX_set_min_proto_version(c.ctx,TLS1_2_VERSION);const char*ca=getenv(\"UPI_CA_FILE\");if(ca&&ca[0]){if(!SSL_CTX_load_verify_locations(c.ctx,ca,NULL))die(\"cannot load CA certificates from UPI_CA_FILE\");}else if(!SSL_CTX_set_default_verify_paths(c.ctx))die(\"cannot load CA certificates\");SSL_CTX_set_verify(c.ctx,SSL_VERIFY_PEER,NULL);c.ssl=SSL_new(c.ctx);SSL_set_fd(c.ssl,c.fd);SSL_set_tlsext_host_name(c.ssl,u->host);SSL_set1_host(c.ssl,u->host);const" to file path
+        append " unsigned char alpn[]={8,'h','t','t','p','/','1','.','1'};SSL_set_alpn_protos(c.ssl,alpn,sizeof alpn);if(SSL_connect(c.ssl)!=1){if(SSL_get_verify_result(c.ssl)!=X509_V_OK)die(\"https certificate verification failed\");die(\"https handshake failed\");}if(SSL_get_verify_result(c.ssl)!=X509_V_OK)die(\"https certificate verification failed\");}return c;}\nstatic void conn_write(Conn*c,const char*s,size_t n){size_t off=0;while(off<n){int w=c->ssl?SSL_write(c->ssl,s+off,n-off):(int)send(c->fd,s+off,n-off,0);if(w<=0)die(\"http request failed\");off+=w;}}\n" to file path
+        append "static char* conn_read_all(Conn*c){SB b={0};char chunk[4096];for(;;){int n=c->ssl?SSL_read(c->ssl,chunk,sizeof chunk-1):(int)recv(c->fd,chunk,sizeof chunk-1,0);if(n<0)die(\"http response failed\");if(n==0)break;chunk[n]=0;sb_put(&b,chunk);if(b.len>262144)die(\"http response is too long\");}if(c->ssl){SSL_shutdown(c->ssl);SSL_free(c->ssl);SSL_CTX_free(c->ctx);}close(c->fd);return b.buf?b.buf:xstrdup(\"\");}\n" to file path
+        append "static char* header_value(char*headers,const char*name){size_t nl=strlen(name);for(char*p=headers;*p;p++){if((p==headers||p[-1]=='\\n')&&!strncasecmp(p,name,nl)&&p[nl]==':'){p+=nl+1;while(*p==' ')p++;char*end=strstr(p,\"\\r\\n\");if(!end)end=p+strlen(p);char*z=xmalloc(end-p+1);memcpy(z,p,end-p);z[end-p]=0;return z;}}return NULL;}\n" to file path
+        append "static char* decode_chunked(const char*body){SB b={0};const char*p=body;for(;;){char*end=NULL;long n=strtol(p,&end,16);if(end==p)die(\"invalid chunked http response\");p=end;while(*p=='\\r'||*p=='\\n')p++;if(n==0)break;char*z=xmalloc(n+1);memcpy(z,p,n);z[n]=0;sb_put(&b,z);free(z);p+=n;while(*p=='\\r'||*p=='\\n')p++;}return b.buf?b.buf:xstrdup(\"\");}\nstatic Value http_once(const char*method,Url*u,const char*body,int is_json,Value headers,int send_auth,char**location){\n" to file path
+        append "SB req={0};char tmp[1600];snprintf(tmp,sizeof tmp,\"%s %s HTTP/1.1\\r\\nHost: %s\",method,u->path,u->host);sb_put(&req,tmp);if((u->https&&strcmp(u->port,\"443\"))||(!u->https&&strcmp(u->port,\"80\"))){snprintf(tmp,sizeof tmp,\":%s\",u->port);sb_put(&req,tmp);}sb_put(&req,\"\\r\\nConnection: close\\r\\nAccept-Encoding: identity\\r\\n\");\n" to file path
+        append "if(headers.kind==3){for(int i=0;i<headers.len;i++){const char*k=headers.keys[i];char*v=fmtv(headers.items[i]);if(!strcasecmp(k,\"host\")||!strcasecmp(k,\"content-length\")||!strcasecmp(k,\"connection\")||!strcasecmp(k,\"accept-encoding\"))die(\"that http header is set by Upi\");if(!send_auth&&!strcasecmp(k,\"authorization\")){free(v);continue;}if(strchr(k,'\\r')||strchr(k,'\\n')||strchr(v,'\\r')||strchr(v,'\\n'))die(\"http header must not contain a line break\");sb_put(&req,k);sb_put(&req,\": \");sb_put(&req,v);sb_put(&req,\"\\r\\n\");free(v);}}\n" to file path
+        append "if(body){snprintf(tmp,sizeof tmp,\"Content-Type: %s\\r\\nContent-Length: %zu\\r\\n\",is_json?\"application/json\":\"text/plain; charset=utf-8\",strlen(body));sb_put(&req,tmp);}\nsb_put(&req,\"\\r\\n\");if(body)sb_put(&req,body);\nConn c=open_conn(u);conn_write(&c,req.buf,req.len);free(req.buf);char*raw=conn_read_all(&c);\nchar*split=strstr(raw,\"\\r\\n\\r\\n\");if(!split)die(\"invalid http response\");*split=0;char*resp_body=split+4;\nint status=0;if(sscanf(raw,\"HTTP/%*s %d\",&status)!=1)die(\"invalid http response\");\nchar*loc=header_value(raw,\"location\");*location=loc;\n" to file path
+        append "char*te=header_value(raw,\"transfer-encoding\");char*decoded=NULL;if(te&&strcasestr(te,\"chunked\")){decoded=decode_chunked(resp_body);resp_body=decoded;}\nif(strlen(resp_body)>1024)die(\"http response body too long (over 1024 characters)\");\nValue hdrs=mk(3);char*save=NULL;char*copy=xstrdup(raw);char*line=strtok_r(copy,\"\\r\\n\",&save);line=strtok_r(NULL,\"\\r\\n\",&save);\nwhile(line){char*colon=strchr(line,':');if(colon){*colon=0;char*val=colon+1;while(*val==' ')val++;for(char*p=line;*p;p++)*p=tolower((unsigned char)*p);Value pair[2]={str(line),str(val)};hdrs=set_field(hdrs,pair[0],pair[1]);}line=strtok_r(NULL,\"\\r\\n\",&save);}\n" to file path
+        append "Value pairs[8]={str(\"status\"),num(status),str(\"ok\"),num(status>=200&&status<300),str(\"body\"),str(resp_body),str(\"headers\"),hdrs};\nValue result=recordv(4,pairs);free(raw);free(copy);free(te);free(decoded);return result;}\nstatic Value httpv(const char*method,Value urlv,Value bodyv,int has_body,int is_json,Value headers){\nchar*url=xstrdup(text_of(urlv));char*body=NULL;\nif(has_body){if(is_json){Value j=json_of(bodyv);body=xstrdup(j.str);}else body=fmtv(bodyv);}\nint send_auth=1;char first_host[256]=\"\";char first_port[16]=\"\";int first_https=0;\n" to file path
+        append "for(int hop=0;;hop++){Url u;parse_url(url,&u);if(hop==0){strcpy(first_host,u.host);strcpy(first_port,u.port);first_https=u.https;}else if(strcmp(u.host,first_host)||strcmp(u.port,first_port)||u.https!=first_https)send_auth=0;\nchar*location=NULL;Value result=http_once(method,&u,body,is_json,headers,send_auth,&location);\nint status=(int)fieldv(str(\"status\"),result).num;\nif(!(status==301||status==302||status==303||status==307||status==308)||!location){free(url);free(body);free(location);return result;}\nif(hop>=5)die(\"too many http redirects\");\nchar*next=NULL;\nif(strstr(location,\"://\"))next=xstrdup(location);\n" to file path
+        append "else if(!strncmp(location,\"//\",2)){SB s={0};sb_put(&s,u.https?\"https:\":\"http:\");sb_put(&s,location);next=s.buf;}\nelse if(location[0]=='/'){SB s={0};char tmp[600];snprintf(tmp,sizeof tmp,\"%s://%s:%s\",u.https?\"https\":\"http\",u.host,u.port);sb_put(&s,tmp);sb_put(&s,location);next=s.buf;}\nelse{SB s={0};char tmp[600];snprintf(tmp,sizeof tmp,\"%s://%s:%s\",u.https?\"https\":\"http\",u.host,u.port);sb_put(&s,tmp);char*slash=strrchr(u.path,'/');if(slash){char*z=xmalloc(slash-u.path+2);memcpy(z,u.path,slash-u.path+1);z[slash-u.path+1]=0;sb_put(&s,z);free(z);}else sb_put(&s,\"/\");sb_put(&s,location);next=s.buf;}\n" to file path
+        append "Url nu;parse_url(next,&nu);if(u.https&&!nu.https)die(\"refusing to follow a redirect from https to http\");\nif(status==303){method=\"GET\";free(body);body=NULL;is_json=0;}\nfree(url);url=next;free(location);}}\n" to file path
+
+to dir_of path:
+    let at be 0
+    let i be 1
+    while i <= length of path:
+        when item i of path == "/":
+            let at be i
+        let i be i + 1
+    when at == 0:
+        give ""
+    let out be ""
+    let i be 1
+    while i <= at:
+        let out be out + item i of path
+        let i be i + 1
+    give out
+
+to first_existing candidates:
+    for each candidate in candidates:
+        when file candidate exists:
+            give candidate
+    give ""
+
+to resolve_use name and from_dir:
+    when name contains "/" or name ends with ".upi":
+        let found be first_existing list of from_dir + name and name
+        when found != "":
+            give found
+        fail "cannot find package '" + name + "'"
+    let manifests be list of from_dir + "upi_modules/" + name + "/upi-package.json" and "upi_modules/" + name + "/upi-package.json"
+    for each manifest in manifests:
+        when file manifest exists:
+            let data be parse json read file manifest
+            give (dir_of manifest) + field "main" of data
+    let found be first_existing list of from_dir + name + ".upi" and name + ".upi" and from_dir + "stdlib/" + name + ".upi" and "stdlib/" + name + ".upi"
+    when found != "":
+        give found
+    fail "cannot find package '" + name + "'"
+
+to load_file path:
+    when used_files contains path:
+        give 0
+    add path to used_files
+    let raw be read lines from file path
+    let from_dir be dir_of path
+    let i be 1
+    while i <= length of raw:
+        let text be item i of raw
+        let indent be 0
+        let j be 1
+        while char_at text and j == " " or char_at text and j == "\t":
+            when item j of text == "\t":
+                let indent be indent + 4
+            otherwise:
+                let indent be indent + 1
+            let j be j + 1
+        let trimmed be trim text
+        when trimmed != "" and not (trimmed starts with "#"):
+            when indent == 0 and trimmed starts with "use \"" and trimmed ends with "\"":
+                let name be ""
+                let k be 6
+                while k < length of trimmed:
+                    let name be name + item k of trimmed
+                    let k be k + 1
+                let ignored be load_file resolve_use name and from_dir
+            otherwise:
+                add list of indent and trimmed and i to src_lines
+        let i be i + 1
+    give 1
+
+to main:
+    when length of arguments < 2:
+        show "usage: upi selfhost/compiler.upi program.upi program.c"
+        exit with 1
+    let source_path be item 1 of arguments
+    let output_path be item 2 of arguments
+    let ignored be load_file source_path
+    collect_top
+    let lpos be 1
+    when length of src_lines > 0:
+        parse_block line_indent 1
+    flush_chunks
+    write_prelude output_path
+    for each name in fields of funcs:
+        append "Value fn_" + name + "(int,Value*);\n" to file output_path
+        append "Value fn_" + name + "_body(int,Value*);\n" to file output_path
+    for each name in global_vars:
+        append "static Value upi_" + name + ";\n" to file output_path
+    for each chunk in func_chunks:
+        append chunk to file output_path
+    append "int main(int argc,char**argv){set_arguments(argc,argv);\n" to file output_path
+    for each name in global_vars:
+        append "upi_" + name + "=num(0);\n" to file output_path
+    for each chunk in main_chunks:
+        append chunk to file output_path
+    append "return 0;}\n" to file output_path
+    show "compiled" then source_path then "to" then output_path
+
+main

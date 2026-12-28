@@ -1,0 +1,5 @@
+# 08: Records and JSON, like data from an API.
+let user be parse json "{\"name\": \"lopan\", \"age\": 30}"
+show field "name" of user then field "age" of user
+set field "age" of user to 31
+show json of user

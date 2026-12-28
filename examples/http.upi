@@ -1,0 +1,9 @@
+# HTTP needs a server to talk to. Start the local test server first:
+#   python3 tests/http_server.py --port 8765
+# then run: ./native/upi examples/http.upi
+let reply be http get "http://127.0.0.1:8765/hello"
+show field "status" of reply then field "body" of reply
+
+let user be record with name "lopan" and age 30
+let saved be http post json "http://127.0.0.1:8765/echo-json" with user
+show field "status" of saved then field "body" of saved

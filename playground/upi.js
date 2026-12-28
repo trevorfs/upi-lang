@@ -1,0 +1,1177 @@
+/* Upi Playground interpreter (experimental)
+   A JavaScript implementation of the Upi v0.5 sentence syntax for the
+   browser. The native C interpreter in ../native/upi.c is the reference;
+   this is a faithful subset (lists, records, JSON, text, files,
+   dates/times in UTC) for trying Upi without installing anything.
+   HTTP/HTTPS (http get/post), websites (serve website), and
+   packages (use "...") are native
+   only and are clear errors here. `arguments` is an empty list here.
+   Files are virtual (in-memory) and loops have a safety cap so a runaway
+   program cannot hang the tab. */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.Upi = api;
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+  const MAX_STEPS = 2000000;
+  const MAX_CALL_DEPTH = 512;
+  const MAX_SAFE = 9007199254740991;
+  const TIME_UNITS = { second: 1, seconds: 1, minute: 60, minutes: 60,
+    hour: 3600, hours: 3600, day: 86400, days: 86400,
+    week: 604800, weeks: 604800 };
+
+  class UpiError extends Error {
+    constructor(message, line) {
+      super(line ? `line ${line}: ${message}` : message);
+      this.line = line;
+    }
+  }
+  class GiveSignal { constructor(value) { this.value = value; } }
+  class ExitSignal { constructor(code) { this.code = code; } }
+
+  // ---------- tokenizer ----------
+  function tokenize(src, lineNo) {
+    const tokens = [];
+    let i = 0;
+    while (i < src.length) {
+      const c = src[i];
+      if (c === ' ' || c === '\t' || c === '\r') { i++; continue; }
+      if (c === '#') break;
+      if (c === '"') {
+        let j = i + 1, out = '';
+        while (j < src.length && src[j] !== '"') {
+          if (src[j] === '\\' && j + 1 < src.length) {
+            const e = src[j + 1];
+            out += e === 'n' ? '\n' : e === 't' ? '\t' : e;
+            j += 2;
+          } else { out += src[j]; j++; }
+        }
+        if (j >= src.length) throw new UpiError('unterminated text', lineNo);
+        tokens.push({ type: 'string', value: out });
+        i = j + 1; continue;
+      }
+      if (/[0-9]/.test(c) || (c === '.' && /[0-9]/.test(src[i + 1] || ''))) {
+        let j = i;
+        while (j < src.length && /[0-9.]/.test(src[j])) j++;
+        const text = src.slice(i, j);
+        const value = Number(text);
+        if (!isFinite(value)) throw new UpiError('bad number ' + text, lineNo);
+        if (Number.isInteger(value) && Math.abs(value) > MAX_SAFE)
+          throw new UpiError('number too large to represent exactly', lineNo);
+        tokens.push({ type: 'number', value });
+        i = j; continue;
+      }
+      if (/[A-Za-z_]/.test(c)) {
+        let j = i;
+        while (j < src.length && /[A-Za-z0-9_]/.test(src[j])) j++;
+        tokens.push({ type: 'word', value: src.slice(i, j) });
+        i = j; continue;
+      }
+      const two = src.slice(i, i + 2);
+      if (['==', '!=', '>=', '<='].includes(two)) {
+        tokens.push({ type: 'op', value: two }); i += 2; continue;
+      }
+      if ('+-*/%><(),:'.includes(c)) {
+        tokens.push({ type: 'op', value: c }); i++; continue;
+      }
+      throw new UpiError('unexpected character ' + JSON.stringify(c), lineNo);
+    }
+    return tokens;
+  }
+
+  // ---------- expression parser (recursive descent) ----------
+  class ExprParser {
+    constructor(tokens, lineNo, functions) {
+      this.t = tokens; this.pos = 0; this.line = lineNo; this.functions = functions;
+    }
+    peek() { return this.t[this.pos]; }
+    next() { return this.t[this.pos++]; }
+    atEnd() { return this.pos >= this.t.length; }
+    isWord(w) { const t = this.peek(); return t && t.type === 'word' && t.value === w; }
+    isOp(o) { const t = this.peek(); return t && t.type === 'op' && t.value === o; }
+    peekAtIs(offset, w) {
+      const t = this.t[this.pos + offset];
+      return t && t.type === 'word' && t.value === w;
+    }
+    expectWord(w) {
+      if (!this.isWord(w)) throw new UpiError(`expected "${w}"`, this.line);
+      this.next();
+    }
+    expectOp(o) {
+      if (!this.isOp(o)) throw new UpiError(`expected "${o}"`, this.line);
+      this.next();
+    }
+    parse() {
+      const e = this.parseOr();
+      if (!this.atEnd()) throw new UpiError('unexpected extra words', this.line);
+      return e;
+    }
+    parseOr() {
+      let left = this.parseAnd();
+      while (this.isWord('or')) {
+        this.next();
+        left = { kind: 'binary', op: 'or', left, right: this.parseAnd(), line: this.line };
+      }
+      return left;
+    }
+    parseAnd() {
+      let left = this.parseComparison();
+      while (this.isWord('and')) {
+        this.next();
+        left = { kind: 'binary', op: 'and', left, right: this.parseComparison(), line: this.line };
+      }
+      return left;
+    }
+    parseComparison() {
+      let left = this.parseAdditive();
+      for (;;) {
+        const t = this.peek();
+        if (t && t.type === 'op' && ['==', '!=', '>', '<', '>=', '<='].includes(t.value)) {
+          this.next();
+          left = { kind: 'binary', op: t.value, left, right: this.parseAdditive(), line: this.line };
+        } else if (this.isWord('contains')) {
+          this.next();
+          left = { kind: 'contains', left, right: this.parseAdditive(), line: this.line };
+        } else if (this.isWord('starts') || this.isWord('ends')) {
+          const which = this.next().value;
+          this.expectWord('with');
+          left = { kind: which + 'With', left, right: this.parseAdditive(), line: this.line };
+        } else return left;
+      }
+    }
+    parseAdditive() {
+      let left = this.parseMultiplicative();
+      while (this.isOp('+') || this.isOp('-')) {
+        const op = this.next().value;
+        left = { kind: 'binary', op, left, right: this.parseMultiplicative(), line: this.line };
+      }
+      return left;
+    }
+    parseMultiplicative() {
+      let left = this.parseUnary();
+      while (this.isOp('*') || this.isOp('/') || this.isOp('%')) {
+        const op = this.next().value;
+        left = { kind: 'binary', op, left, right: this.parseUnary(), line: this.line };
+      }
+      return left;
+    }
+    parseUnary() {
+      if (this.isOp('-')) { this.next(); return { kind: 'negate', expr: this.parseUnary(), line: this.line }; }
+      if (this.isWord('not')) { this.next(); return { kind: 'not', expr: this.parseUnary(), line: this.line }; }
+      const expr = this.parsePrimary();
+      // A duration: 7 days, 2 hours. A plain number of seconds.
+      const t = this.peek();
+      const factor = t && t.type === 'word' ? TIME_UNITS[t.value] : undefined;
+      if (factor !== undefined) {
+        this.next();
+        return { kind: 'binary', op: '*', left: expr,
+                 right: { kind: 'number', value: factor, line: this.line },
+                 line: this.line };
+      }
+      return expr;
+    }
+    // argument of a sentence call: additive level, stops before "and"
+    parseArg() { return this.parseAdditive(); }
+    parsePrimary() {
+      const t = this.peek();
+      if (!t) throw new UpiError('expected a value', this.line);
+      if (t.type === 'number') { this.next(); return { kind: 'number', value: t.value, line: this.line }; }
+      if (t.type === 'string') { this.next(); return { kind: 'string', value: t.value, line: this.line }; }
+      if (this.isOp('(')) {
+        this.next();
+        const e = this.parseOr();
+        this.expectOp(')');
+        return e;
+      }
+      if (t.type !== 'word') throw new UpiError('expected a value', this.line);
+      const word = t.value;
+      if (word === 'true' || word === 'false') {
+        this.next(); return { kind: 'number', value: word === 'true' ? 1 : 0, line: this.line };
+      }
+      if (word === 'nothing') {
+        this.next();
+        return { kind: 'nothing', line: this.line };
+      }
+      if (word === 'empty') {
+        this.next();
+        if (this.isWord('record')) {
+          this.next();
+          return { kind: 'record', fields: [], line: this.line };
+        }
+        this.expectWord('list');
+        return { kind: 'list', items: [], line: this.line };
+      }
+      if (word === 'record') {
+        // record with name "lopan" and age 30 (nest with parentheses)
+        this.next(); this.expectWord('with');
+        const fields = [];
+        for (;;) {
+          const key = this.peek();
+          if (!key || (key.type !== 'word' && key.type !== 'string'))
+            throw new UpiError('record with needs a field name', this.line);
+          this.next();
+          fields.push([key.value, this.parseArg()]);
+          if (this.isWord('and')) { this.next(); continue; }
+          break;
+        }
+        return { kind: 'record', fields, line: this.line };
+      }
+      if (word === 'http') {
+        // Native only: the browser interpreter is synchronous and has
+        // no sockets; fetch would also be blocked by CORS from file://.
+        throw new UpiError('http get/post is native only; the playground cannot make http requests', this.line);
+      }
+      if (word === 'parse') {
+        this.next(); this.expectWord('json');
+        return { kind: 'parseJson', expr: this.parseArg(), line: this.line };
+      }
+      if (word === 'json') {
+        this.next(); this.expectWord('of');
+        return { kind: 'jsonOf', expr: this.parseUnary(), line: this.line };
+      }
+      if (word === 'field') {
+        this.next();
+        const key = this.parseArg();
+        this.expectWord('of');
+        return { kind: 'fieldOf', key, expr: this.parseUnary(), line: this.line };
+      }
+      if (word === 'list') {
+        this.next(); this.expectWord('of');
+        const items = [this.parseArg()];
+        while (this.isWord('and')) { this.next(); items.push(this.parseArg()); }
+        return { kind: 'list', items, line: this.line };
+      }
+      if (word === 'length' || word === 'first' || word === 'last' ||
+          word === 'uppercase' || word === 'lowercase' || word === 'fields') {
+        this.next(); this.expectWord('of');
+        return { kind: word + 'Of', expr: this.parseUnary(), line: this.line };
+      }
+      if (word === 'item') {
+        this.next();
+        const index = this.parseUnary();
+        this.expectWord('of');
+        return { kind: 'itemOf', index, expr: this.parseUnary(), line: this.line };
+      }
+      if (word === 'trim') {
+        this.next();
+        return { kind: 'trim', expr: this.parseUnary(), line: this.line };
+      }
+      if (word === 'replace') {
+        this.next();
+        const from = this.parseArg();
+        this.expectWord('with');
+        const to = this.parseArg();
+        this.expectWord('in');
+        return { kind: 'replace', from, to, expr: this.parseUnary(), line: this.line };
+      }
+      if (word === 'split') {
+        this.next();
+        const expr = this.parseArg();
+        this.expectWord('by');
+        return { kind: 'split', expr, by: this.parseArg(), line: this.line };
+      }
+      if (word === 'join') {
+        this.next();
+        const expr = this.parseArg();
+        this.expectWord('with');
+        return { kind: 'join', expr, with: this.parseArg(), line: this.line };
+      }
+      if (word === 'read') {
+        this.next();
+        if (this.isWord('lines')) {
+          this.next(); this.expectWord('from'); this.expectWord('file');
+          return { kind: 'readLines', expr: this.parseUnary(), line: this.line };
+        }
+        this.expectWord('file');
+        return { kind: 'readFile', expr: this.parseUnary(), line: this.line };
+      }
+      if (word === 'file') {
+        this.next();
+        const expr = this.parseUnary();
+        this.expectWord('exists');
+        return { kind: 'fileExists', expr, line: this.line };
+      }
+      if (word === 'arguments') {
+        this.next();
+        return { kind: 'arguments', line: this.line };
+      }
+      if (word === 'now' || word === 'today') {
+        this.next();
+        return { kind: word, line: this.line };
+      }
+      if (word === 'date') {
+        this.next();
+        if (this.isWord('of')) {
+          this.next();
+          return { kind: 'dateText', expr: this.parseUnary(), line: this.line };
+        }
+        return { kind: 'dateParse', expr: this.parseUnary(), line: this.line };
+      }
+      if (word === 'moment') {
+        this.next();
+        if (this.isWord('at')) {
+          this.next(); this.expectWord('timestamp');
+          return { kind: 'momentTimestamp', expr: this.parseUnary(), line: this.line };
+        }
+        return { kind: 'momentParse', expr: this.parseUnary(), line: this.line };
+      }
+      if (word === 'time' && this.peekAtIs(1, 'of')) {
+        this.next(); this.expectWord('of');
+        return { kind: 'timeText', expr: this.parseUnary(), line: this.line };
+      }
+      if (['year', 'month', 'day', 'hour', 'minute', 'second',
+           'weekday', 'timestamp'].includes(word) &&
+          (this.peekAtIs(1, 'of') ||
+           (word === 'month' && this.peekAtIs(1, 'name')))) {
+        this.next();
+        let which = word;
+        if (word === 'month' && this.isWord('name')) { this.next(); which = 'monthName'; }
+        this.expectWord('of');
+        return { kind: 'timePart', which, expr: this.parseUnary(), line: this.line };
+      }
+      if (TIME_UNITS[word] !== undefined && this.peekAtIs(1, 'between')) {
+        this.next(); this.expectWord('between');
+        const left = this.parseArg();
+        this.expectWord('and');
+        return { kind: 'between', unit: word, left, right: this.parseArg(), line: this.line };
+      }
+      // function call, parenthesised: name(1, 2)
+      this.next();
+      if (this.isOp('(')) {
+        this.next();
+        const args = [];
+        if (!this.isOp(')')) {
+          args.push(this.parseOr());
+          while (this.isOp(',')) { this.next(); args.push(this.parseOr()); }
+        }
+        this.expectOp(')');
+        return { kind: 'call', name: word, args, line: this.line };
+      }
+      // function call, sentence form: name 1 and 2  (arity known from "to")
+      const info = this.functions[word];
+      if (info !== undefined && info.variadic) {
+        // total 1 and 2 and 3; greet "lopan" and "hi" (fixed first).
+        // Extra and-separated arguments are collected greedily, so
+        // nest a variadic call in parentheses: add(total(1, 2), 3).
+        const fixed = info.arity - 1;
+        const args = [];
+        for (let k = 0; k < fixed; k++) {
+          if (k > 0) this.expectWord('and');
+          args.push(this.parseArg());
+        }
+        const next = this.peek();
+        const startsArg = next && (next.type === 'number' ||
+          next.type === 'string' ||
+          (next.type === 'op' && ['(', '-', '+'].includes(next.value)) ||
+          (next.type === 'word' && !['then', 'and'].includes(next.value)));
+        if (fixed > 0 || startsArg) {
+          if (fixed === 0) args.push(this.parseArg());
+          while (this.isWord('and')) {
+            this.next();
+            if (args.length >= 64) throw new UpiError('too many arguments', this.line);
+            args.push(this.parseArg());
+          }
+        }
+        return { kind: 'call', name: word, args, line: this.line };
+      }
+      const arity = info ? info.arity : undefined;
+      if (arity !== undefined && arity > 0) {
+        const args = [this.parseArg()];
+        for (let k = 1; k < arity; k++) {
+          this.expectWord('and');
+          args.push(this.parseArg());
+        }
+        return { kind: 'call', name: word, args, line: this.line };
+      }
+      if (arity === 0) return { kind: 'call', name: word, args: [], line: this.line };
+      return { kind: 'variable', name: word, line: this.line };
+    }
+  }
+
+  // ---------- statement parser (indentation blocks) ----------
+  function logicalLines(source) {
+    const out = [];
+    source.split('\n').forEach((raw, idx) => {
+      const expanded = raw.replace(/\t/g, '    ');
+      const trimmed = expanded.trim();
+      if (!trimmed || trimmed.startsWith('#')) return;
+      const indent = expanded.length - expanded.trimStart().length;
+      out.push({ indent, text: trimmed, line: idx + 1 });
+    });
+    return out;
+  }
+
+  function collectFunctions(lines) {
+    const functions = {};
+    for (const l of lines) {
+      const m = l.text.match(/^to\s+([A-Za-z_]\w*)\s*(.*?):$/);
+      if (m) {
+        const params = m[2].trim() ? m[2].split(/\s+and\s+/).map(s => s.trim()) : [];
+        functions[m[1]] = {
+          arity: params.length,
+          variadic: params.length > 0 && /^many\s+/.test(params[params.length - 1]),
+        };
+      }
+    }
+    return functions;
+  }
+
+  function parseProgram(source) {
+    const lines = logicalLines(source);
+    const functions = collectFunctions(lines);
+    let pos = 0;
+
+    function parseBlock(indent) {
+      const stmts = [];
+      while (pos < lines.length && lines[pos].indent === indent) {
+        stmts.push(parseStatement(indent));
+      }
+      if (pos < lines.length && lines[pos].indent > indent)
+        throw new UpiError('unexpected indentation', lines[pos].line);
+      return stmts;
+    }
+    function parseBody(parentIndent) {
+      if (pos >= lines.length || lines[pos].indent <= parentIndent)
+        throw new UpiError('expected an indented block', lines[Math.min(pos, lines.length - 1)]?.line);
+      return parseBlock(lines[pos].indent);
+    }
+    function exprFrom(text, line) {
+      return new ExprParser(tokenize(text, line), line, functions).parse();
+    }
+    function stripColon(text, line) {
+      if (!text.endsWith(':')) throw new UpiError('expected ":" at the end', line);
+      return text.slice(0, -1).trim();
+    }
+
+    function parseStatement(indent) {
+      const { text, line } = lines[pos++];
+      let m;
+      if (/^use\s+"/.test(text))
+        throw new UpiError('use is native only; the playground cannot load packages', line);
+      if (/^serve\s+website\b/.test(text))
+        throw new UpiError('serve website is native only; the playground cannot listen on a port', line);
+      if ((m = text.match(/^global\s+([A-Za-z_]\w*)\s+be\s+(.+)$/)))
+        return { kind: 'global', name: m[1], expr: exprFrom(m[2], line), line };
+      if ((m = text.match(/^let\s+([A-Za-z_]\w*)\s+be\s+(.+)$/)))
+        return { kind: 'let', name: m[1], expr: exprFrom(m[2], line), line };
+      if ((m = text.match(/^show\s+(.+)$/))) {
+        // split top-level "then" (strings are single tokens, so safe)
+        const tokens = tokenize(m[1], line);
+        const parts = [[]]; let depth = 0;
+        for (const tok of tokens) {
+          if (tok.type === 'op' && tok.value === '(') depth++;
+          if (tok.type === 'op' && tok.value === ')') depth--;
+          if (depth === 0 && tok.type === 'word' && tok.value === 'then') parts.push([]);
+          else parts[parts.length - 1].push(tok);
+        }
+        return { kind: 'show', exprs: parts.map(p => new ExprParser(p, line, functions).parse()), line };
+      }
+      if ((m = text.match(/^exit(?:\s+with\s+(.+))?$/)))
+        return { kind: 'exit', expr: m[1] ? exprFrom(m[1], line) : null, line };
+      if ((m = text.match(/^give\s+(.+)$/)))
+        return { kind: 'give', expr: exprFrom(m[1], line), line };
+      if ((m = text.match(/^ask\s+([A-Za-z_]\w*)$/)))
+        return { kind: 'ask', name: m[1], line };
+      if ((m = text.match(/^to\s+([A-Za-z_]\w*)\s*(.*?):$/))) {
+        const raw = m[2].trim() ? m[2].split(/\s+and\s+/).map(s => s.trim()) : [];
+        let variadic = false;
+        const params = raw.map((param, i) => {
+          const many = param.match(/^many\s+([A-Za-z_]\w*)$/);
+          if (many) {
+            if (i !== raw.length - 1)
+              throw new UpiError('many ... must be the last parameter', line);
+            variadic = true;
+            return many[1];
+          }
+          if (param === 'many')
+            throw new UpiError('many needs a name, like: to total many numbers:', line);
+          return param;
+        });
+        return { kind: 'function', name: m[1], params, variadic, body: parseBody(indent), line };
+      }
+      if ((m = text.match(/^when\s+(.+):$/))) {
+        const stmt = { kind: 'when', cond: exprFrom(m[1], line), body: parseBody(indent), otherwise: null, line };
+        if (pos < lines.length && lines[pos].indent === indent && lines[pos].text === 'otherwise:') {
+          pos++;
+          stmt.otherwise = parseBody(indent);
+        }
+        return stmt;
+      }
+      if ((m = text.match(/^while\s+(.+):$/)))
+        return { kind: 'while', cond: exprFrom(m[1], line), body: parseBody(indent), line };
+      if ((m = text.match(/^repeat\s+(.+)\s+times:$/)))
+        return { kind: 'repeat', count: exprFrom(m[1], line), body: parseBody(indent), line };
+      if ((m = text.match(/^for\s+each\s+([A-Za-z_]\w*)\s+in\s+(.+):$/)))
+        return { kind: 'forEach', name: m[1], expr: exprFrom(m[2], line), body: parseBody(indent), line };
+      if ((m = text.match(/^add\s+(.+)\s+to\s+([A-Za-z_]\w*)$/)) && functions.add === undefined)
+        return { kind: 'addTo', expr: exprFrom(m[1], line), name: m[2], line };
+      if ((m = text.match(/^set\s+field\s+(.+?)\s+of\s+([A-Za-z_]\w*)\s+to\s+(.+)$/)))
+        return { kind: 'setField', key: exprFrom(m[1], line), name: m[2], expr: exprFrom(m[3], line), line };
+      if ((m = text.match(/^set\s+item\s+(.+)\s+of\s+([A-Za-z_]\w*)\s+to\s+(.+)$/)))
+        return { kind: 'setItem', index: exprFrom(m[1], line), name: m[2], expr: exprFrom(m[3], line), line };
+      if ((m = text.match(/^remove\s+field\s+(.+)\s+from\s+([A-Za-z_]\w*)$/)))
+        return { kind: 'removeField', key: exprFrom(m[1], line), name: m[2], line };
+      if ((m = text.match(/^remove\s+(first|last)\s+from\s+([A-Za-z_]\w*)$/)))
+        return { kind: 'remove', which: m[1], name: m[2], line };
+      if ((m = text.match(/^remove\s+item\s+(.+)\s+from\s+([A-Za-z_]\w*)$/)))
+        return { kind: 'remove', which: 'item', index: exprFrom(m[1], line), name: m[2], line };
+      if ((m = text.match(/^(write|append)\s+(.+)\s+to\s+file\s+(.+)$/)))
+        return { kind: m[1] + 'File', expr: exprFrom(m[2], line), path: exprFrom(m[3], line), line };
+      // bare expression statement, e.g. a function call for its effect
+      return { kind: 'expr', expr: exprFrom(text, line), line };
+    }
+
+    const program = lines.length ? parseBlock(lines[0].indent) : [];
+    if (pos < lines.length) throw new UpiError('unexpected indentation', lines[pos].line);
+    return program;
+  }
+
+  // ---------- executor ----------
+  // Records are Maps (field order is kept), JSON null is null ("nothing").
+  // Date/time moments are UpiTime: whole epoch seconds in UTC, years
+  // 0001-9999. UTC keeps playground and native results identical on
+  // every machine, so tests never depend on the host timezone.
+  class UpiTime { constructor(seconds) { this.seconds = seconds; } }
+  const MIN_TIME = -62135596800, MAX_TIME = 253402300799;
+  function makeTime(seconds, line) {
+    if (!isFinite(seconds) || !Number.isInteger(seconds))
+      throw new UpiError('date/time needs whole seconds', line);
+    if (seconds < MIN_TIME || seconds > MAX_TIME)
+      throw new UpiError('date/time out of range (years 0001 to 9999)', line);
+    return new UpiTime(seconds);
+  }
+  const isLeap = y => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+  function daysInMonth(y, m) {
+    return [31, isLeap(y) ? 29 : 28, 31, 30, 31, 30,
+            31, 31, 30, 31, 30, 31][m - 1];
+  }
+  // Civil date <-> epoch days (Howard Hinnant's algorithms).
+  function daysFromCivil(y, m, d) {
+    y -= m <= 2 ? 1 : 0;
+    const era = Math.floor(y / 400);
+    const yoe = y - era * 400;
+    const doy = Math.floor((153 * (m + (m > 2 ? -3 : 9)) + 2) / 5) + d - 1;
+    const doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
+    return era * 146097 + doe - 719468;
+  }
+  function timeParts(seconds) {
+    const days = Math.floor(seconds / 86400);
+    const rem = seconds - days * 86400;
+    let z = days + 719468;
+    const era = Math.floor(z / 146097);
+    const doe = z - era * 146097;
+    const yoe = Math.floor((doe - Math.floor(doe / 1460) +
+      Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365);
+    const doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
+    const mp = Math.floor((5 * doy + 2) / 153);
+    const day = doy - Math.floor((153 * mp + 2) / 5) + 1;
+    const month = mp + (mp < 10 ? 3 : -9);
+    const year = yoe + era * 400 + (month <= 2 ? 1 : 0);
+    return { year, month, day,
+      hour: Math.floor(rem / 3600),
+      minute: Math.floor((rem % 3600) / 60),
+      second: rem % 60,
+      weekday: ((days % 7) + 11) % 7 }; // 1970-01-01 was a Thursday
+  }
+  const pad = (n, w) => String(n).padStart(w, '0');
+  function timeText(v) {
+    const t = timeParts(v.seconds);
+    return `${pad(t.year, 4)}-${pad(t.month, 2)}-${pad(t.day, 2)} ` +
+      `${pad(t.hour, 2)}:${pad(t.minute, 2)}:${pad(t.second, 2)} UTC`;
+  }
+  function timeIso(v) {
+    const t = timeParts(v.seconds);
+    return `${pad(t.year, 4)}-${pad(t.month, 2)}-${pad(t.day, 2)}T` +
+      `${pad(t.hour, 2)}:${pad(t.minute, 2)}:${pad(t.second, 2)}Z`;
+  }
+  // Strict "2026-12-28" for date, plus " 20:55", " 20:55:18", "T...Z"
+  // for moment. 2026-02-30 is an error, never rolled into March.
+  function parseDateText(text, withTime, line) {
+    const bad = () => {
+      throw new UpiError(withTime
+        ? 'invalid moment, write it like "2026-12-28 20:55:18"'
+        : 'invalid date, write it like "2026-12-28"', line);
+    };
+    const m = text.match(/^(\d{4})-(\d{2})-(\d{2})(.*)$/s);
+    if (!m) bad();
+    const year = +m[1], month = +m[2], day = +m[3];
+    if (year < 1 || month < 1 || month > 12 ||
+        day < 1 || day > daysInMonth(year, month)) bad();
+    let seconds = daysFromCivil(year, month, day) * 86400;
+    const rest = m[4];
+    if (!withTime) {
+      if (rest !== '') bad();
+      return makeTime(seconds, line);
+    }
+    if (rest === '') return makeTime(seconds, line);
+    const t = rest.match(/^[ T](\d{2}):(\d{2})(?::(\d{2}))?Z?$/);
+    if (!t) bad();
+    const hour = +t[1], minute = +t[2], second = t[3] ? +t[3] : 0;
+    if (hour > 23 || minute > 59 || second > 59) bad();
+    return makeTime(seconds + hour * 3600 + minute * 60 + second, line);
+  }
+  function clone(v) {
+    if (v instanceof UpiTime) return new UpiTime(v.seconds);
+    if (Array.isArray(v)) return v.map(clone);
+    if (v instanceof Map) return new Map([...v].map(([k, x]) => [k, clone(x)]));
+    return v;
+  }
+  function truthy(v) {
+    if (v instanceof UpiTime) return true;
+    if (Array.isArray(v)) return v.length > 0;
+    if (v instanceof Map) return v.size > 0;
+    return !!v;
+  }
+  function format(v) {
+    if (v === null) return 'nothing';
+    if (v instanceof UpiTime) return timeText(v);
+    if (Array.isArray(v))
+      return '[' + v.map(x => typeof x === 'string' ? JSON.stringify(x) : format(x)).join(', ') + ']';
+    if (v instanceof Map)
+      return '{' + [...v].map(([k, x]) =>
+        JSON.stringify(k) + ': ' + (typeof x === 'string' ? JSON.stringify(x) : format(x))).join(', ') + '}';
+    if (typeof v === 'number') {
+      if (Number.isInteger(v)) return String(v);
+      return String(parseFloat(v.toPrecision(15)));
+    }
+    return String(v);
+  }
+  // Compact JSON text for `json of x` (nothing writes as null).
+  function jsonText(v) {
+    if (v === null) return 'null';
+    if (v instanceof UpiTime) return JSON.stringify(timeIso(v));
+    if (typeof v === 'string') return JSON.stringify(v);
+    if (Array.isArray(v)) return '[' + v.map(jsonText).join(',') + ']';
+    if (v instanceof Map)
+      return '{' + [...v].map(([k, x]) => JSON.stringify(k) + ':' + jsonText(x)).join(',') + '}';
+    return format(v);
+  }
+  // Strict JSON reader for `parse json text`, mirroring the native one:
+  // objects become records, arrays lists, true/false 1/0, null nothing.
+  function parseJson(text, line) {
+    let pos = 0;
+    const die = what => { throw new UpiError(`invalid json at character ${pos + 1}: ${what}`, line); };
+    const skip = () => { while (' \t\n\r'.includes(text[pos])) pos++; };
+    function parseString() {
+      if (text[pos] !== '"') die('expected a string');
+      pos++;
+      let out = '';
+      for (;;) {
+        if (pos >= text.length) die('unterminated string');
+        const c = text[pos++];
+        if (c === '"') break;
+        if (c < ' ') die('control character in string');
+        if (c !== '\\') { out += c; continue; }
+        if (pos >= text.length) die('unterminated string');
+        const e = text[pos++];
+        const simple = { '"': '"', '\\': '\\', '/': '/', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' };
+        if (e in simple) { out += simple[e]; continue; }
+        if (e !== 'u') die('bad escape in string');
+        const hex4 = () => {
+          const h = text.slice(pos, pos + 4);
+          if (!/^[0-9a-fA-F]{4}$/.test(h)) die('bad \\u escape');
+          pos += 4;
+          return parseInt(h, 16);
+        };
+        let cp = hex4();
+        if (cp >= 0xD800 && cp <= 0xDBFF) {
+          if (text[pos] !== '\\' || text[pos + 1] !== 'u') die('lone surrogate in string');
+          pos += 2;
+          const low = hex4();
+          if (low < 0xDC00 || low > 0xDFFF) die('bad surrogate pair');
+          cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00);
+        } else if (cp >= 0xDC00 && cp <= 0xDFFF) die('lone surrogate in string');
+        out += String.fromCodePoint(cp);
+      }
+      if (out.length > 1024) die('string too long');
+      return out;
+    }
+    function parseNumber() {
+      const start = pos;
+      if (text[pos] === '-') pos++;
+      if (text[pos] === '0') pos++;
+      else if (/[1-9]/.test(text[pos] || '')) { while (/[0-9]/.test(text[pos] || '')) pos++; }
+      else die('bad number');
+      let integer = true;
+      if (text[pos] === '.') {
+        integer = false; pos++;
+        if (!/[0-9]/.test(text[pos] || '')) die('bad number');
+        while (/[0-9]/.test(text[pos] || '')) pos++;
+      }
+      if (text[pos] === 'e' || text[pos] === 'E') {
+        integer = false; pos++;
+        if (text[pos] === '+' || text[pos] === '-') pos++;
+        if (!/[0-9]/.test(text[pos] || '')) die('bad number');
+        while (/[0-9]/.test(text[pos] || '')) pos++;
+      }
+      const num = Number(text.slice(start, pos));
+      if (!isFinite(num)) die('number too large');
+      if (integer && Math.abs(num) > MAX_SAFE)
+        throw new UpiError('number too large to represent exactly', line);
+      return num === 0 ? 0 : num;
+    }
+    function parseValue(depth) {
+      if (depth > 64) die('nested too deeply');
+      skip();
+      const c = text[pos];
+      if (c === '{') {
+        pos++;
+        const out = new Map();
+        skip();
+        if (text[pos] === '}') { pos++; return out; }
+        for (;;) {
+          skip();
+          const key = parseString();
+          skip();
+          if (text[pos] !== ':') die("expected ':' after field name");
+          pos++;
+          out.set(key, parseValue(depth + 1));
+          if (out.size > 1024) die('record has too many fields');
+          skip();
+          if (text[pos] === ',') { pos++; continue; }
+          if (text[pos] === '}') { pos++; return out; }
+          die("expected ',' or '}' in object");
+        }
+      }
+      if (c === '[') {
+        pos++;
+        const out = [];
+        skip();
+        if (text[pos] === ']') { pos++; return out; }
+        for (;;) {
+          out.push(parseValue(depth + 1));
+          if (out.length > 8192) die('list too long');
+          skip();
+          if (text[pos] === ',') { pos++; continue; }
+          if (text[pos] === ']') { pos++; return out; }
+          die("expected ',' or ']' in array");
+        }
+      }
+      if (c === '"') return parseString();
+      if (c === '-' || /[0-9]/.test(c || '')) return parseNumber();
+      if (text.startsWith('true', pos)) { pos += 4; return 1; }
+      if (text.startsWith('false', pos)) { pos += 5; return 0; }
+      if (text.startsWith('null', pos)) { pos += 4; return null; }
+      die(c ? 'unexpected character' : 'unexpected end of json');
+    }
+    const value = parseValue(0);
+    skip();
+    if (pos < text.length) die('extra characters after the json value');
+    return value;
+  }
+  function checkNumber(v, line) {
+    if (typeof v === 'number' && Number.isInteger(v) && Math.abs(v) > MAX_SAFE)
+      throw new UpiError('number too large to represent exactly', line);
+    return v;
+  }
+
+  function run(source, options) {
+    options = options || {};
+    const input = (options.input || []).slice();
+    const output = [];
+    const files = new Map(Object.entries(options.files || {}));
+    const functions = new Map();
+    const globals = new Set();
+    let steps = 0, callDepth = 0;
+    const step = line => {
+      if (++steps > MAX_STEPS)
+        throw new UpiError('program ran too long (playground safety cap)', line);
+    };
+
+    function evalExpr(node, env) {
+      step(node.line);
+      switch (node.kind) {
+        case 'number': return node.value;
+        case 'string': return node.value;
+        case 'list': return node.items.map(e => clone(evalExpr(e, env)));
+        case 'record': {
+          const out = new Map();
+          for (const [key, e] of node.fields) out.set(key, clone(evalExpr(e, env)));
+          return out;
+        }
+        case 'nothing': return null;
+        case 'parseJson':
+          return parseJson(needText(evalExpr(node.expr, env), node.line), node.line);
+        case 'jsonOf': {
+          const text = jsonText(evalExpr(node.expr, env));
+          if (text.length > 1024) throw new UpiError('string too long', node.line);
+          return text;
+        }
+        case 'fieldOf': {
+          const key = needText(evalExpr(node.key, env), node.line);
+          const v = evalExpr(node.expr, env);
+          if (!(v instanceof Map)) throw new UpiError('field needs a record', node.line);
+          if (!v.has(key)) throw new UpiError(`record has no field '${key}'`, node.line);
+          return clone(v.get(key));
+        }
+        case 'fieldsOf': {
+          const v = evalExpr(node.expr, env);
+          if (!(v instanceof Map)) throw new UpiError('fields needs a record', node.line);
+          return [...v.keys()];
+        }
+        case 'arguments': return [];
+        case 'now': return makeTime(Math.floor(Date.now() / 1000), node.line);
+        case 'today':
+          return makeTime(Math.floor(Date.now() / 1000 / 86400) * 86400, node.line);
+        case 'dateParse': case 'momentParse':
+          return parseDateText(needText(evalExpr(node.expr, env), node.line),
+            node.kind === 'momentParse', node.line);
+        case 'momentTimestamp': {
+          const v = evalExpr(node.expr, env);
+          if (typeof v !== 'number')
+            throw new UpiError('moment at timestamp needs a number of seconds', node.line);
+          return makeTime(v, node.line);
+        }
+        case 'timePart': case 'dateText': case 'timeText': {
+          const v = evalExpr(node.expr, env);
+          if (!(v instanceof UpiTime))
+            throw new UpiError('that needs a date/time, like date "2026-12-28"', node.line);
+          const t = timeParts(v.seconds);
+          if (node.kind === 'dateText')
+            return `${pad(t.year, 4)}-${pad(t.month, 2)}-${pad(t.day, 2)}`;
+          if (node.kind === 'timeText')
+            return `${pad(t.hour, 2)}:${pad(t.minute, 2)}:${pad(t.second, 2)}`;
+          switch (node.which) {
+            case 'year': return t.year;
+            case 'month': return t.month;
+            case 'day': return t.day;
+            case 'hour': return t.hour;
+            case 'minute': return t.minute;
+            case 'second': return t.second;
+            case 'timestamp': return v.seconds;
+            case 'weekday':
+              return ['Sunday', 'Monday', 'Tuesday', 'Wednesday',
+                      'Thursday', 'Friday', 'Saturday'][t.weekday];
+            case 'monthName':
+              return ['January', 'February', 'March', 'April', 'May', 'June',
+                      'July', 'August', 'September', 'October', 'November',
+                      'December'][t.month - 1];
+          }
+          throw new UpiError('cannot evaluate ' + node.which, node.line);
+        }
+        case 'between': {
+          const a = evalExpr(node.left, env), b = evalExpr(node.right, env);
+          if (!(a instanceof UpiTime) || !(b instanceof UpiTime))
+            throw new UpiError('between needs two dates/times', node.line);
+          return (b.seconds - a.seconds) / TIME_UNITS[node.unit];
+        }
+        case 'variable': {
+          if (!env.has(node.name)) throw new UpiError(`unknown name "${node.name}"`, node.line);
+          return env.get(node.name);
+        }
+        case 'negate': return checkNumber(-needNumber(evalExpr(node.expr, env), node.line), node.line);
+        case 'not': return truthy(evalExpr(node.expr, env)) ? 0 : 1;
+        case 'binary': return evalBinary(node, env);
+        case 'contains': {
+          const l = evalExpr(node.left, env), r = evalExpr(node.right, env);
+          if (typeof l === 'string' && typeof r === 'string') return l.includes(r) ? 1 : 0;
+          if (Array.isArray(l)) return l.some(x => valuesEqual(x, r)) ? 1 : 0;
+          if (l instanceof Map && typeof r === 'string') return l.has(r) ? 1 : 0;
+          throw new UpiError('contains needs text, a list, or a record and a field name', node.line);
+        }
+        case 'startsWith': case 'endsWith': {
+          const l = needText(evalExpr(node.left, env), node.line);
+          const r = needText(evalExpr(node.right, env), node.line);
+          return (node.kind === 'startsWith' ? l.startsWith(r) : l.endsWith(r)) ? 1 : 0;
+        }
+        case 'lengthOf': {
+          const v = evalExpr(node.expr, env);
+          if (typeof v === 'string' || Array.isArray(v)) return v.length;
+          if (v instanceof Map) return v.size;
+          throw new UpiError('length needs text, a list, or a record', node.line);
+        }
+        case 'firstOf': case 'lastOf': {
+          const v = evalExpr(node.expr, env);
+          if (typeof v === 'string' || Array.isArray(v)) {
+            if (!v.length) throw new UpiError('nothing there (empty)', node.line);
+            return clone(node.kind === 'firstOf' ? v[0] : v[v.length - 1]);
+          }
+          throw new UpiError('first/last needs text or a list; use field ... of ... for a record', node.line);
+        }
+        case 'itemOf': {
+          const v = evalExpr(node.expr, env);
+          const idx = needNumber(evalExpr(node.index, env), node.line);
+          if (typeof v !== 'string' && !Array.isArray(v))
+            throw new UpiError('item needs text or a list; use field ... of ... for a record', node.line);
+          if (!Number.isInteger(idx) || idx < 1 || idx > v.length)
+            throw new UpiError(`item ${idx} does not exist`, node.line);
+          return clone(v[idx - 1]);
+        }
+        case 'uppercaseOf': return needText(evalExpr(node.expr, env), node.line).toUpperCase();
+        case 'lowercaseOf': return needText(evalExpr(node.expr, env), node.line).toLowerCase();
+        case 'trim': return needText(evalExpr(node.expr, env), node.line).trim();
+        case 'replace': {
+          const text = needText(evalExpr(node.expr, env), node.line);
+          const from = needText(evalExpr(node.from, env), node.line);
+          const to = needText(evalExpr(node.to, env), node.line);
+          return from === '' ? text : text.split(from).join(to);
+        }
+        case 'split': {
+          const text = needText(evalExpr(node.expr, env), node.line);
+          const by = needText(evalExpr(node.by, env), node.line);
+          return by === '' ? [text] : text.split(by);
+        }
+        case 'join': {
+          const list = evalExpr(node.expr, env);
+          if (!Array.isArray(list)) throw new UpiError('join needs a list', node.line);
+          return list.map(format).join(needText(evalExpr(node.with, env), node.line));
+        }
+        case 'readFile': {
+          const path = needText(evalExpr(node.expr, env), node.line);
+          if (!files.has(path)) throw new UpiError(`file "${path}" does not exist`, node.line);
+          return files.get(path);
+        }
+        case 'readLines': {
+          const path = needText(evalExpr(node.expr, env), node.line);
+          if (!files.has(path)) throw new UpiError(`file "${path}" does not exist`, node.line);
+          const text = files.get(path);
+          const lines = text.split('\n');
+          if (lines.length && lines[lines.length - 1] === '') lines.pop();
+          return lines;
+        }
+        case 'fileExists':
+          return files.has(needText(evalExpr(node.expr, env), node.line)) ? 1 : 0;
+        case 'call': return callFunction(node, env);
+        default: throw new UpiError('cannot evaluate ' + node.kind, node.line);
+      }
+    }
+    function needNumber(v, line) {
+      if (typeof v !== 'number') throw new UpiError('expected a number', line);
+      return v;
+    }
+    function needText(v, line) {
+      if (typeof v !== 'string') throw new UpiError('expected text', line);
+      return v;
+    }
+    function valuesEqual(a, b) {
+      if (a instanceof UpiTime || b instanceof UpiTime)
+        return a instanceof UpiTime && b instanceof UpiTime &&
+          a.seconds === b.seconds;
+      if (Array.isArray(a) && Array.isArray(b))
+        return a.length === b.length && a.every((x, i) => valuesEqual(x, b[i]));
+      if (a instanceof Map && b instanceof Map)
+        return a.size === b.size &&
+          [...a].every(([k, x]) => b.has(k) && valuesEqual(x, b.get(k)));
+      return a === b;
+    }
+    function evalBinary(node, env) {
+      const l = evalExpr(node.left, env), r = evalExpr(node.right, env);
+      switch (node.op) {
+        case 'and': return truthy(l) && truthy(r) ? 1 : 0;
+        case 'or': return truthy(l) || truthy(r) ? 1 : 0;
+        case '+':
+          if (l instanceof UpiTime && r instanceof UpiTime)
+            throw new UpiError('cannot add two dates/times; subtract them or add a duration like 7 days', node.line);
+          if ((l instanceof UpiTime || r instanceof UpiTime) &&
+              typeof l !== 'string' && typeof r !== 'string') {
+            const moment = l instanceof UpiTime ? l : r;
+            const amount = l instanceof UpiTime ? r : l;
+            if (typeof amount !== 'number')
+              throw new UpiError('adding to a date/time needs a duration like 7 days', node.line);
+            return makeTime(moment.seconds + amount, node.line);
+          }
+          if (Array.isArray(l) && Array.isArray(r)) return clone(l).concat(clone(r));
+          if (l instanceof Map && r instanceof Map) {
+            const out = clone(l);
+            for (const [k, x] of r) out.set(k, clone(x));
+            return out;
+          }
+          if (typeof l === 'string' || typeof r === 'string') return format(l) + format(r);
+          if (Array.isArray(l) || Array.isArray(r) || l instanceof Map || r instanceof Map)
+            throw new UpiError('cannot add a single value to a list or record', node.line);
+          return checkNumber(needNumber(l, node.line) + needNumber(r, node.line), node.line);
+        case '-':
+          if (l instanceof UpiTime && r instanceof UpiTime)
+            return l.seconds - r.seconds;
+          if (l instanceof UpiTime) {
+            if (typeof r !== 'number')
+              throw new UpiError('subtracting from a date/time needs a duration like 7 days', node.line);
+            return makeTime(l.seconds - r, node.line);
+          }
+          if (r instanceof UpiTime)
+            throw new UpiError('subtracting from a date/time needs a duration like 7 days', node.line);
+          return checkNumber(needNumber(l, node.line) - needNumber(r, node.line), node.line);
+        case '*': return checkNumber(needNumber(l, node.line) * needNumber(r, node.line), node.line);
+        case '/':
+          if (needNumber(r, node.line) === 0) throw new UpiError('division by zero', node.line);
+          return checkNumber(needNumber(l, node.line) / r, node.line);
+        case '%':
+          if (needNumber(r, node.line) === 0) throw new UpiError('division by zero', node.line);
+          return checkNumber(needNumber(l, node.line) % r, node.line);
+        case '==': return valuesEqual(l, r) ? 1 : 0;
+        case '!=': return valuesEqual(l, r) ? 0 : 1;
+        case '>': case '<': case '>=': case '<=': {
+          if (l instanceof UpiTime || r instanceof UpiTime) {
+            if (!(l instanceof UpiTime) || !(r instanceof UpiTime))
+              throw new UpiError('cannot compare a date/time with another kind of value', node.line);
+            const a = l.seconds, b = r.seconds;
+            return ({ '>': a > b, '<': a < b, '>=': a >= b, '<=': a <= b })[node.op] ? 1 : 0;
+          }
+          const bothText = typeof l === 'string' && typeof r === 'string';
+          if (!bothText) { needNumber(l, node.line); needNumber(r, node.line); }
+          return ({ '>': l > r, '<': l < r, '>=': l >= r, '<=': l <= r })[node.op] ? 1 : 0;
+        }
+      }
+    }
+    function callFunction(node, env) {
+      const fn = functions.get(node.name);
+      if (!fn) throw new UpiError(`unknown function "${node.name}"`, node.line);
+      if (fn.variadic ? node.args.length < fn.params.length - 1
+                      : node.args.length !== fn.params.length)
+        throw new UpiError(fn.variadic
+          ? `"${node.name}" needs at least ${fn.params.length - 1} value(s), got ${node.args.length}`
+          : `"${node.name}" takes ${fn.params.length} value(s), got ${node.args.length}`, node.line);
+      if (++callDepth > MAX_CALL_DEPTH) { callDepth--; throw new UpiError('calls nested too deep', node.line); }
+      try {
+        // deep snapshot: locals (and record/list edits) never leak
+        const local = new Map([...env].map(([k, v]) => [k, clone(v)]));
+        const fixed = fn.variadic ? fn.params.length - 1 : fn.params.length;
+        for (let i = 0; i < fixed; i++)
+          local.set(fn.params[i], clone(evalExpr(node.args[i], env)));
+        if (fn.variadic)
+          local.set(fn.params[fixed],
+                    node.args.slice(fixed).map(a => clone(evalExpr(a, env))));
+        let result = 0;
+        try {
+          execBlock(fn.body, local);
+        } catch (e) {
+          if (e instanceof GiveSignal) result = clone(e.value);
+          else throw e;
+        } finally {
+          // globals keep their new values; a parameter with a
+          // global's name still shadows it locally
+          for (const name of globals)
+            if (!fn.params.includes(name) && local.has(name))
+              env.set(name, clone(local.get(name)));
+        }
+        return result;
+      } finally { callDepth--; }
+    }
+    function needList(env, name, line) {
+      const v = env.get(name);
+      if (!Array.isArray(v)) throw new UpiError(`"${name}" is not a list`, line);
+      return v;
+    }
+    function needRecord(env, name, line) {
+      const v = env.get(name);
+      if (!(v instanceof Map)) throw new UpiError(`"${name}" is not a record`, line);
+      return v;
+    }
+    function execBlock(stmts, env) { for (const s of stmts) exec(s, env); }
+    function exec(stmt, env) {
+      step(stmt.line);
+      switch (stmt.kind) {
+        case 'let': env.set(stmt.name, clone(evalExpr(stmt.expr, env))); break;
+        case 'global':
+          globals.add(stmt.name);
+          env.set(stmt.name, clone(evalExpr(stmt.expr, env)));
+          break;
+        case 'show': output.push(stmt.exprs.map(e => format(evalExpr(e, env))).join(' ')); break;
+        case 'exit': {
+          let code = 0;
+          if (stmt.expr) {
+            code = evalExpr(stmt.expr, env);
+            if (!Number.isInteger(code) || code < 0 || code > 255)
+              throw new UpiError('exit code must be a whole number from 0 to 255', stmt.line);
+          }
+          throw new ExitSignal(code);
+        }
+        case 'give': throw new GiveSignal(evalExpr(stmt.expr, env));
+        case 'ask': {
+          if (!input.length) throw new UpiError('ask: no more input (add values in the Input box)', stmt.line);
+          const raw = String(input.shift()).trim();
+          const num = Number(raw);
+          env.set(stmt.name, raw !== '' && isFinite(num) ? num : raw);
+          break;
+        }
+        case 'function': functions.set(stmt.name, stmt); break;
+        case 'when':
+          if (truthy(evalExpr(stmt.cond, env))) execBlock(stmt.body, env);
+          else if (stmt.otherwise) execBlock(stmt.otherwise, env);
+          break;
+        case 'while':
+          while (truthy(evalExpr(stmt.cond, env))) { step(stmt.line); execBlock(stmt.body, env); }
+          break;
+        case 'repeat': {
+          const n = needNumber(evalExpr(stmt.count, env), stmt.line);
+          for (let i = 0; i < n; i++) { step(stmt.line); execBlock(stmt.body, env); }
+          break;
+        }
+        case 'forEach': {
+          const value = evalExpr(stmt.expr, env);
+          const list = value instanceof Map ? [...value.keys()] : value;
+          if (!Array.isArray(list)) throw new UpiError('for each needs a list or a record', stmt.line);
+          for (const item of list.slice()) { step(stmt.line); env.set(stmt.name, clone(item)); execBlock(stmt.body, env); }
+          break;
+        }
+        case 'addTo': {
+          const current = env.get(stmt.name);
+          if (current instanceof UpiTime) {
+            const amount = evalExpr(stmt.expr, env);
+            if (typeof amount !== 'number')
+              throw new UpiError('adding to a date/time needs a duration like 7 days', stmt.line);
+            env.set(stmt.name, makeTime(current.seconds + amount, stmt.line));
+          } else {
+            needList(env, stmt.name, stmt.line).push(clone(evalExpr(stmt.expr, env)));
+          }
+          break;
+        }
+        case 'setField': {
+          const record = needRecord(env, stmt.name, stmt.line);
+          const key = needText(evalExpr(stmt.key, env), stmt.line);
+          record.set(key, clone(evalExpr(stmt.expr, env)));
+          break;
+        }
+        case 'removeField': {
+          const record = needRecord(env, stmt.name, stmt.line);
+          const key = needText(evalExpr(stmt.key, env), stmt.line);
+          if (!record.delete(key))
+            throw new UpiError(`record has no field '${key}'`, stmt.line);
+          break;
+        }
+        case 'setItem': {
+          const list = needList(env, stmt.name, stmt.line);
+          const idx = needNumber(evalExpr(stmt.index, env), stmt.line);
+          if (!Number.isInteger(idx) || idx < 1 || idx > list.length)
+            throw new UpiError(`item ${idx} does not exist`, stmt.line);
+          list[idx - 1] = clone(evalExpr(stmt.expr, env));
+          break;
+        }
+        case 'remove': {
+          const list = needList(env, stmt.name, stmt.line);
+          if (!list.length) throw new UpiError('cannot remove from an empty list', stmt.line);
+          if (stmt.which === 'first') list.shift();
+          else if (stmt.which === 'last') list.pop();
+          else {
+            const idx = needNumber(evalExpr(stmt.index, env), stmt.line);
+            if (!Number.isInteger(idx) || idx < 1 || idx > list.length)
+              throw new UpiError(`item ${idx} does not exist`, stmt.line);
+            list.splice(idx - 1, 1);
+          }
+          break;
+        }
+        case 'writeFile': case 'appendFile': {
+          const path = needText(evalExpr(stmt.path, env), stmt.line);
+          const text = format(evalExpr(stmt.expr, env));
+          files.set(path, stmt.kind === 'appendFile' ? (files.get(path) || '') + text : text);
+          break;
+        }
+        case 'expr': evalExpr(stmt.expr, env); break;
+        default: throw new UpiError('cannot run ' + stmt.kind, stmt.line);
+      }
+    }
+
+    const program = parseProgram(source);
+    try {
+      execBlock(program, new Map());
+    } catch (e) {
+      if (e instanceof ExitSignal) return { output: output.join('\n') + (output.length ? '\n' : ''), files: Object.fromEntries(files), exitCode: e.code };
+      if (e instanceof GiveSignal) throw new UpiError('give outside a function');
+      throw e;
+    }
+    return { output: output.join('\n') + (output.length ? '\n' : ''), files: Object.fromEntries(files) };
+  }
+
+  return { run, UpiError, version: '0.5 (experimental, playground)' };
+});

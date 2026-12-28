@@ -1,0 +1,11 @@
+repeat 2 times:
+    when 1:
+        show "x"
+    show "y"
+show "z"
+repeat 2 times:
+    when 0:
+        show "hidden"
+    otherwise:
+        show "shown"
+    show "tail"

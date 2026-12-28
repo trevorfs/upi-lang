@@ -1,0 +1,9 @@
+write "first line\n" to file "tests/file-test.txt"
+append "second line\n" to file "tests/file-test.txt"
+let lines be read lines from file "tests/file-test.txt"
+show length of lines
+show item 1 of lines
+show item 2 of lines
+show file "tests/file-test.txt" exists then file "tests/no-such-file.txt" exists
+let text be read file "tests/file-test.txt"
+show length of text

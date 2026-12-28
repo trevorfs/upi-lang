@@ -1,0 +1,2 @@
+let reply be http get "https://user:pass@127.0.0.1/hello"
+show field "body" of reply

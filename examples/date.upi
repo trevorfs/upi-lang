@@ -1,0 +1,7 @@
+let start be date "2026-12-28"
+let deadline be start + 7 days
+show "start" then start
+show "deadline" then date of deadline then weekday of deadline
+show "days left" then days between start and deadline
+let meeting be moment "2026-12-28 20:55:18"
+show "meeting" then time of meeting

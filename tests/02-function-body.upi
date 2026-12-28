@@ -1,0 +1,9 @@
+to max a and b:
+    let bigger be a
+    when b > a:
+        let bigger be b
+    show "checking"
+    give bigger
+    show "never"
+show max 10 and 3
+show max 3 and 10

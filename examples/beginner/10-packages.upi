@@ -1,0 +1,6 @@
+# 10: Use a library. Run from the repo root so stdlib/ is found:
+#   ./native/upi examples/beginner/10-packages.upi
+use "mathx"
+
+show clamp 15 and 0 and 10
+show average list of 10 and 20 and 30

@@ -1,0 +1,19 @@
+let a be 99
+to add a and b:
+    let c be a + b
+    give c
+show add add 1 and 2 and 3
+show a
+to hunt n:
+    repeat 100 times:
+        when n > 5:
+            give "found"
+    give "lost"
+show hunt 9
+show hunt 2
+to count n:
+    when n == 0:
+        give 0
+    give 1 + count (n - 1)
+show count 200
+show "a" + "b" then not false

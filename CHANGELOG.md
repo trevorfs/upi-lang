@@ -1,0 +1,191 @@
+# Changelog
+
+All notable changes to Upi are recorded here. Upi is experimental, so
+syntax and behavior may change between versions.
+
+## Unreleased
+
+- Install/embed/upgrade packaging: `./install.sh` (no sudo, installs
+  binary, `libupi.a`/`.so`, `include/upi.h`, pkg-config file, stdlib,
+  docs, examples), `make lib` / `install` / `uninstall` / `dist`,
+  and a `CMakeLists.txt` (`upi::upi` for `add_subdirectory`).
+- Embedding API (`include/upi.h`): `upi_version()`,
+  `upi_run_source()`, `upi_run_file()` run programs inside a host
+  process; errors and `exit with N` return a status code instead of
+  terminating the host, and state resets between runs. One run at a
+  time (not thread-safe). Example host in `examples/embed/host.c`,
+  test in `tests/embed_test.c` (`make test-embed`).
+- JavaScript package metadata (`package.json`, `index.d.ts`) so the
+  playground engine can be `require()`d with types.
+- Installed `upi` finds its standard library relative to the binary
+  on Linux (`<prefix>/share/upi/stdlib`); `UPI_HOME` still works
+  everywhere. New docs: `docs/INSTALL.md`, `docs/EMBEDDING.md`,
+  `docs/UPGRADING.md`.
+
+- Websites (native only): `serve website on port 8080 with handle`
+  runs a small HTTP server whose handler is an ordinary Upi function.
+  It receives a request record (`method`, `path`, `query`, `body`,
+  `headers`) and gives back HTML text or a `status`/`body`/`type`/
+  `headers` record. Default bind is `127.0.0.1`; `at "0.0.0.0"`
+  listens on every interface. Example in `examples/website.upi`,
+  checked locally in VM and `--tree` mode. Limits: sequential
+  requests, 1024-character text bodies, no HTTPS server, auth, static
+  files, or concurrency yet; playground and self-hosting compiler
+  reject it clearly for now.
+
+## v0.5 — 2026-12-28
+
+- Packages and modules (native only): top-level `use "greet"` loads an
+  installed package from `upi_modules/`, a sibling `.upi` file, or
+  `stdlib/`; each file loads once. `upi init`, `upi install` (local
+  directory or by name from a local `$UPI_REGISTRY` directory; no
+  central registry yet, nothing is downloaded), `upi packages`, and
+  `upi remove` manage `./upi_modules/` and `./upi.json`. Sample
+  packages live in `packages/greet` and `packages/mathx`, with a demo
+  in `examples/package-demo`. Program arguments after the file name
+  are the `arguments` list inside the program.
+- Documentation: `docs/GETTING-STARTED.md` tutorial,
+  `docs/LANGUAGE.md` reference, `docs/PACKAGES.md` package guide, and
+  ten numbered beginner examples in `examples/beginner/` whose exact
+  output is checked by the test runner in VM and `--tree` mode.
+- Variadic functions: a last `many numbers` parameter collects extra
+  arguments into a list (`to total many numbers:`, `total 1 and 2`,
+  `total` alone, `total(10, 20)`), with fixed parameters first
+  (`to greet name and many words:`). Native VM, `--tree`, and
+  playground all support it.
+- `global name be value` (writes inside functions persist), `exit`
+  and `exit with N`, boolean `and`/`or` (both sides evaluated), and
+  bare function calls as statements, in native VM, `--tree`, and
+  playground.
+- Self-hosting stages 1-6 in `selfhost/`: the Upi compiler is
+  written in Upi (`selfhost/compiler.upi`) and compiles the full
+  language — lists/`for each`, records/JSON, dates, files,
+  HTTP/HTTPS, packages, variadic functions — to C, differentially
+  tested against the native interpreter on every run. It compiles
+  itself to byte-identical C (fixpoint), and the shipped generated
+  seed `selfhost/bootstrap.c` builds the compiler with only a C
+  compiler (`make bootstrap`), so Upi no longer needs an interpreter
+  to exist. Details and limits in `selfhost/README.md`.
+- List limit raised from 1024 to 8192 items and the AST node limit
+  from 4096 to 16384 (native and playground), so real programs the
+  size of the compiler itself fit comfortably.
+
+## v0.4 — 2026-12-28
+
+First public-ready release. The native interpreter is a standalone C
+binary; it does not need Python at runtime.
+
+### Language
+
+- Sentence-like syntax: `let name be "lopan"`, `show "Hello" then name`,
+  `to add a and b:` with `give a + b`, called as `show add 2 and 3`.
+- Blocks by indentation; blank lines and `#` comments never end a block.
+- `when` / `otherwise`, `repeat N times`, `while`, `ask` for input.
+- Functions with up to 8 parameters, recursion, and local variables that
+  never leak into the caller. `give` returns immediately.
+- Lists: `list of 10 and 20`, `add 40 to scores`, `item 2 of scores`,
+  `length of scores`, `for each score in scores:`, `contains`, joining
+  with `+`. Lists are copied on assignment.
+- Text tools: `uppercase of`, `lowercase of`, `trim`, `contains`,
+  `starts with`, `ends with`, `replace ... with ... in ...`,
+  `split ... by ...`, `join ... with ...`.
+- Files: `write ... to file ...`, `append ... to file ...`,
+  `read file ...`, `read lines from file ...`, `file ... exists`.
+- Dates and times in UTC (identical results on every machine):
+  `date "2026-12-28"`, `moment "2026-12-28 20:55:18"`, `now`, `today`,
+  durations like `7 days` / `2 hours` as seconds, `start + 7 days`,
+  `days between start and deadline`, `weekday of start`,
+  `month name of start`, `year`/`month`/`day`/`hour`/`minute`/`second
+  of ...`, `date of meeting` and `time of meeting` as text,
+  `timestamp of start`, and `moment at timestamp 0`. Invalid calendar
+  dates such as `2026-02-30` and adding two dates are clear errors.
+- HTTP/HTTPS (native only): `http get "https://example.com/hello"`,
+  `http post "http://..." with "hello"`, and
+  `http post json "http://..." with user` return a record with
+  `status`, `ok`, `body`, and `headers` (lowercased field names).
+  Custom headers via `with headers (record with ...)`. Redirects are
+  followed up to 5 times, `Authorization` is never forwarded to a
+  different host, chunked bodies are decoded, and a non-2xx status is
+  a normal result, not an error. HTTPS uses OpenSSL (TLS 1.2 or
+  newer) in the default `make` build and always verifies the server
+  certificate against the system CA store (or `UPI_CA_FILE` for a
+  private CA) plus the host name; there is no insecure mode, a
+  redirect from https down to http is refused, and a `make TLS=0`
+  build without OpenSSL rejects `https://` URLs with a clear error
+  instead of downgrading them.
+- Records and JSON: `parse json text` (objects become records, arrays
+  become lists, `true`/`false` become `1`/`0`, `null` becomes
+  `nothing`), `json of user` back to compact JSON text,
+  `field "name" of user`, `record with name "lopan" and age 30`,
+  `empty record`, `set field ... of ... to ...`,
+  `remove field ... from ...`, `fields of user`, `contains` for field
+  names, and `for each key in user:`. Invalid JSON fails with a clear
+  error and character position, never a silent wrong value.
+
+### Correctness
+
+- The interpreter is now a tokenizer, a recursive-descent parser that
+  builds a statement and expression AST, and an executor. Parsing has no
+  side effects; syntax errors are reported before anything runs.
+- The AST is compiled to bytecode and run by a stack VM by default
+  (variables in compile-time slots, function calls saving only the
+  slots the callee may write instead of copying the whole environment).
+  Heavy loops run about 2.1-2.5x faster than the tree-walking executor
+  (median of 5, `gcc -O2`; see `benchmarks/README.md`). The tree
+  executor remains available with `--tree`, and VM and tree output,
+  errors, and exit codes are tested identical. The playground still
+  uses a JavaScript tree-walking interpreter and does not get the
+  speedup, only identical results.
+- Operator precedence is correct, including comparisons:
+  `show 2 + 1 > 10` prints `0`.
+- Function bodies run fully (`when`, `let`, `show` included), nested
+  blocks behave, and parameters do not leak.
+- Every limit (lines, line length, tokens, AST size, variables,
+  functions, parameters, name and string length, list size, call depth)
+  fails with a clear, line-numbered error instead of overflowing.
+- Integer arithmetic is exact up to 9007199254740991 (2^53 - 1); beyond
+  that is a clear `number too large to represent exactly` error.
+- `while` has no hidden iteration cap.
+
+### Examples and tests
+
+- Examples: `hello`, `fib`, `guess`, `balance`, `lists`, `text`,
+  `files`, `json`, `date`, `http` (against the local test server),
+  `https` (verified HTTPS), and
+  `expense-tracker`, a small real program that summarises a
+  week of expenses and writes a report file.
+- 44 regression tests in a TLS build (38 without TLS) run by
+  `./tests/run_tests.sh`: `.upi` programs in `tests/` with expected
+  `.out` (and `.err` for programs that must fail), generated bounds
+  tests, and HTTP/HTTPS tests against local servers on `127.0.0.1`
+  (`tests/http_server.py`, throwaway local CA and certificates) in
+  both VM and `--tree` mode, including untrusted and wrong-host
+  certificates and a refused https-to-http downgrade redirect. No
+  external network is touched.
+
+### Known limits
+
+- Experimental: do not rely on Upi for production work yet.
+- `read file` reads at most 1024 characters; use
+  `read lines from file` for bigger files.
+- HTTPS needs a TLS build with OpenSSL (`make`); a `make TLS=0`
+  build is http-only and rejects `https://` URLs clearly. Response
+  bodies are limited to 1024 characters (the string limit), requests
+  time out after 10 seconds, and the playground cannot make HTTP or
+  HTTPS requests.
+- No package manager or standard library yet; that is the v0.5 plan.
+- Not self-hosting yet; the interpreter is written in C. Writing the
+  Upi compiler in Upi is the v1.0 goal.
+
+## v0.3 — 2026-12-28
+
+- Correct blocks, functions, expression parser, bounds checks, and the
+  first regression test suite.
+
+## v0.2 — 2026-12-28
+
+- Native C interpreter compiling to a standalone binary.
+
+## v0.1 — 2026-12-28
+
+- Python prototype proving the sentence-like syntax.

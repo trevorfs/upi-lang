@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Upi logo">
+  <polygon points="140,330 140,446 262,348" fill="#0F766E"/>
+  <rect x="48" y="92" width="416" height="272" rx="68" fill="#0F766E"/>
+  <g fill="none" stroke-width="33.1" stroke-linecap="round">
+    <path d="M 127.5 156.6 V 239.4 A 45.0 45.0 0 0 0 217.5 239.4 V 156.6" stroke="#F8FAFC"/>
+    <path d="M 260.7 199.8 V 322.2" stroke="#F8FAFC"/>
+    <circle cx="293.1" cy="233.6" r="32.4" stroke="#F8FAFC"/>
+    <path d="M 375.9 202.0 V 266.8" stroke="#F8FAFC"/>
+  </g>
+  <circle cx="375.9" cy="158.8" r="18.0" fill="#FFB020"/>
+</svg>

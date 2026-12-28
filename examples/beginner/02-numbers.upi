@@ -1,0 +1,7 @@
+# 02: Numbers and money.
+let balance be 100
+let income be 250
+let expense be 90
+let balance be balance + income - expense
+show "balance" then balance
+show "half" then balance / 2

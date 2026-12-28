@@ -1,0 +1,43 @@
+let start be date "2026-12-28"
+show start
+show start + 7 days
+show start + 1 weeks - 12 hours
+show weekday of start then month name of start
+show year of start then month of start then day of start
+let meeting be moment "2026-12-28 20:55:18"
+show meeting
+show date of meeting then time of meeting
+show hour of meeting then minute of meeting then second of meeting
+show moment "2026-12-28T20:55Z"
+show days between start and start + 7 days
+show hours between start and start + 36 hours
+show seconds between meeting and meeting + 90 seconds
+show 2 hours then 1 days then 1.5 hours
+show timestamp of date "1970-01-01"
+show moment at timestamp 0
+show moment at timestamp -1
+show timestamp of meeting
+show date "2024-02-29" + 1 days
+show date "2026-02-28" + 1 days
+show date "1900-02-28" + 1 days
+show date "0001-01-01" then weekday of date "0001-01-01"
+show start < start + 1 days then start == date "2026-12-28"
+show start + 1 days - start
+show json of start
+show list of start and meeting
+let plan be record with date start and title "deadline"
+show field "date" of plan
+add 2 days to start
+show start
+show today == date (date of today)
+show now >= today
+show days between today and today + 1 days
+let days be list of "Mon" and "Tue"
+show item 2 of days
+let day be 5
+let second be 9
+let year be 2026
+show day + 1 then second then year
+to next_week moment_value:
+    give moment_value + 7 days
+show next_week date "2026-12-28"

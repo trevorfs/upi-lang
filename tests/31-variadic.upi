@@ -1,0 +1,16 @@
+to total many numbers:
+    let sum be 0
+    for each number in numbers:
+        let sum be sum + number
+    give sum
+
+to greet name and many words:
+    give name + ": " + join words with " "
+
+show total
+show total 5
+show total 1 and 2 and 3 and 4
+show total(10, 20, 30)
+show greet "lopan"
+show greet "lopan" and "hi" and "there"
+show total 1 and 2 > 2

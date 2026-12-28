@@ -1,0 +1,9 @@
+write "hello from Upi\n" to file "upi-note.txt"
+append "second line\n" to file "upi-note.txt"
+let text be read file "upi-note.txt"
+show text
+let lines be read lines from file "upi-note.txt"
+show "lines" then length of lines
+show item 2 of lines
+when file "upi-note.txt" exists:
+    show "file is there"

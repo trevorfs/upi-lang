@@ -1,0 +1,7 @@
+let a be 0
+let b be 1
+repeat 10 times:
+    show a
+    let next be a + b
+    let a be b
+    let b be next

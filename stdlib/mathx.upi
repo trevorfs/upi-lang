@@ -1,0 +1,13 @@
+# Standard library math helpers. Load with: use "mathx"
+to clamp value and low and high:
+    when value < low:
+        give low
+    when value > high:
+        give high
+    give value
+
+to average numbers:
+    let total be 0
+    for each number in numbers:
+        let total be total + number
+    give total / length of numbers

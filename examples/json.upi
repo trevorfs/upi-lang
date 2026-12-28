@@ -1,0 +1,6 @@
+let user be parse json "{\"name\": \"lopan\", \"age\": 30, \"city\": \"Medan\"}"
+show field "name" of user then field "age" of user
+set field "age" of user to 31
+show json of user
+let made be record with name "upi" and version 4
+show made

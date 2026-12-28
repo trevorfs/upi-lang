@@ -1,0 +1,6 @@
+# greet package: friendly greetings.
+to greet name:
+    give "Hello " + name
+
+to shout name:
+    give uppercase of greet name

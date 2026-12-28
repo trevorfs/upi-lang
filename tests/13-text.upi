@@ -1,0 +1,11 @@
+let name be "  lopan  "
+let clean be trim name
+show clean then length of clean
+show uppercase of clean then lowercase of "UPI"
+show clean contains "pan" then clean contains "xyz"
+show clean starts with "lo" then clean ends with "pan" then clean starts with "pan"
+show replace "lopan" with "upi" in clean
+let parts be split "red,green,blue" by ","
+show parts then length of parts
+show join parts with " + "
+show first of clean then last of clean then item 2 of clean

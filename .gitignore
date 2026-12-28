@@ -1,0 +1,21 @@
+# Built binary
+native/upi
+
+# Installed packages (upi install) and demo project manifest
+upi_modules/
+examples/package-demo/upi.json
+
+# Files written by examples and tests
+upi-note.txt
+expense-report.txt
+note.txt
+tests/file-test.txt
+
+# Editor and OS noise
+*.swp
+*~
+.DS_Store
+selfhost/upi-bootstrap
+
+# Build output (make lib / dist)
+build/

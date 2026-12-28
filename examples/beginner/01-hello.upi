@@ -1,0 +1,4 @@
+# 01: Say hello. Run: ./native/upi examples/beginner/01-hello.upi
+let name be "lopan"
+show "Hello" then name
+show "Welcome to Upi"

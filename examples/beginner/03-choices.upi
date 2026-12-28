@@ -1,0 +1,6 @@
+# 03: Make a choice with when / otherwise.
+let score be 85
+when score >= 80:
+    show "great"
+otherwise:
+    show "keep practicing"

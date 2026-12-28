@@ -1,0 +1,5 @@
+show 2 + 1 > 10
+show (1 + 2) * 3
+show 3 * -2
+show 2 + 3 * 4
+show 10 - 2 - 3

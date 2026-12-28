@@ -1,0 +1,9 @@
+global counter be 0
+let local be 1
+to bump amount:
+    let counter be counter + amount
+    let local be 99
+    give counter
+show bump 5
+show bump 2
+show counter then local

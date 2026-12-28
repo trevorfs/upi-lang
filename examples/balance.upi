@@ -1,0 +1,9 @@
+let balance be 100
+let income be 250
+let expense be 90
+let balance be balance + income - expense
+show "balance" then balance
+when balance > 200:
+    show "healthy"
+otherwise:
+    show "tight"

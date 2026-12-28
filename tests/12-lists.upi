@@ -1,0 +1,24 @@
+let scores be list of 10 and 20 and 30
+show scores
+show length of scores then first of scores then last of scores then item 2 of scores
+add 40 to scores
+set item 1 of scores to 5
+show scores
+remove first from scores
+remove last from scores
+show scores
+let copy be scores
+add 99 to copy
+show scores then copy
+let total be 0
+for each score in scores:
+    let total be total + score
+show total
+show scores contains 30 then scores contains 7
+let both be scores + list of 1 and 2
+show both
+show scores == copy then scores == scores
+let names be list of "ana" and "budi"
+show names
+let emptyones be empty list
+show length of emptyones then emptyones

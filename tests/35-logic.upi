@@ -1,0 +1,10 @@
+show 1 and 0
+show 0 or 5
+let score be 85
+when score > 80 and score < 90:
+    show "great"
+when score < 50 or score > 80:
+    show "edge"
+to add a and b:
+    give a + b
+show add 1 and 2

@@ -1,0 +1,8 @@
+when 0:
+
+    # comment inside the block
+    show "no"
+show "after"
+when 1:
+
+    show "yes"

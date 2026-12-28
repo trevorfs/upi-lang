@@ -1,0 +1,13 @@
+let scores be list of 10 and 20 and 30
+add 40 to scores
+show scores
+show "count" then length of scores
+show "second" then item 2 of scores
+
+let total be 0
+for each score in scores:
+    let total be total + score
+show "total" then total
+
+when scores contains 30:
+    show "has 30"

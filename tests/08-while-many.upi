@@ -1,0 +1,4 @@
+let n be 0
+while n < 100001:
+    let n be n + 1
+show n

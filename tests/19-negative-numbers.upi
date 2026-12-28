@@ -1,0 +1,8 @@
+show -5
+show 5 + -3
+show -2 * -3
+show -(2 + 3)
+show 10 - -4
+show - -7
+let debt be -120
+show debt + 20

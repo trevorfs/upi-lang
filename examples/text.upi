@@ -1,0 +1,10 @@
+let name be "  lopan  "
+let clean be trim name
+show uppercase of clean
+show length of clean
+when clean starts with "lo":
+    show "starts with lo"
+show replace "lopan" with "upi" in clean
+let parts be split "red,green,blue" by ","
+show parts
+show join parts with " + "

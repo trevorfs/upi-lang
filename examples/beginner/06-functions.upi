@@ -1,0 +1,9 @@
+# 06: Your own functions.
+to add a and b:
+    give a + b
+
+to greet name:
+    give "Hello " + name
+
+show add 2 and 3
+show greet "lopan"

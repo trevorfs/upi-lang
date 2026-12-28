@@ -1,0 +1,13 @@
+let name be "lopan"
+show "Hello" then name
+
+to add a and b:
+    give a + b
+
+show add 2 and 3
+
+when 5 > 3:
+    show "five wins"
+
+repeat 3 times:
+    show "Upi lives"

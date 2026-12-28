@@ -1,0 +1,3 @@
+to greet name and many words:
+    give name
+show greet()

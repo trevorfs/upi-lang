@@ -1,0 +1,7 @@
+show "apple" < "banana"
+show "banana" > "apple"
+show "apple" <= "apple"
+show "banana" >= "apple"
+show "same" == "same"
+show "same" != "different"
+show "Zebra" < "apple"

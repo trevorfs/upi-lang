@@ -1,0 +1,8 @@
+# 07: Working with text.
+let name be "lopan"
+show uppercase of name
+show length of name
+when name contains "pan":
+    show "contains pan"
+let parts be split "red,green,blue" by ","
+show join parts with " + "

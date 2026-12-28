@@ -1,0 +1,8 @@
+# 04: Repeat and while loops.
+repeat 3 times:
+    show "Upi lives"
+
+let count be 1
+while count <= 3:
+    show "count" then count
+    let count be count + 1

@@ -1,0 +1,2 @@
+let text be read file "tests/definitely-missing.txt"
+show text

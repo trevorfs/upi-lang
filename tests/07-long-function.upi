@@ -1,0 +1,23 @@
+to total a and b:
+    let s be a
+    let s be s + b
+    let s be s + 1
+    let s be s + 1
+    let s be s + 1
+    let s be s + 1
+    let s be s + 1
+    let s be s + 1
+    let s be s + 1
+    let s be s + 1
+    let s be s + 1
+    let s be s + 1
+    let s be s + 1
+    let s be s + 1
+    let s be s + 1
+    let s be s + 1
+    let s be s + 1
+    let s be s + 1
+    let s be s + 1
+    let s be s + 1
+    give s
+show total 1 and 2

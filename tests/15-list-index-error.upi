@@ -1,0 +1,2 @@
+let scores be list of 10 and 20
+show item 9 of scores
