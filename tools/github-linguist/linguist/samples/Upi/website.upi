@@ -1,0 +1,25 @@
+# A website written in Upi (native only).
+# Run: ./native/upi examples/website.upi
+# Then open http://127.0.0.1:8080/ in a browser. Stop with Ctrl+C.
+# Another port: ./native/upi examples/website.upi 3000
+# The server binds 127.0.0.1 only. To listen on every interface, write:
+# serve website on port chosen_port at "0.0.0.0" with handle
+
+to page title and text:
+    give "<!doctype html><html><head><meta charset=\"utf-8\"><title>" + title + "</title><style>body{font-family:system-ui;margin:3rem;line-height:1.5}main{max-width:42rem}</style></head><body><main><h1>" + title + "</h1><p>" + text + "</p><p><a href=\"/\">Home</a> · <a href=\"/about\">About</a> · <a href=\"/api\">API</a></p></main></body></html>"
+
+to handle request:
+    when (field "method" of request == "GET" or field "method" of request == "HEAD") and field "path" of request == "/":
+        give page "Hello from Upi" and "This page is served by a handler function written in Upi."
+    when (field "method" of request == "GET" or field "method" of request == "HEAD") and field "path" of request == "/about":
+        give page "About Upi" and "Upi reads like English sentences and can now serve a small website."
+    when (field "method" of request == "GET" or field "method" of request == "HEAD") and field "path" of request == "/api":
+        give record with status 200 and body "{\"name\":\"upi\",\"website\":true}" and type "application/json"
+    when field "method" of request == "POST" and field "path" of request == "/echo":
+        give record with status 200 and body field "body" of request and type "text/plain; charset=utf-8"
+    give record with status 404 and body "not here" and type "text/plain; charset=utf-8"
+
+let chosen_port be 8080
+when length of arguments > 0:
+    let chosen_port be item 1 of arguments
+serve website on port chosen_port with handle

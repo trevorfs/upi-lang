@@ -1,0 +1,23 @@
+let score be 85
+when score >= 90:
+    show "A"
+otherwise when score >= 80:
+    show "B"
+otherwise when score >= 70:
+    show "C"
+otherwise:
+    show "D"
+let total be 0
+repeat 10 times:
+    let total be total + 1
+    when total == 3:
+        continue
+    when total > 5:
+        break
+    show total
+for each n in list of 1 and 2 and 3 and 4:
+    when n == 2:
+        continue
+    when n == 4:
+        break
+    show n

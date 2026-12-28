@@ -4,7 +4,11 @@
 # owner first creates a tap repo (e.g. trevorfs/homebrew-upi), copies
 # this file to Formula/upi.rb there, and fills in the version and the
 # SHA-256 of the release tarball (published next to each tarball by
-# .github/workflows/release.yml). Then:
+# .github/workflows/release.yml). Asset names are canonical:
+# upi-<version>-<os>-<arch>.tar.gz, <os> in {linux, macos},
+# <arch> in {x86_64, arm64}; the tarball's top-level directory is
+# upi-<version>-<os>-<arch>/ and Homebrew strips it, so install
+# below sees upi, stdlib/, README.md, LICENSE at the top. Then:
 #   brew tap trevorfs/upi && brew install upi
 # Release binaries are built without TLS (see release.yml): http://
 # works, https:// is a clear error, never a silent downgrade.

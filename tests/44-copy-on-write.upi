@@ -1,0 +1,12 @@
+let xs be list of 1 and 2
+let ys be xs
+add 3 to ys
+show length of xs then length of ys
+let user be record with name "lopan" and age 30
+let copy be user
+set field "age" of copy to 31
+show field "age" of user then field "age" of copy
+let nested be list of xs
+let nested_copy be nested
+set item 1 of nested_copy to list of 9
+show length of item 1 of nested then length of item 1 of nested_copy

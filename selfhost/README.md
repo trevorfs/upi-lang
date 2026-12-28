@@ -60,9 +60,32 @@ interpreter on every test run: numbers, text, lists and `for each`,
 records and JSON, dates/times, file read/write, HTTP/HTTPS,
 packages (`use`, resolved from `upi_modules/`, a sibling `.upi`
 file, or `stdlib/` at compile time), variadic `many` parameters,
-globals, program `arguments`, dynamic caller-variable reads, and
-clear line-numbered errors for unknown names and bad values.
-Compiled output must print exactly what the interpreter prints.
+globals, program `arguments`, `when` / `otherwise when` /
+`otherwise` chains, `break`/`continue`, `try:` with an
+`otherwise <name>:` handler (the name is bound to the error message
+text; plain `otherwise:` binds nothing), short-circuit `and`/`or`
+(`and` binds tighter than `or`; the right side only runs when
+needed), lexical scoping (a function reads its own locals, then
+top-level/global names — never a caller's locals; mutating a
+top-level list/record inside a function works on a local shadow
+unless the name is `global`), the `number of`, `text of`, and
+`substring of <text> from <a> to <b>` builtins (1-based, both ends
+inclusive, out-of-range is an error), and errors that carry file,
+line, and a call stack (`error line N in file: message`, then
+`called from <fn> at line N in file` per frame). Compiled output
+must print exactly what the interpreter prints.
+
+`tests/conformance.sh` runs the same programs on the native VM,
+native `--tree`, the playground JS under node, and a self-host
+compiled binary, and compares output. Backends that do not support
+a feature yet are reported as SKIP with the reason;
+`CONFORMANCE_STRICT=1` turns skips into failures.
+
+`compiler.upi` itself deliberately uses only the older syntax, so
+the previous native interpreter and the previous bootstrap seed can
+still compile it; the new features live in the code it generates
+(ternaries for short-circuit, C `break`/`continue`, `setjmp`/
+`longjmp` for `try`).
 
 ## Stages (all done, with tests)
 
@@ -92,6 +115,19 @@ Compiled output must print exactly what the interpreter prints.
   program or the working directory are searched.
 - Argument evaluation order in generated C follows the C compiler
   for operands with side effects; the interpreter is left-to-right.
+  (`and`/`or` are the exception: they short-circuit left-to-right.)
+- `try` uses `setjmp`/`longjmp`. A local variable that is assigned
+  inside the `try` block and read in the handler afterwards is, by
+  the C rules, indeterminate if it lives in a register; in practice
+  the generated struct values are memory-resident, but do not rely
+  on it for values the handler must see exactly.
+- Unknown names that lexical scoping can prove at compile time
+  (for example reading a caller's local) are compile-time errors
+  from this compiler, where the interpreter reports them at run
+  time with a call stack. The message is the same.
+- `number of` / `text of` / `substring of` are recognised only
+  before `of`, so a variable called `text` still works elsewhere;
+  `field (text) of record` needs the parentheses, as in native.
 - `serve website` is native-interpreter only for now; the compiler
   rejects it with a clear error instead of generating wrong C.
 - The native interpreter and playground remain the reference for

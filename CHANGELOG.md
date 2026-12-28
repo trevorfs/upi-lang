@@ -5,6 +5,29 @@ syntax and behavior may change between versions.
 
 ## Unreleased
 
+- Language basics: `otherwise when` else-if chains, `break` and
+  `continue` in loops, `try:` / `otherwise error:` error handling,
+  short-circuit `and`/`or` with conventional precedence (`and`
+  binds tighter than `or`), lexical scoping (a function reads
+  module/top-level variables and globals, never a caller's locals;
+  writes stay local unless `global`), contextual keywords (builtin
+  words like `length`, `date`, `item`, `text` can be names when the
+  builtin phrase is not being used), and conversions:
+  `number of "42"`, `text of value`, and
+  `substring of text from A to B` (1-based, inclusive).
+- Errors name the file and line and print a call stack. A runtime
+  error inside a website handler is now a 500 response and the
+  server keeps serving, instead of stopping. `upi fmt` rejects
+  binary/oversized input instead of hanging on it.
+- Lists and records are copy-on-write (assignment shares, first
+  mutation copies) and records use a hash index, so passing big
+  values around no longer deep-copies them every time. Observable
+  value semantics are unchanged.
+- Packaging: release tarball names are canonical everywhere
+  (`upi-<version>-<os>-<arch>.tar.gz`), script/binary executable
+  bits are set explicitly in tarballs and restored in CI, and
+  checksums are verified in the release workflow.
+
 - String and HTTP body limits raised from 1024 to 262144 characters:
   runtime text is heap-owned, so a program can build a whole web
   page by concatenation, `read file` a large file, parse a GitHub

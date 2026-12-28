@@ -73,7 +73,10 @@ clean:
 #                   (PREFIX=/usr/local default; DESTDIR for packaging)
 #   make uninstall  remove what install put there
 #   make test-embed build and run the embedding API test
-#   make dist       upi-<version>.tar.gz source tarball in build/
+#   make dist       upi-<version>.tar.gz SOURCE tarball in build/
+#                   (release binary tarballs are the different
+#                   upi-<version>-<os>-<arch>.tar.gz, built by
+#                   .github/workflows/release.yml)
 PREFIX ?= /usr/local
 DESTDIR ?=
 VERSION := $(shell cat VERSION)
@@ -141,13 +144,25 @@ test-embed: lib
 	./build/embed_test
 
 dist:
+	rm -rf build/upi-$(VERSION) build/upi-$(VERSION).tar.gz
 	mkdir -p build/upi-$(VERSION)
 	cp -R README.md CHANGELOG.md CONTRIBUTING.md LICENSE VERSION Makefile \
-	  CMakeLists.txt package.json index.d.ts install.sh \
+	  CMakeLists.txt package.json index.d.ts install.sh install-release.sh \
 	  native include docs examples stdlib packages playground selfhost \
-	  tests benchmarks assets build/upi-$(VERSION)/
+	  tests benchmarks assets packaging build/upi-$(VERSION)/
 	rm -f build/upi-$(VERSION)/native/upi \
-	  build/upi-$(VERSION)/selfhost/upi-bootstrap
+	  build/upi-$(VERSION)/selfhost/upi-bootstrap \
+	  build/upi-$(VERSION)/playground/upi.wasm
+	find build/upi-$(VERSION) -name __pycache__ -type d -prune -exec rm -rf {} +
+	# Scripts must arrive executable in the tarball (./install.sh and
+	# `make test` -> ./tests/run_tests.sh depend on it). cp -R only
+	# inherits whatever mode the working tree happened to have, and
+	# modes are easily lost by tools that push files without them,
+	# so set the bits explicitly in staging before tarring.
+	chmod 755 build/upi-$(VERSION)/install.sh \
+	  build/upi-$(VERSION)/install-release.sh \
+	  build/upi-$(VERSION)/tests/run_tests.sh \
+	  build/upi-$(VERSION)/playground/build-wasm.sh
 	tar -czf build/upi-$(VERSION).tar.gz -C build upi-$(VERSION)
 	rm -rf build/upi-$(VERSION)
 	@echo "build/upi-$(VERSION).tar.gz"

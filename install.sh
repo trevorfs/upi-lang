@@ -6,6 +6,9 @@
 # your programs and upi_modules/ are never touched.
 set -eu
 cd "$(dirname "$0")"
+# If this tree came from an archive that dropped exec bits, restore
+# them for the scripts `make test` / the wasm build run directly.
+chmod +x tests/run_tests.sh playground/build-wasm.sh 2>/dev/null || true
 PREFIX="${PREFIX:-$HOME/.local}"
 if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists openssl 2>/dev/null; then
   TLS=1

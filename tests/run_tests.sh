@@ -6,9 +6,11 @@ cd "$(dirname "$0")/.."
 BIN="${1:-native/upi}"
 pass=0; fail=0
 for src in tests/*.upi; do
+  for mode in vm tree; do
     name=$(basename "$src" .upi)
     out=$(mktemp); err=$(mktemp)
-    if "$BIN" "$src" >"$out" 2>"$err"; then code=0; else code=$?; fi
+    if [ "$mode" = tree ]; then set -- --tree "$src"; else set -- "$src"; fi
+    if "$BIN" "$@" >"$out" 2>"$err"; then code=0; else code=$?; fi
     ok=1
     cmp -s "$out" "tests/$name.out" || ok=0
     if [ -f "tests/$name.err" ]; then
@@ -17,9 +19,10 @@ for src in tests/*.upi; do
     else
         [ "$code" -eq 0 ] || ok=0
     fi
-    if [ "$ok" -eq 1 ]; then echo "PASS $name"; pass=$((pass+1));
-    else echo "FAIL $name (exit $code)"; echo "--- stdout"; cat "$out"; echo "--- stderr"; cat "$err"; fail=$((fail+1)); fi
+    if [ "$ok" -eq 1 ]; then echo "PASS $name-$mode"; pass=$((pass+1));
+    else echo "FAIL $name-$mode (exit $code)"; echo "--- stdout"; cat "$out"; echo "--- stderr"; cat "$err"; fail=$((fail+1)); fi
     rm -f "$out" "$err"
+  done
 done
 # Generated bounds tests: many variables and a long string must work
 # within limits, and exceeding a limit must be a clear error.
@@ -143,6 +146,11 @@ if command -v python3 >/dev/null 2>&1; then
         echo "PASS website-local-tree"; pass=$((pass+1))
     else
         echo "FAIL website-local-tree"; cat "$tmp/out" "$tmp/err"; fail=$((fail+1))
+    fi
+    if python3 tests/website_error_check.py "$BIN" >"$tmp/out" 2>"$tmp/err" && python3 tests/website_error_check.py "$BIN" --tree >>"$tmp/out" 2>>"$tmp/err"; then
+        echo "PASS website-handler-error-500"; pass=$((pass+1))
+    else
+        echo "FAIL website-handler-error-500"; cat "$tmp/out" "$tmp/err"; fail=$((fail+1))
     fi
 else
     echo "SKIP website-local (python3 not found)"
@@ -540,6 +548,18 @@ for src in examples/*.upi stdlib/*.upi; do
     "$BIN" fmt --check "$src" >/dev/null 2>&1 || { echo "FAIL fmt-clean $src"; fmt_ok=0; }
 done
 if [ "$fmt_ok" -eq 1 ]; then echo "PASS fmt-examples-clean"; pass=$((pass+1)); else fail=$((fail+1)); fi
+printf 'show 1\000show 2\n' > "$tmp/binary.upi"
+if timeout 5 "$BIN" fmt "$tmp/binary.upi" >"$tmp/out" 2>"$tmp/err"; then
+    echo "FAIL fmt-binary-rejected"; fail=$((fail+1))
+else
+    echo "PASS fmt-binary-rejected"; pass=$((pass+1))
+fi
+printf 'show 1' > "$tmp/no-newline.upi"
+if timeout 5 "$BIN" fmt "$tmp/no-newline.upi" >"$tmp/out" 2>"$tmp/err" && [ "$(cat "$tmp/out")" = "show 1" ]; then
+    echo "PASS fmt-no-newline"; pass=$((pass+1))
+else
+    echo "FAIL fmt-no-newline"; cat "$tmp/out" "$tmp/err"; fail=$((fail+1))
+fi
 # Standard library examples: test helpers exit 0, cli parsing with
 # real arguments, http router called directly (no serving).
 if "$BIN" examples/stdlib-test.upi >"$tmp/out" 2>"$tmp/err" && \

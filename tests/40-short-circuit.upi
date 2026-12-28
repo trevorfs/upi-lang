@@ -1,0 +1,6 @@
+show 0 and 1 / 0
+show 1 or 1 / 0
+show true or false and false
+show false and true or true
+let xs be empty list
+show length of xs > 0 and item 1 of xs == 1

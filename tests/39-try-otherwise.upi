@@ -1,0 +1,25 @@
+try:
+    let x be 1 / 0
+    show "no"
+otherwise error:
+    show "caught" then error
+to risky n:
+    try:
+        give 10 / n
+    otherwise:
+        give -1
+show risky 2
+show risky 0
+try:
+    show "fine"
+otherwise error:
+    show "not reached"
+try:
+    try:
+        show 1 / 0
+    otherwise error:
+        show "inner" then error
+        show number of "abc"
+otherwise error:
+    show "outer" then error
+show "survived"

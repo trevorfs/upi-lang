@@ -5,6 +5,16 @@ versions. This page is the promise that makes upgrading boring.
 
 ## How to upgrade
 
+Prebuilt binary (asset `upi-<version>-<os>-<arch>.tar.gz`, see
+[INSTALL.md](INSTALL.md)):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/trevorfs/upi-lang/main/install-release.sh | sh
+upi --version           # confirm the new version
+```
+
+From source:
+
 ```sh
 # unpack the new source tree, then:
 ./install.sh            # same prefix as before
@@ -14,7 +24,8 @@ upi --version           # confirm the new version
 Reinstalling replaces the binary, library, header, standard
 library, and docs under the prefix. It never touches your `.upi`
 programs, your `upi.json`, or your `upi_modules/`. To roll back,
-run `./install.sh` from the older source tree.
+pin the older release (`UPI_VERSION=<old> sh install-release.sh`)
+or run `./install.sh` from the older source tree.
 
 If you embed Upi, rebuild your program against the new
 `libupi`/`upi.h` (or re-copy the vendored `native/upi.c`) and run

@@ -1,0 +1,37 @@
+# A small real program: track a week of expenses, summarise them,
+# and save a report to a file.
+# Run: ./native/upi examples/expense-tracker.upi
+
+let expenses be list of 45000 and 12000 and 80000 and 25000 and 60000 and 15000 and 30000
+let days be list of "Mon" and "Tue" and "Wed" and "Thu" and "Fri" and "Sat" and "Sun"
+
+to label amount:
+    when amount >= 50000:
+        give "big"
+    otherwise:
+        give "small"
+
+let total be 0
+let biggest be 0
+let index be 1
+for each amount in expenses:
+    show item index of days then amount
+    let total be total + amount
+    when amount > biggest:
+        let biggest be amount
+    let index be index + 1
+
+show "total" then total
+show "average" then total / length of expenses
+show "biggest" then biggest
+show "biggest is" then label biggest
+
+when total > 250000:
+    show "over budget"
+otherwise:
+    show "within budget"
+
+write "Weekly expense report\n" to file "expense-report.txt"
+append "total " + total + "\n" to file "expense-report.txt"
+append "biggest " + biggest + "\n" to file "expense-report.txt"
+show "report saved to expense-report.txt"

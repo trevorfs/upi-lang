@@ -1,0 +1,12 @@
+# Insert into lib/linguist/languages.yml in alphabetical position
+# (capitalization before lowercase), among the other "U" languages.
+# Omit language_id here; generate it in the Linguist checkout with
+# script/update-ids, as CONTRIBUTING.md requires.
+# Color is the lime dot from the Upi logo (assets/logo-v2-1-black.svg).
+Upi:
+  type: programming
+  color: "#a3e635"
+  extensions:
+  - ".upi"
+  tm_scope: source.upi
+  ace_mode: text

@@ -1,0 +1,13 @@
+show number of "42" + 8
+show number of " 3.5 " * 2
+show text of 42 + "!"
+show substring of "lopan" from 2 to 4
+show substring of "lopan" from 1 to 5
+try:
+    show number of "abc"
+otherwise error:
+    show error
+try:
+    show substring of "lopan" from 4 to 9
+otherwise error:
+    show "range error"

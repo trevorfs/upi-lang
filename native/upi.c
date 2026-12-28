@@ -125,13 +125,17 @@ typedef struct Value Value;
 typedef struct {
     int n;
     int cap;
+    int refs;      /* copy-on-write reference count */
     Value *items;
 } List;
 typedef struct {
     int n;
     int cap;
+    int refs;      /* copy-on-write reference count */
     char **keys;   /* heap-owned, insertion order */
     Value *items;
+    int *hash;     /* open-addressing index: field index + 1, 0 empty */
+    int hash_cap;
 } Record;
 /* A value is exactly one kind: a plain number, text, a list, a
  * record, nothing (JSON null), or a date/time moment (num is epoch
@@ -151,6 +155,7 @@ struct Value {
 typedef struct {
     char name[MAX_NAME + 1];
     Value value;
+    int scope;     /* 0 = module/top level, >0 = one function call */
 } Var;
 
 typedef struct Stmt Stmt;
@@ -171,7 +176,18 @@ typedef struct {
     int indent;
     int lineno;
     int blank; /* empty or comment-only */
+    int file_idx;
 } Line;
+#define MAX_SOURCE_FILES 128
+static char source_files[MAX_SOURCE_FILES][1024];
+static int n_source_files = 0;
+static int source_file_idx(const char *path) {
+    for (int i = 0; i < n_source_files; i++)
+        if (!strcmp(source_files[i], path)) return i;
+    if (n_source_files >= MAX_SOURCE_FILES) return 0;
+    snprintf(source_files[n_source_files], 1024, "%s", path);
+    return n_source_files++;
+}
 
 static Var vars[MAX_VARS];
 static int nvars = 0;
@@ -196,6 +212,43 @@ static Line lines[MAX_LINES];
 static int nlines = 0;
 
 static int cur_line = 0;
+static const char *cur_file = NULL;
+static int cur_scope = 0;
+static int next_scope = 1;
+static int loop_break = 0;
+static int loop_continue = 0;
+static int parse_loop_depth = 0;
+/* Call stack for error traces: caller name/line/file per frame. */
+#define MAX_CALL_STACK 512
+static struct { char name[MAX_NAME + 1]; int line; const char *file; } call_stack[MAX_CALL_STACK];
+static int call_stack_depth = 0;
+static void push_call_frame(const char *name) {
+    if (call_stack_depth >= MAX_CALL_STACK) return;
+    snprintf(call_stack[call_stack_depth].name, MAX_NAME + 1, "%s", name);
+    call_stack[call_stack_depth].line = cur_line;
+    call_stack[call_stack_depth].file = cur_file;
+    call_stack_depth++;
+}
+static void pop_call_frame(void) { if (call_stack_depth > 0) call_stack_depth--; }
+/* try/otherwise handlers. die() longjmps to the innermost handler
+ * instead of exiting; the handler restores execution state. */
+typedef struct TryHandler {
+    jmp_buf buf;
+    int call_depth;
+    int call_stack_depth;
+    int vm_sp;
+    int vm_ip;
+    int error_slot;
+    int scope;
+    char message[1024];
+    int line;
+    const char *file;
+    struct TryHandler *next;
+} TryHandler;
+static TryHandler *try_top = NULL;
+static char last_error_message[1024];
+static int last_error_line = 0;
+static const char *last_error_file = NULL;
 static char **prog_args = NULL;
 static int n_prog_args = 0;
 static int call_depth = 0;
@@ -224,8 +277,24 @@ static void upi_fail(int code) {
 }
 
 static void die(const char *msg) {
-    if (cur_line > 0) fprintf(stderr, "error line %d: %s\n", cur_line, msg);
+    if (try_top) {
+        snprintf(try_top->message, sizeof(try_top->message), "%s", msg);
+        try_top->line = cur_line;
+        try_top->file = cur_file;
+        snprintf(last_error_message, sizeof(last_error_message), "%s", msg);
+        last_error_line = cur_line;
+        last_error_file = cur_file;
+        longjmp(try_top->buf, 1);
+    }
+    if (cur_line > 0 && cur_file)
+        fprintf(stderr, "error line %d in %s: %s\n", cur_line, cur_file, msg);
+    else if (cur_line > 0) fprintf(stderr, "error line %d: %s\n", cur_line, msg);
     else fprintf(stderr, "error: %s\n", msg);
+    for (int i = call_stack_depth - 1; i >= 0; i--)
+        fprintf(stderr, "  called from %s at line %d%s%s\n",
+                call_stack[i].name, call_stack[i].line,
+                call_stack[i].file ? " in " : "",
+                call_stack[i].file ? call_stack[i].file : "");
     upi_fail(1);
 }
 static void dief(const char *what, const char *name) {
@@ -323,21 +392,36 @@ static Value make_str_len(const char *s, size_t len) {
     return v;
 }
 static Value clone_value(Value v);
+static Value deep_clone_value(Value v);
 static void free_value(Value v) {
     if ((v.kind == VK_STR)) free(v.str);
     if ((v.kind == VK_LIST) && v.list) {
+        if (--v.list->refs > 0) return;
         for (int i = 0; i < v.list->n; i++) free_value(v.list->items[i]);
         free(v.list->items);
         free(v.list);
     }
     if ((v.kind == VK_RECORD) && v.record) {
+        if (--v.record->refs > 0) return;
         for (int i = 0; i < v.record->n; i++) {
             free(v.record->keys[i]);
             free_value(v.record->items[i]);
         }
         free(v.record->keys);
         free(v.record->items);
+        free(v.record->hash);
         free(v.record);
+    }
+}
+/* Copy-on-write: assignment shares lists/records (clone_value only
+ * bumps refs); the first mutation through ensure_unique makes a
+ * private deep copy, so observable semantics stay value semantics. */
+static void ensure_unique(Value *v) {
+    if ((v->kind == VK_LIST && v->list && v->list->refs > 1) ||
+        (v->kind == VK_RECORD && v->record && v->record->refs > 1)) {
+        Value copy = deep_clone_value(*v);
+        free_value(*v);
+        *v = copy;
     }
 }
 static Value make_list(void) {
@@ -345,7 +429,7 @@ static Value make_list(void) {
     v.kind = VK_LIST;
     v.list = malloc(sizeof(List));
     if (!v.list) die("out of memory");
-    v.list->n = 0; v.list->cap = 0; v.list->items = NULL;
+    v.list->n = 0; v.list->cap = 0; v.list->refs = 1; v.list->items = NULL;
     return v;
 }
 static void list_push(List *l, Value item) {
@@ -364,11 +448,40 @@ static Value make_record(void) {
     v.kind = VK_RECORD;
     v.record = malloc(sizeof(Record));
     if (!v.record) die("out of memory");
-    v.record->n = 0; v.record->cap = 0;
+    v.record->n = 0; v.record->cap = 0; v.record->refs = 1;
     v.record->keys = NULL; v.record->items = NULL;
+    v.record->hash = NULL; v.record->hash_cap = 0;
     return v;
 }
+static unsigned record_hash_key(const char *s) {
+    unsigned h = 5381;
+    while (*s) h = h * 33 + (unsigned char)*s++;
+    return h;
+}
+static void record_rehash(Record *r) {
+    int cap = 16;
+    while (cap < r->n * 2) cap *= 2;
+    int *table = calloc(cap, sizeof(int));
+    if (!table) die("out of memory");
+    for (int i = 0; i < r->n; i++) {
+        unsigned at = record_hash_key(r->keys[i]) & (unsigned)(cap - 1);
+        while (table[at]) at = (at + 1) & (unsigned)(cap - 1);
+        table[at] = i + 1;
+    }
+    free(r->hash);
+    r->hash = table;
+    r->hash_cap = cap;
+}
 static int record_find(const Record *r, const char *key) {
+    if (r->hash_cap > 0) {
+        unsigned at = record_hash_key(key) & (unsigned)(r->hash_cap - 1);
+        while (r->hash[at]) {
+            int i = r->hash[at] - 1;
+            if (!strcmp(r->keys[i], key)) return i;
+            at = (at + 1) & (unsigned)(r->hash_cap - 1);
+        }
+        return -1;
+    }
     for (int i = 0; i < r->n; i++)
         if (!strcmp(r->keys[i], key)) return i;
     return -1;
@@ -398,6 +511,7 @@ static void record_set(Record *r, const char *key, Value item) {
     if (!r->keys[r->n]) die("out of memory");
     r->items[r->n] = clone_value(item);
     r->n++;
+    record_rehash(r);
 }
 /* Append taking ownership of item (no clone). The caller must not use
  * or free item afterwards. */
@@ -436,21 +550,33 @@ static void record_set_owned(Record *r, const char *key, Value item) {
     if (!r->keys[r->n]) die("out of memory");
     r->items[r->n] = item;
     r->n++;
+    record_rehash(r);
 }
 static Value clone_value(Value v) {
     if ((v.kind == VK_STR)) return make_str(v.str);
+    if ((v.kind == VK_LIST)) { v.list->refs++; return v; }
+    if ((v.kind == VK_RECORD)) { v.record->refs++; return v; }
+    return v; /* number or nothing */
+}
+static Value deep_clone_value(Value v) {
+    if ((v.kind == VK_STR)) return make_str(v.str);
     if ((v.kind == VK_LIST)) {
         Value out = make_list();
-        for (int i = 0; i < v.list->n; i++) list_push(out.list, v.list->items[i]);
+        for (int i = 0; i < v.list->n; i++) {
+            Value item = deep_clone_value(v.list->items[i]);
+            list_push_owned(out.list, item);
+        }
         return out;
     }
     if ((v.kind == VK_RECORD)) {
         Value out = make_record();
-        for (int i = 0; i < v.record->n; i++)
-            record_set(out.record, v.record->keys[i], v.record->items[i]);
+        for (int i = 0; i < v.record->n; i++) {
+            Value item = deep_clone_value(v.record->items[i]);
+            record_set_owned(out.record, v.record->keys[i], item);
+        }
         return out;
     }
-    return v; /* number or nothing */
+    return v;
 }
 static int values_equal(Value a, Value b) {
     if ((a.kind == VK_LIST) || (b.kind == VK_LIST)) {
@@ -791,23 +917,69 @@ static void print_value(const Value *v) {
 }
 
 /* ---- variables ---- */
-static Var *find_var(const char *name) {
+/* Lexical scoping: a function sees its own locals, then module
+ * (top-level) variables and globals. It never sees a caller's
+ * locals. Writes inside a function are local unless the name was
+ * declared global. */
+static Var *find_var_in_scope(const char *name, int scope) {
     for (int i = 0; i < nvars; i++)
-        if (!strcmp(vars[i].name, name)) return &vars[i];
+        if (vars[i].scope == scope && !strcmp(vars[i].name, name))
+            return &vars[i];
     return NULL;
+}
+static Var *find_var(const char *name) {
+    if (cur_scope != 0) {
+        Var *local = find_var_in_scope(name, cur_scope);
+        if (local) return local;
+    }
+    return find_var_in_scope(name, 0);
+}
+static Var *new_var(const char *name, int scope) {
+    if (nvars >= MAX_VARS) die("too many variables");
+    Var *x = &vars[nvars++];
+    strcpy(x->name, name);
+    x->value = make_num(0);
+    x->scope = scope;
+    return x;
 }
 static void set_var(const char *name, Value v) {
     if (strlen(name) > MAX_NAME) die("name too long");
-    Value copy = clone_value(v); /* lists are copied, never aliased */
-    Var *x = find_var(name);
-    if (!x) {
-        if (nvars >= MAX_VARS) { free_value(copy); die("too many variables"); }
-        x = &vars[nvars++];
-        strcpy(x->name, name);
-        x->value = make_num(0);
-    }
+    Value copy = clone_value(v); /* copy-on-write share */
+    int scope = (cur_scope != 0 && !is_global_name(name)) ? cur_scope : 0;
+    Var *x = find_var_in_scope(name, scope);
+    if (!x) x = new_var(name, scope);
     free_value(x->value);
     x->value = copy;
+}
+/* Mutation target: mutating a module list/record inside a function
+ * works on a local copy-on-write shadow, so it does not leak,
+ * unless the name is global. */
+static Var *find_var_for_mutation(const char *name) {
+    if (cur_scope != 0 && !is_global_name(name)) {
+        Var *local = find_var_in_scope(name, cur_scope);
+        if (local) return local;
+        Var *module = find_var_in_scope(name, 0);
+        if (!module) return NULL;
+        Var *shadow = new_var(name, cur_scope);
+        shadow->value = clone_value(module->value);
+        return shadow;
+    }
+    return find_var_in_scope(name, 0);
+}
+static void set_local_var(const char *name, Value v) {
+    Value copy = clone_value(v);
+    Var *x = find_var_in_scope(name, cur_scope);
+    if (!x) x = new_var(name, cur_scope);
+    free_value(x->value);
+    x->value = copy;
+}
+static void drop_scope_vars(int scope) {
+    int kept = 0;
+    for (int i = 0; i < nvars; i++) {
+        if (vars[i].scope == scope) free_value(vars[i].value);
+        else vars[kept++] = vars[i];
+    }
+    nvars = kept;
 }
 static Func *find_func(const char *name) {
     for (int i = 0; i < nfuncs; i++)
@@ -815,15 +987,14 @@ static Func *find_func(const char *name) {
     return NULL;
 }
 static int is_reserved(const char *s) {
+    /* Only core sentence words are reserved. Builtin words (length,
+     * date, item, list, record, field, trim, ...) are contextual:
+     * they may be variable/function names when the following words
+     * do not form the builtin phrase. */
     static const char *kw[] = {"let","show","ask","when","otherwise","repeat","or",
         "while","to","give","be","and","then","times","true","false","not",
-        "list","of","empty","first","last","item","length","uppercase",
-        "lowercase","contains","starts","ends","replace","split","join",
-        "trim","read","file","exists","for","each","in","by",
-        "json","parse","field","fields","record","nothing",
-        "now","today","date","moment",
-        "http","get","post","headers","use","arguments","many","exit","global",
-        "serve","website","port",NULL};
+        "for","each","in","with","from","by","many","exit","global",
+        "try","break","continue","use","serve",NULL};
     for (int i = 0; kw[i]; i++) if (!strcmp(s, kw[i])) return 1;
     return 0;
 }
@@ -842,10 +1013,11 @@ typedef struct {
     int pos;
     int ast_nodes;
     int parse_depth;
+    int no_of; /* parsing a field key / item index: 'of' ends it */
 } Parser;
 
 static void tokenize(const char *src, Parser *p) {
-    p->ntoks = 0; p->pos = 0; p->ast_nodes = 0; p->parse_depth = 0;
+    p->ntoks = 0; p->pos = 0; p->ast_nodes = 0; p->parse_depth = 0; p->no_of = 0;
     const char *s = src;
     while (*s) {
         if (isspace((unsigned char)*s)) { s++; continue; }
@@ -937,6 +1109,14 @@ static Token *peek_at(Parser *p, int offset) {
 static int peek_at_is(Parser *p, int offset, const char *text) {
     Token *t = peek_at(p, offset);
     return t->kind == T_IDENT && !strcmp(t->text, text);
+}
+static int next_is_value_end(Parser *p) {
+    Token *t = peek_at(p, 1);
+    return t->kind == T_END || t->kind == T_OP || t->kind == T_RPAREN ||
+           t->kind == T_COMMA || t->kind == T_COLON ||
+           (t->kind == T_IDENT && (!strcmp(t->text, "then") ||
+            !strcmp(t->text, "and") || !strcmp(t->text, "or") ||
+            !strcmp(t->text, "times")));
 }
 static void expect(Parser *p, TokKind k, const char *what) {
     if (peek(p)->kind != k) {
@@ -1045,57 +1225,33 @@ static Value call_function(Func *f, Value *args, int nargs) {
         die(buf);
     }
     if (call_depth >= MAX_DEPTH) die("function calls nested too deeply");
-    /* Snapshot variables so parameters and locals never leak to the caller
-     * and never overwrite a caller's variable of the same name. */
-    Var *saved = malloc(sizeof(Var) * (nvars > 0 ? nvars : 1));
-    if (!saved) die("out of memory");
-    for (int i = 0; i < nvars; i++) {
-        strcpy(saved[i].name, vars[i].name);
-        saved[i].value = clone_value(vars[i].value);
-    }
-    int saved_nvars = nvars;
     int saved_line = cur_line;
-
+    const char *saved_file = cur_file;
+    int saved_scope = cur_scope;
+    int saved_break = loop_break, saved_continue = loop_continue;
+    push_call_frame(f->name);
+    cur_scope = next_scope++;
     int fixed = f->variadic ? f->arity - 1 : nargs;
-    for (int i = 0; i < fixed; i++) set_var(f->params[i], args[i]);
+    for (int i = 0; i < fixed; i++) set_local_var(f->params[i], args[i]);
     if (f->variadic) {
         Value rest = make_list();
         for (int i = fixed; i < nargs; i++) list_push(rest.list, args[i]);
-        set_var(f->params[fixed], rest);
+        set_local_var(f->params[fixed], rest);
         free_value(rest);
     }
     call_depth++;
     returning = 0;
+    loop_break = 0; loop_continue = 0;
     exec_stmts(f->body, f->nbody);
     Value result = returning ? return_value : make_num(0);
     returning = 0;
+    loop_break = saved_break; loop_continue = saved_continue;
     call_depth--;
-
-    /* Globals keep their new values; everything else rolls back.
-     * A parameter with a global's name still shadows it locally. */
-    Var kept_globals[256];
-    int n_kept = 0;
-    for (int i = 0; i < n_global_names; i++) {
-        int shadowed = 0;
-        for (int k = 0; k < f->arity; k++)
-            if (!strcmp(f->params[k], global_names[i])) shadowed = 1;
-        if (shadowed) continue;
-        Var *v = find_var(global_names[i]);
-        if (v) {
-            strcpy(kept_globals[n_kept].name, v->name);
-            kept_globals[n_kept].value = clone_value(v->value);
-            n_kept++;
-        }
-    }
-    for (int i = 0; i < nvars; i++) free_value(vars[i].value);
-    memcpy(vars, saved, sizeof(Var) * saved_nvars);
-    nvars = saved_nvars;
-    for (int i = 0; i < n_kept; i++) {
-        set_var(kept_globals[i].name, kept_globals[i].value);
-        free_value(kept_globals[i].value);
-    }
+    drop_scope_vars(cur_scope);
+    cur_scope = saved_scope;
     cur_line = saved_line;
-    free(saved);
+    cur_file = saved_file;
+    pop_call_frame();
     return result;
 }
 
@@ -1138,7 +1294,10 @@ static Expr *parse_primary(Parser *p) {
     }
     if (t->kind == T_LPAREN) {
         next_tok(p);
+        int saved_no_of = p->no_of;
+        p->no_of = 0;
         Expr *e = parse_expr(p);
+        p->no_of = saved_no_of;
         expect(p, T_RPAREN, "')'");
         return e;
     }
@@ -1156,7 +1315,7 @@ static Expr *parse_primary(Parser *p) {
         next_tok(p);
         return new_expr(p, E_NULL, NULL);
     }
-    if (!strcmp(name, "empty")) {
+    if (!strcmp(name, "empty") && (peek_at_is(p, 1, "list") || peek_at_is(p, 1, "record"))) {
         next_tok(p);
         if (peek_is(p, T_IDENT, "record")) {
             next_tok(p);
@@ -1165,7 +1324,7 @@ static Expr *parse_primary(Parser *p) {
         expect_word(p, "list");
         return new_expr(p, E_LIST, NULL);
     }
-    if (!strcmp(name, "record")) {
+    if (!strcmp(name, "record") && peek_at_is(p, 1, "with")) {
         /* record with name "lopan" and age 30
          * Keys are bare words or text; values are additive, so "and"
          * separates fields. Nest with parentheses:
@@ -1185,29 +1344,32 @@ static Expr *parse_primary(Parser *p) {
         }
         return e;
     }
-    if (!strcmp(name, "parse")) {
+    if (!strcmp(name, "parse") && peek_at_is(p, 1, "json")) {
         next_tok(p);
         expect_word(p, "json");
         Expr *e = builtin_expr(p, "parsejson");
         expr_add_child(e, parse_additive(p));
         return e;
     }
-    if (!strcmp(name, "json")) {
+    if (!strcmp(name, "json") && peek_at_is(p, 1, "of") && !p->no_of) {
         next_tok(p);
         expect_word(p, "of");
         Expr *e = builtin_expr(p, "json");
         expr_add_child(e, parse_unary(p));
         return e;
     }
-    if (!strcmp(name, "field")) {
+    if (!strcmp(name, "field") && !next_is_value_end(p) && !peek_at_is(p, 1, "of")) {
         next_tok(p);
         Expr *e = builtin_expr(p, name);
+        int saved_no_of = p->no_of;
+        p->no_of = 1;
         expr_add_child(e, parse_additive(p));
+        p->no_of = saved_no_of;
         expect_word(p, "of");
         expr_add_child(e, parse_unary(p));
         return e;
     }
-    if (!strcmp(name, "list")) {
+    if (!strcmp(name, "list") && peek_at_is(p, 1, "of") && !p->no_of) {
         next_tok(p);
         expect_word(p, "of");
         Expr *e = new_expr(p, E_LIST, NULL);
@@ -1218,30 +1380,34 @@ static Expr *parse_primary(Parser *p) {
         }
         return e;
     }
-    if (!strcmp(name, "length") || !strcmp(name, "first") ||
+    if ((!strcmp(name, "length") || !strcmp(name, "first") ||
         !strcmp(name, "last") || !strcmp(name, "uppercase") ||
-        !strcmp(name, "lowercase") || !strcmp(name, "fields")) {
+        !strcmp(name, "lowercase") || !strcmp(name, "fields")) &&
+        peek_at_is(p, 1, "of") && !p->no_of) {
         next_tok(p);
         expect_word(p, "of");
         Expr *e = builtin_expr(p, name);
         expr_add_child(e, parse_unary(p));
         return e;
     }
-    if (!strcmp(name, "item")) {
+    if (!strcmp(name, "item") && !next_is_value_end(p) && !peek_at_is(p, 1, "of")) {
         next_tok(p);
         Expr *e = builtin_expr(p, name);
+        int saved_no_of = p->no_of;
+        p->no_of = 1;
         expr_add_child(e, parse_additive(p));
+        p->no_of = saved_no_of;
         expect_word(p, "of");
         expr_add_child(e, parse_unary(p));
         return e;
     }
-    if (!strcmp(name, "trim")) {
+    if (!strcmp(name, "trim") && !next_is_value_end(p)) {
         next_tok(p);
         Expr *e = builtin_expr(p, name);
         expr_add_child(e, parse_unary(p));
         return e;
     }
-    if (!strcmp(name, "split")) {
+    if (!strcmp(name, "split") && !next_is_value_end(p)) {
         next_tok(p);
         Expr *e = builtin_expr(p, name);
         expr_add_child(e, parse_unary(p));
@@ -1249,7 +1415,7 @@ static Expr *parse_primary(Parser *p) {
         expr_add_child(e, parse_unary(p));
         return e;
     }
-    if (!strcmp(name, "join")) {
+    if (!strcmp(name, "join") && !next_is_value_end(p)) {
         next_tok(p);
         Expr *e = builtin_expr(p, name);
         expr_add_child(e, parse_unary(p));
@@ -1257,7 +1423,7 @@ static Expr *parse_primary(Parser *p) {
         expr_add_child(e, parse_unary(p));
         return e;
     }
-    if (!strcmp(name, "replace")) {
+    if (!strcmp(name, "replace") && !next_is_value_end(p)) {
         next_tok(p);
         Expr *e = builtin_expr(p, name);
         expr_add_child(e, parse_unary(p));
@@ -1267,7 +1433,7 @@ static Expr *parse_primary(Parser *p) {
         expr_add_child(e, parse_unary(p));
         return e;
     }
-    if (!strcmp(name, "http")) {
+    if (!strcmp(name, "http") && (peek_at_is(p, 1, "get") || peek_at_is(p, 1, "post"))) {
         /* http get "http://127.0.0.1:8765/hello"
          * http get "http://..." with headers (record with Accept "application/json")
          * http post "http://..." with "hello"
@@ -1307,7 +1473,7 @@ static Expr *parse_primary(Parser *p) {
         }
         return e;
     }
-    if (!strcmp(name, "read")) {
+    if (!strcmp(name, "read") && (peek_at_is(p, 1, "file") || peek_at_is(p, 1, "lines"))) {
         next_tok(p);
         int lines_mode = 0;
         if (peek_is(p, T_IDENT, "lines")) {
@@ -1320,22 +1486,22 @@ static Expr *parse_primary(Parser *p) {
         expr_add_child(e, parse_unary(p));
         return e;
     }
-    if (!strcmp(name, "file")) {
+    if (!strcmp(name, "file") && !next_is_value_end(p)) {
         next_tok(p);
         Expr *e = builtin_expr(p, "fileexists");
         expr_add_child(e, parse_unary(p));
         expect_word(p, "exists");
         return e;
     }
-    if (!strcmp(name, "arguments")) {
+    if (!strcmp(name, "arguments") && next_is_value_end(p)) {
         next_tok(p);
         return builtin_expr(p, name);
     }
-    if (!strcmp(name, "now") || !strcmp(name, "today")) {
+    if ((!strcmp(name, "now") || !strcmp(name, "today")) && next_is_value_end(p)) {
         next_tok(p);
         return builtin_expr(p, name);
     }
-    if (!strcmp(name, "date")) {
+    if (!strcmp(name, "date") && !next_is_value_end(p)) {
         next_tok(p);
         if (peek_is(p, T_IDENT, "of")) {
             /* date of meeting: the "2026-12-28" text of a moment */
@@ -1348,7 +1514,7 @@ static Expr *parse_primary(Parser *p) {
         expr_add_child(e, parse_unary(p));
         return e;
     }
-    if (!strcmp(name, "moment")) {
+    if (!strcmp(name, "moment") && !next_is_value_end(p)) {
         next_tok(p);
         if (peek_is(p, T_IDENT, "at")) {
             next_tok(p);
@@ -1361,7 +1527,7 @@ static Expr *parse_primary(Parser *p) {
         expr_add_child(e, parse_unary(p));
         return e;
     }
-    if (!strcmp(name, "time") && peek_at_is(p, 1, "of")) {
+    if (!strcmp(name, "time") && peek_at_is(p, 1, "of") && !p->no_of) {
         next_tok(p);
         expect_word(p, "of");
         Expr *e = builtin_expr(p, "timetext");
@@ -1393,6 +1559,28 @@ static Expr *parse_primary(Parser *p) {
         expr_add_child(e, new_expr(p, E_STR, name));
         expr_add_child(e, parse_additive(p));
         expect_word(p, "and");
+        expr_add_child(e, parse_additive(p));
+        return e;
+    }
+    if (!strcmp(name, "number") && peek_at_is(p, 1, "of") && !p->no_of) {
+        next_tok(p); expect_word(p, "of");
+        Expr *e = builtin_expr(p, "numberof");
+        expr_add_child(e, parse_unary(p));
+        return e;
+    }
+    if (!strcmp(name, "text") && peek_at_is(p, 1, "of") && !p->no_of) {
+        next_tok(p); expect_word(p, "of");
+        Expr *e = builtin_expr(p, "textof");
+        expr_add_child(e, parse_unary(p));
+        return e;
+    }
+    if (!strcmp(name, "substring") && peek_at_is(p, 1, "of") && !p->no_of) {
+        next_tok(p); expect_word(p, "of");
+        Expr *e = builtin_expr(p, "substring");
+        expr_add_child(e, parse_unary(p));
+        expect_word(p, "from");
+        expr_add_child(e, parse_additive(p));
+        expect_word(p, "to");
         expr_add_child(e, parse_additive(p));
         return e;
     }
@@ -1570,24 +1758,24 @@ static Expr *parse_comparison(Parser *p) {
     return e;
 }
 
-/* and/or bind loosest. Both sides are always evaluated (no
- * short-circuit yet), and the result is 1 or 0. Sentence-call and
+/* Conventional precedence: or loosest, then and, then comparison.
+ * Both short-circuit: the right side is only evaluated when the
+ * left side does not already decide the result. Sentence-call and
  * list arguments are additive, so add 1 and 2 still means two
  * arguments, while when score > 1 and score < 10: is one condition. */
-static Expr *parse_expr(Parser *p) {
+static Expr *parse_and_expr(Parser *p) {
     Expr *e = parse_comparison(p);
-    for (;;) {
-        if (peek_is(p, T_IDENT, "and")) {
-            next_tok(p);
-            e = binary_expr(p, "and", e, parse_comparison(p));
-            continue;
-        }
-        if (peek_is(p, T_IDENT, "or")) {
-            next_tok(p);
-            e = binary_expr(p, "or", e, parse_comparison(p));
-            continue;
-        }
-        break;
+    while (peek_is(p, T_IDENT, "and")) {
+        next_tok(p);
+        e = binary_expr(p, "and", e, parse_comparison(p));
+    }
+    return e;
+}
+static Expr *parse_expr(Parser *p) {
+    Expr *e = parse_and_expr(p);
+    while (peek_is(p, T_IDENT, "or")) {
+        next_tok(p);
+        e = binary_expr(p, "or", e, parse_and_expr(p));
     }
     return e;
 }
@@ -1605,6 +1793,7 @@ static Value apply_op(const char *op, Value a, Value b) {
         }
         if ((a.kind == VK_RECORD) && (b.kind == VK_RECORD)) {
             Value out = clone_value(a);
+            ensure_unique(&out);
             for (int i = 0; i < b.record->n; i++)
                 record_set(out.record, b.record->keys[i], b.record->items[i]);
             return out;
@@ -2833,7 +3022,11 @@ static void website_handle_connection(int fd, const char *handler_name,
         char *end = value + strlen(value);
         while (end > value && (end[-1] == ' ' || end[-1] == '\t'))
             *--end = 0;
-        if (!http_header_name_ok(line) || strlen(value) > MAX_HEADER_VALUE) {
+        /* A long header name must be a 400, never a dead server:
+         * record_set would die() on a field name over MAX_FIELD_NAME. */
+        if (!http_header_name_ok(line) ||
+            strlen(line) > MAX_FIELD_NAME ||
+            strlen(value) > MAX_HEADER_VALUE) {
             bad_header = 1;
             break;
         }
@@ -2841,8 +3034,11 @@ static void website_handle_connection(int fd, const char *handler_name,
         if (!strcmp(line, "content-length")) {
             char *num_end;
             errno = 0;
-            content_length = strtol(value, &num_end, 10);
-            if (errno || *num_end || content_length < 0) bad_header = 1;
+            long parsed = strtol(value, &num_end, 10);
+            if (errno || *num_end || parsed < 0) bad_header = 1;
+            if (has_content_length && parsed != content_length)
+                bad_header = 1;
+            content_length = parsed;
             has_content_length = 1;
         } else if (!strcmp(line, "transfer-encoding") &&
                    strcasestr(value, "chunked")) {
@@ -2852,6 +3048,11 @@ static void website_handle_connection(int fd, const char *handler_name,
             expect_continue = 1;
         }
         int at = record_find(headers.record, line);
+        if (at < 0 && headers.record->n >= MAX_FIELDS) {
+            /* Same reason: too many headers is a 400, not a crash. */
+            bad_header = 1;
+            break;
+        }
         if (at >= 0 && headers.record->items[at].kind == VK_STR) {
             char combined[MAX_HEADER_VALUE + 1];
             if (snprintf(combined, sizeof(combined), "%s, %s",
@@ -2946,7 +3147,30 @@ static void website_handle_connection(int fd, const char *handler_name,
     field = make_str_len(body, (size_t)content_length); record_set(request.record, "body", field); free_value(field);
     record_set_owned(request.record, "headers", headers);
     free(raw);
+    /* A runtime error in the handler is a 500, not a dead server. */
+    TryHandler *guard = calloc(1, sizeof(TryHandler));
+    if (!guard) die("out of memory");
+    guard->call_depth = call_depth;
+    guard->call_stack_depth = call_stack_depth;
+    guard->scope = cur_scope;
+    guard->next = try_top;
+    try_top = guard;
+    if (setjmp(guard->buf) != 0) {
+        try_top = guard->next;
+        call_depth = guard->call_depth;
+        call_stack_depth = guard->call_stack_depth;
+        cur_scope = guard->scope;
+        returning = 0;
+        char body[1200];
+        snprintf(body, sizeof(body), "website handler error: %s\n",
+                 guard->message);
+        free(guard);
+        website_send_simple(fd, 500, body, head_only);
+        return;
+    }
     Value response = handler(handler_name, request); /* consumes request */
+    try_top = guard->next;
+    free(guard);
     website_send_response(fd, response, head_only);
 }
 static int website_port(Value port_value) {
@@ -3183,6 +3407,44 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
             free_value(args[2]);
         }
         free_value(urlv);
+        return result;
+    }
+    if (!strcmp(name, "numberof")) {
+        Value v = args[0];
+        if (v.kind == VK_NUM) return v;
+        const char *t = need_text(&v, "number of needs text, like number of \"42\"");
+        while (isspace((unsigned char)*t)) t++;
+        char *end;
+        errno = 0;
+        double num = strtod(t, &end);
+        while (isspace((unsigned char)*end)) end++;
+        if (end == t || *end || errno == ERANGE || !isfinite(num) ||
+            (num == floor(num) && fabs(num) > MAX_SAFE_INTEGER)) {
+            free_value(v);
+            die("that text is not a number");
+        }
+        free_value(v);
+        return make_num(num);
+    }
+    if (!strcmp(name, "textof")) {
+        Value v = args[0];
+        char *text = value_to_text(&v);
+        Value result = make_str(text);
+        free(text);
+        free_value(v);
+        return result;
+    }
+    if (!strcmp(name, "substring")) {
+        Value v = args[0];
+        const char *t = need_text(&v, "substring needs text");
+        size_t len = strlen(t);
+        int from = need_index(&args[1], (int)len, "substring from");
+        int to = need_index(&args[2], (int)len, "substring to");
+        if (to < from) die("substring to must not be before from");
+        Value result = make_str_len(t + from, (size_t)(to - from + 1));
+        free_value(v);
+        free_value(args[1]);
+        free_value(args[2]);
         return result;
     }
     if (!strcmp(name, "parsejson")) {
@@ -3510,6 +3772,17 @@ static Value eval_expr(Expr *e) {
         return result;
     }
     case E_BINARY: {
+        if (!strcmp(e->text, "and") || !strcmp(e->text, "or")) {
+            Value a = eval_expr(e->left);
+            int left = truthy(&a);
+            free_value(a);
+            if (!strcmp(e->text, "and") && !left) return make_num(0);
+            if (!strcmp(e->text, "or") && left) return make_num(1);
+            Value b = eval_expr(e->right);
+            int right = truthy(&b);
+            free_value(b);
+            return make_num(right);
+        }
         Value a = eval_expr(e->left);
         Value b = eval_expr(e->right);
         Value result;
@@ -3538,12 +3811,14 @@ static Value eval_expr(Expr *e) {
 typedef enum {
     S_LET, S_ASK, S_SHOW, S_ADD, S_REMOVE, S_SET, S_SET_FIELD,
     S_REMOVE_FIELD, S_WRITE, S_GIVE, S_EXIT, S_GLOBAL,
-    S_FUNC, S_WHEN, S_REPEAT, S_WHILE, S_FOR, S_EXPR, S_SERVE
+    S_FUNC, S_WHEN, S_REPEAT, S_WHILE, S_FOR, S_EXPR, S_SERVE,
+    S_BREAK, S_CONTINUE, S_TRY
 } StmtKind;
 
 struct Stmt {
     StmtKind kind;
     int lineno;
+    int file_idx;
     char name[MAX_NAME + 1];
     char params[MAX_PARAMS][MAX_NAME + 1]; /* S_FUNC */
     int arity;                             /* S_FUNC */
@@ -3608,6 +3883,7 @@ static Parser *line_parser(int i) {
     Parser *p = malloc(sizeof(Parser));
     if (!p) die("out of memory");
     cur_line = lines[i].lineno;
+    cur_file = source_files[lines[i].file_idx];
     tokenize(trimmed(i), p);
     return p;
 }
@@ -3827,12 +4103,16 @@ static Stmt *parse_statement(int *pos, int end) {
         expect_end(p);
         free(p);
         *pos = i + 1;
+        int saved_loop_depth = parse_loop_depth;
+        parse_loop_depth = 0;
         parse_block(pos, end, indent, &s->body, &s->nbody);
+        parse_loop_depth = saved_loop_depth;
         s->capbody = s->nbody;
         if (s->nbody == 0) {
             cur_line = s->lineno;
             die("function has no body");
         }
+        s->file_idx = lines[i].file_idx;
         return s;
     } else if (!strcmp(kw, "when")) {
         s = new_stmt(S_WHEN, lines[i].lineno);
@@ -3849,16 +4129,95 @@ static Stmt *parse_statement(int *pos, int end) {
             Parser *q = line_parser(j);
             if (peek_is(q, T_IDENT, "otherwise")) {
                 next_tok(q);
+                if (peek_is(q, T_IDENT, "when")) {
+                    /* otherwise when cond:  (else-if chain) */
+                    Stmt *nested = new_stmt(S_WHEN, lines[j].lineno);
+                    nested->file_idx = lines[j].file_idx;
+                    next_tok(q);
+                    nested->expr = parse_expr(q);
+                    expect(q, T_COLON, "':' at end of otherwise when line");
+                    expect_end(q);
+                    free(q);
+                    *pos = j + 1;
+                    parse_block(pos, end, indent, &nested->body, &nested->nbody);
+                    nested->capbody = nested->nbody;
+                    /* chain further otherwise / otherwise when */
+                    int k = skip_blank(*pos, end);
+                    if (k < end && lines[k].indent == indent) {
+                        Parser *r = line_parser(k);
+                        if (peek_is(r, T_IDENT, "otherwise") &&
+                            !peek_at_is(r, 1, "when")) {
+                            next_tok(r);
+                            expect(r, T_COLON, "':' after otherwise");
+                            expect_end(r);
+                            free(r);
+                            *pos = k + 1;
+                            parse_block(pos, end, indent,
+                                        &nested->else_body, &nested->nelse);
+                            nested->capelse = nested->nelse;
+                        } else if (peek_is(r, T_IDENT, "otherwise")) {
+                            /* deeper chain: reparse as a when at k by
+                             * wrapping: parse_statement cannot start
+                             * with otherwise, so handle one more level
+                             * through a synthetic nested call below. */
+                            free(r);
+                            /* Fall through: remaining otherwise-when
+                             * lines are handled by wrapping them in
+                             * another nested when via recursion on a
+                             * shifted view is complex; instead parse
+                             * iteratively here. */
+                            Stmt *tail = nested;
+                            while (k < end && lines[k].indent == indent) {
+                                Parser *r2 = line_parser(k);
+                                if (!peek_is(r2, T_IDENT, "otherwise")) { free(r2); break; }
+                                next_tok(r2);
+                                if (peek_is(r2, T_IDENT, "when")) {
+                                    Stmt *more = new_stmt(S_WHEN, lines[k].lineno);
+                                    more->file_idx = lines[k].file_idx;
+                                    next_tok(r2);
+                                    more->expr = parse_expr(r2);
+                                    expect(r2, T_COLON, "':' at end of otherwise when line");
+                                    expect_end(r2);
+                                    free(r2);
+                                    *pos = k + 1;
+                                    parse_block(pos, end, indent, &more->body, &more->nbody);
+                                    more->capbody = more->nbody;
+                                    tail->else_body = malloc(sizeof(Stmt *));
+                                    tail->else_body[0] = more;
+                                    tail->nelse = 1; tail->capelse = 1;
+                                    tail = more;
+                                    k = skip_blank(*pos, end);
+                                } else {
+                                    expect(r2, T_COLON, "':' after otherwise");
+                                    expect_end(r2);
+                                    free(r2);
+                                    *pos = k + 1;
+                                    parse_block(pos, end, indent, &tail->else_body, &tail->nelse);
+                                    tail->capelse = tail->nelse;
+                                    break;
+                                }
+                            }
+                        } else free(r);
+                    }
+                    s->else_body = malloc(sizeof(Stmt *));
+                    if (!s->else_body) die("out of memory");
+                    s->else_body[0] = nested;
+                    s->nelse = 1; s->capelse = 1;
+                    s->file_idx = lines[i].file_idx;
+                    return s;
+                }
                 expect(q, T_COLON, "':' after otherwise");
                 expect_end(q);
                 free(q);
                 *pos = j + 1;
                 parse_block(pos, end, indent, &s->else_body, &s->nelse);
                 s->capelse = s->nelse;
+                s->file_idx = lines[i].file_idx;
                 return s;
             }
             free(q);
         }
+        s->file_idx = lines[i].file_idx;
         return s;
     } else if (!strcmp(kw, "repeat")) {
         s = new_stmt(S_REPEAT, lines[i].lineno);
@@ -3870,8 +4229,11 @@ static Stmt *parse_statement(int *pos, int end) {
         expect_end(p);
         free(p);
         *pos = i + 1;
+        parse_loop_depth++;
         parse_block(pos, end, indent, &s->body, &s->nbody);
+        parse_loop_depth--;
         s->capbody = s->nbody;
+        s->file_idx = lines[i].file_idx;
         return s;
     } else if (!strcmp(kw, "while")) {
         s = new_stmt(S_WHILE, lines[i].lineno);
@@ -3881,8 +4243,11 @@ static Stmt *parse_statement(int *pos, int end) {
         expect_end(p);
         free(p);
         *pos = i + 1;
+        parse_loop_depth++;
         parse_block(pos, end, indent, &s->body, &s->nbody);
+        parse_loop_depth--;
         s->capbody = s->nbody;
+        s->file_idx = lines[i].file_idx;
         return s;
     } else if (!strcmp(kw, "for")) {
         s = new_stmt(S_FOR, lines[i].lineno);
@@ -3895,8 +4260,44 @@ static Stmt *parse_statement(int *pos, int end) {
         expect_end(p);
         free(p);
         *pos = i + 1;
+        parse_loop_depth++;
+        parse_block(pos, end, indent, &s->body, &s->nbody);
+        parse_loop_depth--;
+        s->capbody = s->nbody;
+        s->file_idx = lines[i].file_idx;
+        return s;
+    } else if (!strcmp(kw, "break") || !strcmp(kw, "continue")) {
+        if (parse_loop_depth == 0)
+            die("break/continue outside a loop");
+        s = new_stmt(!strcmp(kw, "break") ? S_BREAK : S_CONTINUE,
+                     lines[i].lineno);
+        next_tok(p);
+        expect_end(p);
+        *pos = i + 1;
+    } else if (!strcmp(kw, "try")) {
+        s = new_stmt(S_TRY, lines[i].lineno);
+        next_tok(p);
+        expect(p, T_COLON, "':' at end of try line");
+        expect_end(p);
+        free(p);
+        *pos = i + 1;
         parse_block(pos, end, indent, &s->body, &s->nbody);
         s->capbody = s->nbody;
+        int j = skip_blank(*pos, end);
+        if (j >= end || lines[j].indent != indent)
+            die("try needs an otherwise block after it");
+        Parser *q = line_parser(j);
+        if (!peek_is(q, T_IDENT, "otherwise"))
+            die("try needs an otherwise block after it");
+        next_tok(q);
+        if (peek(q)->kind == T_IDENT) copy_name(s->name, q, "otherwise needs a name");
+        expect(q, T_COLON, "':' after otherwise");
+        expect_end(q);
+        free(q);
+        *pos = j + 1;
+        parse_block(pos, end, indent, &s->else_body, &s->nelse);
+        s->capelse = s->nelse;
+        s->file_idx = lines[i].file_idx;
         return s;
     } else if (!strcmp(kw, "serve")) {
         s = new_stmt(S_SERVE, lines[i].lineno);
@@ -3925,6 +4326,7 @@ static Stmt *parse_statement(int *pos, int end) {
         dief("cannot understand", kw);
     }
     free(p);
+    if (s) s->file_idx = lines[i].file_idx;
     return s;
 }
 
@@ -3968,6 +4370,7 @@ static Value read_ask_value(void) {
     return result;
 }
 static void op_add(Value *target, const char *name, Value v) {
+    ensure_unique(target);
     if ((target->kind == VK_TIME)) {
         if ((v.kind == VK_STR) || (v.kind == VK_LIST) || (v.kind == VK_RECORD) || (v.kind == VK_NULL) || (v.kind == VK_TIME))
             die("adding to a date/time needs a duration like 7 days");
@@ -3980,6 +4383,7 @@ static void op_add(Value *target, const char *name, Value v) {
     free_value(v);
 }
 static void op_remove(Value *target, const char *name, int flag, Value idx) {
+    ensure_unique(target);
     if (!(target->kind == VK_LIST)) dief("remove target is not a list:", name);
     List *l = target->list;
     if (l->n == 0) die("remove from an empty list");
@@ -3992,6 +4396,7 @@ static void op_remove(Value *target, const char *name, int flag, Value idx) {
     l->n--;
 }
 static void op_set_item(Value *target, const char *name, Value idx, Value v) {
+    ensure_unique(target);
     if (!(target->kind == VK_LIST)) dief("set item target is not a list:", name);
     int at = need_index(&idx, target->list->n, "item");
     free_value(target->list->items[at]);
@@ -4000,6 +4405,7 @@ static void op_set_item(Value *target, const char *name, Value idx, Value v) {
     free_value(v);
 }
 static void op_set_field(Value *target, const char *name, Value keyv, Value v) {
+    ensure_unique(target);
     const char *key = need_text(&keyv, "field name needs text");
     if (!(target->kind == VK_RECORD)) dief("set field target is not a record:", name);
     record_set(target->record, key, v);
@@ -4007,6 +4413,7 @@ static void op_set_field(Value *target, const char *name, Value keyv, Value v) {
     free_value(v);
 }
 static void op_remove_field(Value *target, const char *name, Value keyv) {
+    ensure_unique(target);
     const char *key = need_text(&keyv, "field name needs text");
     if (!(target->kind == VK_RECORD)) dief("remove field target is not a record:", name);
     Record *r = target->record;
@@ -4023,6 +4430,7 @@ static void op_remove_field(Value *target, const char *name, Value keyv) {
     memmove(&r->items[at], &r->items[at + 1],
             sizeof(Value) * (r->n - at - 1));
     r->n--;
+    record_rehash(r);
     free_value(keyv);
 }
 static void op_write(Value v, Value pathv, int append) {
@@ -4096,6 +4504,7 @@ static void check_website_handler(Func *f, const char *name) {
 }
 static void exec_stmt(Stmt *s) {
     cur_line = s->lineno;
+    cur_file = source_files[s->file_idx];
     switch (s->kind) {
     case S_LET: {
         Value v = eval_expr(s->expr);
@@ -4121,14 +4530,14 @@ static void exec_stmt(Stmt *s) {
         break;
     case S_ADD: {
         Value v = eval_expr(s->expr);
-        Var *x = find_var(s->name);
+        Var *x = find_var_for_mutation(s->name);
         if (!x) dief("unknown name", s->name);
         op_add(&x->value, s->name, v);
         break;
     }
     case S_REMOVE: {
         Value idx = s->expr ? eval_expr(s->expr) : make_num(0);
-        Var *x = find_var(s->name);
+        Var *x = find_var_for_mutation(s->name);
         if (!x) dief("unknown name", s->name);
         op_remove(&x->value, s->name, s->flag, idx);
         break;
@@ -4136,7 +4545,7 @@ static void exec_stmt(Stmt *s) {
     case S_SET: {
         Value idx = eval_expr(s->expr);
         Value v = eval_expr(s->expr2);
-        Var *x = find_var(s->name);
+        Var *x = find_var_for_mutation(s->name);
         if (!x) dief("unknown name", s->name);
         op_set_item(&x->value, s->name, idx, v);
         break;
@@ -4144,14 +4553,14 @@ static void exec_stmt(Stmt *s) {
     case S_SET_FIELD: {
         Value keyv = eval_expr(s->expr);
         Value v = eval_expr(s->expr2);
-        Var *x = find_var(s->name);
+        Var *x = find_var_for_mutation(s->name);
         if (!x) dief("unknown name", s->name);
         op_set_field(&x->value, s->name, keyv, v);
         break;
     }
     case S_REMOVE_FIELD: {
         Value keyv = eval_expr(s->expr);
-        Var *x = find_var(s->name);
+        Var *x = find_var_for_mutation(s->name);
         if (!x) dief("unknown name", s->name);
         op_remove_field(&x->value, s->name, keyv);
         break;
@@ -4208,8 +4617,12 @@ static void exec_stmt(Stmt *s) {
     }
     case S_REPEAT: {
         long long repeat_count = op_repeat_count(eval_expr(s->expr));
-        for (long long t = 0; t < repeat_count && !returning; t++)
+        for (long long t = 0; t < repeat_count && !returning; t++) {
+            loop_continue = 0;
             exec_stmts(s->body, s->nbody);
+            if (loop_break) { loop_break = 0; break; }
+        }
+        loop_continue = 0;
         break;
     }
     case S_WHILE:
@@ -4218,12 +4631,16 @@ static void exec_stmt(Stmt *s) {
          * exactly as written. */
         while (!returning) {
             cur_line = s->lineno;
+            cur_file = source_files[s->file_idx];
             Value cond = eval_expr(s->expr);
             int keep_going = truthy(&cond);
             free_value(cond);
             if (!keep_going) break;
+            loop_continue = 0;
             exec_stmts(s->body, s->nbody);
+            if (loop_break) { loop_break = 0; break; }
         }
+        loop_continue = 0;
         break;
     case S_EXPR: {
         Value v = eval_expr(s->expr);
@@ -4240,16 +4657,61 @@ static void exec_stmt(Stmt *s) {
     case S_FOR: {
         Value snapshot = op_for_snapshot(eval_expr(s->expr));
         for (int k = 0; k < snapshot.list->n && !returning; k++) {
-            set_var(s->name, snapshot.list->items[k]);
+            if (cur_scope != 0) set_local_var(s->name, snapshot.list->items[k]);
+            else set_var(s->name, snapshot.list->items[k]);
+            loop_continue = 0;
             exec_stmts(s->body, s->nbody);
+            if (loop_break) { loop_break = 0; break; }
         }
+        loop_continue = 0;
         free_value(snapshot);
+        break;
+    }
+    case S_BREAK:
+        loop_break = 1;
+        break;
+    case S_CONTINUE:
+        loop_continue = 1;
+        break;
+    case S_TRY: {
+        TryHandler *handler = calloc(1, sizeof(TryHandler));
+        if (!handler) die("out of memory");
+        handler->call_depth = call_depth;
+        handler->call_stack_depth = call_stack_depth;
+        handler->scope = cur_scope;
+        handler->next = try_top;
+        try_top = handler;
+        if (setjmp(handler->buf) == 0) {
+            exec_stmts(s->body, s->nbody);
+            try_top = handler->next;
+            free(handler);
+        } else {
+            try_top = handler->next;
+            /* Unwind: drop locals of calls made inside the try. */
+            for (int scope = next_scope - 1; scope > handler->scope; scope--)
+                drop_scope_vars(scope);
+            cur_scope = handler->scope;
+            call_depth = handler->call_depth;
+            call_stack_depth = handler->call_stack_depth;
+            returning = 0;
+            loop_break = 0; loop_continue = 0;
+            if (s->name[0]) {
+                Value message = make_str(handler->message);
+                if (cur_scope != 0) set_local_var(s->name, message);
+                else set_var(s->name, message);
+                free_value(message);
+            }
+            free(handler);
+            exec_stmts(s->else_body, s->nelse);
+        }
         break;
     }
     }
 }
 static void exec_stmts(Stmt **stmts, int nstmts) {
-    for (int i = 0; i < nstmts && !returning; i++) exec_stmt(stmts[i]);
+    for (int i = 0; i < nstmts && !returning && !loop_break &&
+         !loop_continue; i++)
+        exec_stmt(stmts[i]);
 }
 
 /* ---- bytecode compiler + stack VM (default execution) ----
@@ -4283,7 +4745,8 @@ typedef enum {
     OP_NEG, OP_NOT, OP_PLUS,
     OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_MOD,
     OP_EQ, OP_NE, OP_GT, OP_LT, OP_GE, OP_LE,
-    OP_CONTAINS, OP_STARTS, OP_ENDS, OP_AND, OP_OR
+    OP_CONTAINS, OP_STARTS, OP_ENDS, OP_AND, OP_OR,
+    OP_TRUTHY, OP_JUMP_IF_TRUE, OP_TRY_PUSH, OP_TRY_POP, OP_FOR_END
 } OpCode;
 
 typedef struct {
@@ -4291,6 +4754,7 @@ typedef struct {
     int arg;
     int arg2;
     int line;
+    int file_idx;
 } Instr;
 
 struct Chunk {
@@ -4298,7 +4762,8 @@ struct Chunk {
     int ncode, capcode;
     Value *consts;
     int nconsts, capconsts;
-    int *write_slots;   /* slots a call to this chunk must save/restore */
+    int *write_slots;   /* local slots a call must save/restore */
+    int *write_module;  /* module slot to initialise each local from, or -1 */
     int nwrite, capwrite;
     int param_slots[MAX_PARAMS];
     int niter;          /* for-each statements in this chunk */
@@ -4314,6 +4779,7 @@ typedef struct {
     Value value;
     int defined;
     int is_global;
+    int scope_id;   /* 0 = module, >0 = one function's locals */
 } Slot;
 static Slot *slots = NULL;
 static int nslots = 0, capslots = 0, ndefined = 0;
@@ -4330,7 +4796,9 @@ static void slot_hash_grow(void) {
     int *table = calloc(cap, sizeof(int));
     if (!table) die("out of memory");
     for (int i = 0; i < nslots; i++) {
-        unsigned at = name_hash(slots[i].name) & (unsigned)(cap - 1);
+        unsigned at = (name_hash(slots[i].name) +
+                       (unsigned)slots[i].scope_id * 2654435761u) &
+                      (unsigned)(cap - 1);
         while (table[at]) at = (at + 1) & (unsigned)(cap - 1);
         table[at] = i + 1;
     }
@@ -4338,13 +4806,16 @@ static void slot_hash_grow(void) {
     slot_hash = table;
     slot_hash_cap = cap;
 }
-static int slot_for(const char *name) {
+static int slot_for_scoped(const char *name, int scope_id) {
     if (!slot_hash_cap || (nslots + 1) * 10 > slot_hash_cap * 7)
         slot_hash_grow();
-    unsigned at = name_hash(name) & (unsigned)(slot_hash_cap - 1);
+    unsigned at = (name_hash(name) +
+                   (unsigned)scope_id * 2654435761u) &
+                  (unsigned)(slot_hash_cap - 1);
     while (slot_hash[at]) {
         int idx = slot_hash[at] - 1;
-        if (!strcmp(slots[idx].name, name)) return idx;
+        if (slots[idx].scope_id == scope_id &&
+            !strcmp(slots[idx].name, name)) return idx;
         at = (at + 1) & (unsigned)(slot_hash_cap - 1);
     }
     if (nslots == capslots) {
@@ -4360,9 +4831,11 @@ static int slot_for(const char *name) {
     slots[idx].value = make_num(0);
     slots[idx].defined = 0;
     slots[idx].is_global = 0;
+    slots[idx].scope_id = scope_id;
     slot_hash[at] = idx + 1;
     return idx;
 }
+static int slot_for(const char *name) { return slot_for_scoped(name, 0); }
 static void store_slot(int idx, Value v) { /* takes ownership of v */
     Slot *sl = &slots[idx];
     if (!sl->defined) {
@@ -4425,7 +4898,54 @@ typedef struct {
     Chunk *chunk;
     int in_function;
     int line;
+    int file_idx;
+    int scope_id;
+    int try_depth;
+    char assigned[512][MAX_NAME + 1];
+    int nassigned;
 } Compiler;
+static int compile_scope_counter = 0;
+static int compiler_is_assigned(Compiler *c, const char *name) {
+    for (int i = 0; i < c->nassigned; i++)
+        if (!strcmp(c->assigned[i], name)) return 1;
+    return 0;
+}
+static void compiler_assign(Compiler *c, const char *name) {
+    if (compiler_is_assigned(c, name)) return;
+    if (c->nassigned >= 512) die("too many local variables in one function");
+    snprintf(c->assigned[c->nassigned++], MAX_NAME + 1, "%s", name);
+}
+static void collect_assigned(Compiler *c, Stmt **stmts, int n) {
+    for (int i = 0; i < n; i++) {
+        Stmt *st = stmts[i];
+        if (st->kind == S_FUNC) continue; /* nested function: own locals */
+        if ((st->kind == S_LET || st->kind == S_ASK || st->kind == S_FOR ||
+             st->kind == S_ADD || st->kind == S_REMOVE || st->kind == S_SET ||
+             st->kind == S_SET_FIELD || st->kind == S_REMOVE_FIELD ||
+             (st->kind == S_TRY && st->name[0])) &&
+            !is_global_name(st->name))
+            compiler_assign(c, st->name);
+        collect_assigned(c, st->body, st->nbody);
+        collect_assigned(c, st->else_body, st->nelse);
+    }
+}
+static void collect_globals(Stmt **stmts, int n) {
+    for (int i = 0; i < n; i++) {
+        if (stmts[i]->kind == S_GLOBAL) mark_global_name(stmts[i]->name);
+        collect_globals(stmts[i]->body, stmts[i]->nbody);
+        collect_globals(stmts[i]->else_body, stmts[i]->nelse);
+    }
+}
+/* Compile-time loop context for break/continue patching. */
+#define MAX_COMPILE_LOOPS 64
+static struct {
+    int break_jumps[256]; int nbreak;
+    int continue_jumps[256]; int ncontinue;
+    int continue_target; /* -1 = patch later */
+    int try_depth;
+    int for_id;          /* >=0 for for-each (needs OP_FOR_END on break) */
+} compile_loops[MAX_COMPILE_LOOPS];
+static int compile_loop_depth = 0;
 
 static int emit(Compiler *c, int op, int arg, int arg2) {
     Chunk *ch = c->chunk;
@@ -4441,6 +4961,7 @@ static int emit(Compiler *c, int op, int arg, int arg2) {
     ch->code[ch->ncode].arg = arg;
     ch->code[ch->ncode].arg2 = arg2;
     ch->code[ch->ncode].line = c->line;
+    ch->code[ch->ncode].file_idx = c->file_idx;
     return ch->ncode++;
 }
 static int add_const(Compiler *c, Value v) { /* takes ownership */
@@ -4456,7 +4977,7 @@ static int add_const(Compiler *c, Value v) { /* takes ownership */
     ch->consts[ch->nconsts] = v;
     return ch->nconsts++;
 }
-static void note_write(Compiler *c, int slot) {
+static void note_write(Compiler *c, int slot, int module_slot) {
     Chunk *ch = c->chunk;
     for (int i = 0; i < ch->nwrite; i++)
         if (ch->write_slots[i] == slot) return;
@@ -4465,14 +4986,29 @@ static void note_write(Compiler *c, int slot) {
         int *grown = realloc(ch->write_slots, sizeof(int) * cap);
         if (!grown) die("out of memory");
         ch->write_slots = grown;
+        grown = realloc(ch->write_module, sizeof(int) * cap);
+        if (!grown) die("out of memory");
+        ch->write_module = grown;
         ch->capwrite = cap;
     }
-    ch->write_slots[ch->nwrite++] = slot;
+    ch->write_slots[ch->nwrite] = slot;
+    ch->write_module[ch->nwrite] = module_slot;
+    ch->nwrite++;
+}
+static int local_slot(Compiler *c, const char *name, int init_from_module) {
+    int slot = slot_for_scoped(name, c->scope_id);
+    note_write(c, slot, init_from_module ? slot_for(name) : -1);
+    return slot;
 }
 static int write_slot(Compiler *c, const char *name) {
-    int slot = slot_for(name);
-    if (c->in_function) note_write(c, slot);
-    return slot;
+    if (c->in_function && compiler_is_assigned(c, name))
+        return local_slot(c, name, 1);
+    return slot_for(name);
+}
+static int read_slot(Compiler *c, const char *name) {
+    if (c->in_function && compiler_is_assigned(c, name))
+        return local_slot(c, name, 1);
+    return slot_for(name);
 }
 
 static const char *const builtin_names[] = {
@@ -4482,7 +5018,8 @@ static const char *const builtin_names[] = {
     "now", "today", "date", "datetext", "moment", "momenttimestamp",
     "timetext", "year", "month", "day", "hour", "minute", "second",
     "weekday", "monthname", "timestamp", "between",
-    "httpget", "httppost", "httppostjson", "arguments", NULL
+    "httpget", "httppost", "httppostjson", "arguments",
+    "numberof", "textof", "substring", NULL
 };
 static int builtin_id(const char *name) {
     for (int i = 0; builtin_names[i]; i++)
@@ -4506,7 +5043,7 @@ static void compile_expr(Compiler *c, Expr *e) {
         emit(c, OP_NULL, 0, 0);
         break;
     case E_VAR:
-        emit(c, OP_LOAD, slot_for(e->text), 0);
+        emit(c, OP_LOAD, read_slot(c, e->text), 0);
         break;
     case E_LIST:
         for (int i = 0; i < e->nchildren; i++)
@@ -4553,6 +5090,19 @@ static void compile_expr(Compiler *c, Expr *e) {
                 : !strcmp(e->text, "+") ? OP_PLUS : OP_NOT, 0, 0);
         break;
     case E_BINARY: {
+        if (!strcmp(e->text, "and") || !strcmp(e->text, "or")) {
+            int is_and = !strcmp(e->text, "and");
+            compile_expr(c, e->left);
+            emit(c, OP_TRUTHY, 0, 0);
+            int jump = emit(c, is_and ? OP_JUMP_IF_FALSE : OP_JUMP_IF_TRUE, 0, 0);
+            compile_expr(c, e->right);
+            emit(c, OP_TRUTHY, 0, 0);
+            int jump_end = emit(c, OP_JUMP, 0, 0);
+            c->chunk->code[jump].arg = c->chunk->ncode;
+            emit(c, OP_CONST, add_const(c, make_num(is_and ? 0 : 1)), 0);
+            c->chunk->code[jump_end].arg = c->chunk->ncode;
+            break;
+        }
         compile_expr(c, e->left);
         compile_expr(c, e->right);
         int op;
@@ -4580,6 +5130,7 @@ static void compile_expr(Compiler *c, Expr *e) {
 
 static void compile_stmt(Compiler *c, Stmt *s) {
     c->line = s->lineno;
+    c->file_idx = s->file_idx;
     switch (s->kind) {
     case S_LET:
         compile_expr(c, s->expr);
@@ -4624,7 +5175,7 @@ static void compile_stmt(Compiler *c, Stmt *s) {
         break;
     case S_GLOBAL:
         compile_expr(c, s->expr);
-        emit(c, OP_STORE_GLOBAL, write_slot(c, s->name), 0);
+        emit(c, OP_STORE_GLOBAL, slot_for(s->name), 0);
         break;
     case S_EXIT:
         if (s->expr) {
@@ -4640,17 +5191,28 @@ static void compile_stmt(Compiler *c, Stmt *s) {
             emit(c, OP_DIE_GIVE, 0, 0);
         } else {
             compile_expr(c, s->expr);
+            for (int k = 0; k < c->try_depth; k++)
+                emit(c, OP_TRY_POP, 0, 0);
             emit(c, OP_RETURN, 0, 0);
         }
         break;
     case S_FUNC: {
         Chunk *body = new_chunk();
-        Compiler inner = { body, 1, s->lineno };
-        for (int k = 0; k < s->arity; k++) {
-            body->param_slots[k] = slot_for(s->params[k]);
-            note_write(&inner, body->param_slots[k]);
-        }
+        Compiler inner;
+        memset(&inner, 0, sizeof(inner));
+        inner.chunk = body;
+        inner.in_function = 1;
+        inner.line = s->lineno;
+        inner.file_idx = s->file_idx;
+        inner.scope_id = ++compile_scope_counter;
+        for (int k = 0; k < s->arity; k++) compiler_assign(&inner, s->params[k]);
+        collect_assigned(&inner, s->body, s->nbody);
+        for (int k = 0; k < s->arity; k++)
+            body->param_slots[k] = local_slot(&inner, s->params[k], 0);
+        int saved_loop_depth = compile_loop_depth;
+        compile_loop_depth = 0;
         compile_stmts(&inner, s->body, s->nbody);
+        compile_loop_depth = saved_loop_depth;
         inner.line = s->lineno;
         emit(&inner, OP_HALT, 0, 0);
         if (nfunc_defs == capfunc_defs) {
@@ -4691,10 +5253,20 @@ static void compile_stmt(Compiler *c, Stmt *s) {
         compile_expr(c, s->expr);
         c->line = s->lineno;
         int jump_false = emit(c, OP_JUMP_IF_FALSE, 0, 0);
+        if (compile_loop_depth >= MAX_COMPILE_LOOPS) die("loops nested too deeply");
+        int li = compile_loop_depth++;
+        memset(&compile_loops[li], 0, sizeof(compile_loops[li]));
+        compile_loops[li].continue_target = start;
+        compile_loops[li].try_depth = c->try_depth;
+        compile_loops[li].for_id = -1;
         compile_stmts(c, s->body, s->nbody);
+        compile_loop_depth--;
         c->line = s->lineno;
         emit(c, OP_JUMP, start, 0);
-        c->chunk->code[jump_false].arg = c->chunk->ncode;
+        int end_ip = c->chunk->ncode;
+        c->chunk->code[jump_false].arg = end_ip;
+        for (int k = 0; k < compile_loops[li].nbreak; k++)
+            c->chunk->code[compile_loops[li].break_jumps[k]].arg = end_ip;
         break;
     }
     case S_REPEAT: {
@@ -4703,10 +5275,22 @@ static void compile_stmt(Compiler *c, Stmt *s) {
         c->line = s->lineno;
         int setup = emit(c, OP_REPEAT_SETUP, id, 0);
         int body_start = c->chunk->ncode;
+        if (compile_loop_depth >= MAX_COMPILE_LOOPS) die("loops nested too deeply");
+        int li = compile_loop_depth++;
+        memset(&compile_loops[li], 0, sizeof(compile_loops[li]));
+        compile_loops[li].continue_target = -1;
+        compile_loops[li].try_depth = c->try_depth;
+        compile_loops[li].for_id = -1;
         compile_stmts(c, s->body, s->nbody);
+        compile_loop_depth--;
         c->line = s->lineno;
-        emit(c, OP_REPEAT_NEXT, id, body_start);
-        c->chunk->code[setup].arg2 = c->chunk->ncode;
+        int next_ip = emit(c, OP_REPEAT_NEXT, id, body_start);
+        int end_ip = c->chunk->ncode;
+        c->chunk->code[setup].arg2 = end_ip;
+        for (int k = 0; k < compile_loops[li].nbreak; k++)
+            c->chunk->code[compile_loops[li].break_jumps[k]].arg = end_ip;
+        for (int k = 0; k < compile_loops[li].ncontinue; k++)
+            c->chunk->code[compile_loops[li].continue_jumps[k]].arg = next_ip;
         break;
     }
     case S_EXPR:
@@ -4729,11 +5313,55 @@ static void compile_stmt(Compiler *c, Stmt *s) {
         int loop_start = c->chunk->ncode;
         emit(c, OP_FOR_NEXT, id, slot);
         int jump_false = emit(c, OP_JUMP_IF_FALSE, 0, 0);
+        if (compile_loop_depth >= MAX_COMPILE_LOOPS) die("loops nested too deeply");
+        int li = compile_loop_depth++;
+        memset(&compile_loops[li], 0, sizeof(compile_loops[li]));
+        compile_loops[li].continue_target = loop_start;
+        compile_loops[li].try_depth = c->try_depth;
+        compile_loops[li].for_id = id;
         compile_stmts(c, s->body, s->nbody);
+        compile_loop_depth--;
         c->line = s->lineno;
         emit(c, OP_JUMP, loop_start, 0);
-        c->chunk->code[setup].arg2 = c->chunk->ncode;
-        c->chunk->code[jump_false].arg = c->chunk->ncode;
+        int end_ip = c->chunk->ncode;
+        c->chunk->code[setup].arg2 = end_ip;
+        c->chunk->code[jump_false].arg = end_ip;
+        for (int k = 0; k < compile_loops[li].nbreak; k++)
+            c->chunk->code[compile_loops[li].break_jumps[k]].arg = end_ip;
+        break;
+    }
+    case S_BREAK:
+    case S_CONTINUE: {
+        if (compile_loop_depth == 0) die("break/continue outside a loop");
+        int li = compile_loop_depth - 1;
+        for (int k = compile_loops[li].try_depth; k < c->try_depth; k++)
+            emit(c, OP_TRY_POP, 0, 0);
+        if (s->kind == S_BREAK && compile_loops[li].for_id >= 0)
+            emit(c, OP_FOR_END, compile_loops[li].for_id, 0);
+        int jump = emit(c, OP_JUMP, 0, 0);
+        if (s->kind == S_BREAK) {
+            if (compile_loops[li].nbreak >= 256) die("too many break statements in one loop");
+            compile_loops[li].break_jumps[compile_loops[li].nbreak++] = jump;
+        } else if (compile_loops[li].continue_target >= 0) {
+            c->chunk->code[jump].arg = compile_loops[li].continue_target;
+        } else {
+            if (compile_loops[li].ncontinue >= 256) die("too many continue statements in one loop");
+            compile_loops[li].continue_jumps[compile_loops[li].ncontinue++] = jump;
+        }
+        break;
+    }
+    case S_TRY: {
+        int error_slot = s->name[0] ? write_slot(c, s->name) : -1;
+        int push = emit(c, OP_TRY_PUSH, 0, error_slot);
+        c->try_depth++;
+        compile_stmts(c, s->body, s->nbody);
+        c->try_depth--;
+        c->line = s->lineno;
+        emit(c, OP_TRY_POP, 0, 0);
+        int jump_end = emit(c, OP_JUMP, 0, 0);
+        c->chunk->code[push].arg = c->chunk->ncode;
+        compile_stmts(c, s->else_body, s->nelse);
+        c->chunk->code[jump_end].arg = c->chunk->ncode;
         break;
     }
     }
@@ -4742,8 +5370,11 @@ static void compile_stmts(Compiler *c, Stmt **stmts, int nstmts) {
     for (int i = 0; i < nstmts; i++) compile_stmt(c, stmts[i]);
 }
 static Chunk *compile_program(Stmt **program, int nprogram) {
+    collect_globals(program, nprogram);
     Chunk *chunk = new_chunk();
-    Compiler c = { chunk, 0, 0 };
+    Compiler c;
+    memset(&c, 0, sizeof(c));
+    c.chunk = chunk;
     compile_stmts(&c, program, nprogram);
     c.line = nprogram > 0 ? program[nprogram - 1]->lineno : 0;
     emit(&c, OP_HALT, 0, 0);
@@ -4803,13 +5434,23 @@ static Value vm_call_function(Func *f, Value *args, int argc) {
     if (!saved) die("out of memory");
     for (int i = 0; i < nw; i++) {
         int slot = callee->write_slots[i];
-        int is_param = 0;
-        for (int k = 0; k < f->arity; k++)
-            if (callee->param_slots[k] == slot) is_param = 1;
-        saved[i].slot = slots[slot].is_global && !is_param ? -1 : slot;
+        saved[i].slot = slot;
         saved[i].defined = slots[slot].defined;
-        saved[i].value = saved[i].slot >= 0 && slots[slot].defined
+        saved[i].value = slots[slot].defined
             ? clone_value(slots[slot].value) : make_num(0);
+    }
+    /* Lexical locals start fresh: copy the module value of the same
+     * name when there is one (so let x be x + 1 and mutating a
+     * top-level list work on a local shadow), else undefined.
+     * Parameters are overwritten with arguments right after. */
+    for (int i = 0; i < nw; i++) {
+        int slot = callee->write_slots[i];
+        int module_slot = callee->write_module[i];
+        Slot *sl = &slots[slot];
+        if (sl->defined) { free_value(sl->value); sl->defined = 0; ndefined--; }
+        sl->value = make_num(0);
+        if (module_slot >= 0 && slots[module_slot].defined)
+            store_slot(slot, clone_value(slots[module_slot].value));
     }
     int fixed = f->variadic ? f->arity - 1 : argc;
     for (int i = 0; i < fixed; i++)
@@ -4822,9 +5463,11 @@ static Value vm_call_function(Func *f, Value *args, int argc) {
         }
         store_slot(callee->param_slots[fixed], rest);
     }
+    push_call_frame(f->name);
     call_depth++;
     Value result = vm_run(callee);
     call_depth--;
+    pop_call_frame();
     for (int i = 0; i < nw; i++) {
         if (saved[i].slot < 0) continue; /* global: keep new value */
         Slot *sl = &slots[saved[i].slot];
@@ -4852,12 +5495,13 @@ static Value vm_run(Chunk *chunk) {
     if ((chunk->niter && !iters) || (chunk->nrepeat && !repeats))
         die("out of memory");
     Instr *code = chunk->code;
-    int ip = 0;
+    volatile int ip = 0;
     Value result = make_num(0);
 
     for (;;) {
         Instr *in = &code[ip++];
         cur_line = in->line;
+        cur_file = source_files[in->file_idx];
         switch (in->op) {
         case OP_CONST: {
             Value v = chunk->consts[in->arg];
@@ -5010,6 +5654,66 @@ static Value vm_run(Chunk *chunk) {
             if (!keep) ip = in->arg;
             break;
         }
+        case OP_JUMP_IF_TRUE: {
+            Value v = vm_pop();
+            int keep;
+            if (PLAIN_NUM(v)) keep = v.num != 0;
+            else { keep = truthy(&v); free_value(v); }
+            if (keep) ip = in->arg;
+            break;
+        }
+        case OP_TRUTHY: {
+            Value v = vm_pop();
+            int t;
+            if (PLAIN_NUM(v)) t = v.num != 0;
+            else { t = truthy(&v); free_value(v); }
+            vm_push(make_num(t));
+            break;
+        }
+        case OP_TRY_PUSH: {
+            TryHandler *handler = calloc(1, sizeof(TryHandler));
+            if (!handler) die("out of memory");
+            handler->call_depth = call_depth;
+            handler->call_stack_depth = call_stack_depth;
+            handler->vm_sp = vm_sp;
+            /* Copy jump target/error slot into the heap handler:
+             * locals like `in` are indeterminate after longjmp. */
+            handler->vm_ip = in->arg;
+            handler->error_slot = in->arg2;
+            handler->next = try_top;
+            try_top = handler;
+            if (setjmp(handler->buf) != 0) {
+                TryHandler *caught = try_top;
+                try_top = caught->next;
+                while (vm_sp > caught->vm_sp) free_value(vm_pop());
+                call_depth = caught->call_depth;
+                call_stack_depth = caught->call_stack_depth;
+                returning = 0;
+                loop_break = 0; loop_continue = 0;
+                if (caught->error_slot >= 0)
+                    store_slot(caught->error_slot,
+                               make_str(caught->message));
+                ip = caught->vm_ip;
+                free(caught);
+            }
+            break;
+        }
+        case OP_TRY_POP: {
+            if (try_top) {
+                TryHandler *handler = try_top;
+                try_top = handler->next;
+                free(handler);
+            }
+            break;
+        }
+        case OP_FOR_END: {
+            Iterator *it = &iters[in->arg];
+            if (it->active) {
+                free_value(it->snapshot);
+                it->active = 0;
+            }
+            break;
+        }
         case OP_REPEAT_SETUP:
             repeats[in->arg] = op_repeat_count(vm_pop());
             if (repeats[in->arg] == 0) ip = in->arg2;
@@ -5018,6 +5722,10 @@ static Value vm_run(Chunk *chunk) {
             if (--repeats[in->arg] > 0) ip = in->arg2;
             break;
         case OP_FOR_SETUP: {
+            if (iters[in->arg].active) {
+                free_value(iters[in->arg].snapshot);
+                iters[in->arg].active = 0;
+            }
             Value snapshot = op_for_snapshot(vm_pop());
             iters[in->arg].snapshot = snapshot;
             iters[in->arg].index = 0;
@@ -5867,6 +6575,7 @@ static void load_program_stream(FILE *in, const char *path, int depth) {
         ln->lineno = lineno;
         ln->indent = indent;
         ln->blank = (*s == 0 || *s == '#');
+        ln->file_idx = source_file_idx(path);
         nlines++;
     }
 }
@@ -5886,7 +6595,16 @@ static void upi_reset_state(void) {
     n_global_names = 0;
     nfuncs = 0;
     nlines = 0;
+    n_source_files = 0;
     cur_line = 0;
+    cur_file = NULL;
+    cur_scope = 0;
+    next_scope = 1;
+    loop_break = 0; loop_continue = 0; parse_loop_depth = 0;
+    call_stack_depth = 0;
+    while (try_top) { TryHandler *h = try_top; try_top = h->next; free(h); }
+    compile_scope_counter = 0;
+    compile_loop_depth = 0;
     prog_args = NULL;
     n_prog_args = 0;
     call_depth = 0;
@@ -5906,6 +6624,7 @@ static void upi_reset_state(void) {
         free(c->consts);
         free(c->code);
         free(c->write_slots);
+        free(c->write_module);
         free(c);
     }
     nall_chunks = 0;
@@ -6006,6 +6725,7 @@ int upi_check_source(const char *source) {
  * file with one newline. It never reindents a block, never touches
  * text inside "..." or after #, and formatting formatted output is
  * a no-op (idempotent), which the tests verify on every example. */
+#define MAX_FMT_FILE 33554432
 static char *read_whole_file(const char *path, size_t *out_len) {
     FILE *in = fopen(path, "rb");
     if (!in) return NULL;
@@ -6021,9 +6741,11 @@ static char *read_whole_file(const char *path, size_t *out_len) {
         }
         size_t n = fread(buf + len, 1, 8192, in);
         len += n;
+        if (len > MAX_FMT_FILE) { free(buf); fclose(in); return NULL; }
         if (n < 8192) break;
     }
     fclose(in);
+    if (memchr(buf, 0, len)) { free(buf); return NULL; }
     buf[len] = 0;
     if (out_len) *out_len = len;
     return buf;

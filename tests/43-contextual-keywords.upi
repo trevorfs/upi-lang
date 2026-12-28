@@ -1,0 +1,11 @@
+let length be 7
+let date be "today"
+let item be 3
+show length then date then item
+show length of "lopan"
+let text be "hello"
+show text
+show text of 42
+let user be record with name "lopan"
+let field be "name"
+show field field of user

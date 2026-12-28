@@ -10,7 +10,9 @@ parses to an AST, compiles to bytecode, and runs a stack VM
 
 Numbers, text (`"hello"`, with `\n` escapes), lists, records,
 `nothing` (JSON null), dates/times, and `true`/`false` (1/0).
-Lists and records are copied on assignment, never aliased.
+Lists and records have value semantics: assignment shares them
+copy-on-write, and the first mutation makes a private copy, so
+changing one variable never changes another.
 
 ## Variables and output
 
@@ -24,7 +26,11 @@ show arguments
 ```
 
 `arguments` is the list of text arguments after the program file
-(empty in the playground).
+(empty in the playground). Builtin words are contextual: `length`,
+`date`, `item`, `text`, `list`, `record`, `field` and friends can
+be variable names when the builtin phrase is not being used
+(`let length be 7` then `show length`), while `length of name`
+still means the builtin.
 
 ```
 global counter be 0
@@ -46,10 +52,10 @@ bare call runs a function for its effect: `greet "lopan"`.
 
 `+ - * / %`, comparisons `== != > < >= <=`, parentheses, unary
 minus, `not`, text joined with `+`, and `and` / `or` combining
-conditions (`when score > 80 and score < 90:`). `and`/`or` bind
-loosest, result is 1 or 0, and both sides are always evaluated
-(no short-circuit yet), so do not guard an index access with them:
-`i <= length of xs and item i of xs == 1` still reads the item. Precedence is the usual one:
+conditions (`when score > 80 and score < 90:`). `or` binds loosest, then `and`, then comparisons; the result is
+1 or 0 and both short-circuit, so guarding works:
+`i <= length of xs and item i of xs == 1` only reads the item when
+the index is in range. Precedence is the usual one:
 `show 2 + 1 > 10` prints `0`. Integer arithmetic is exact up to
 9007199254740991; beyond that is a clear error, never a rounded
 value. Division by zero is a clear error.
@@ -57,8 +63,10 @@ value. Division by zero is a clear error.
 ## Choices and loops
 
 ```
-when score >= 80:
+when score >= 90:
     show "great"
+otherwise when score >= 80:
+    show "good"
 otherwise:
     show "keep practicing"
 
@@ -72,7 +80,24 @@ for each score in scores:
     show score
 ```
 
-`while` has no hidden iteration cap.
+`while` has no hidden iteration cap. `break` leaves the innermost
+loop and `continue` jumps to its next iteration; both are errors
+outside a loop.
+
+## Errors
+
+```
+try:
+    let x be 1 / 0
+otherwise error:
+    show "caught" then error
+```
+
+`try:` runs its block; a runtime error inside it (including inside
+functions it calls) jumps to the `otherwise` block with the error
+message in the named variable (`otherwise:` without a name also
+works). `exit` is not caught. Uncaught errors print the file, line,
+message, and a call stack.
 
 ## Functions
 
@@ -107,8 +132,13 @@ show greet "lopan" and "hi" and "there"
 Sentence calls collect extra `and` arguments greedily, so nest a
 variadic call in parentheses: `add(total(1, 2), 3)`. Too few fixed
 arguments is a clear error. At most 64 arguments per call.
-Parameters and locals never leak into the caller, and a function can
-read caller variables but its writes stay local. A function must be
+Scoping is lexical: parameters and locals never leak, a function
+reads its own locals first, then module (top-level) variables and
+globals, and never a caller's locals. Writes inside a function are
+local (including mutating a top-level list, which works on a local
+copy) unless the name was declared `global`. There are no closures
+yet: a function defined inside another function still only sees
+module scope, not the enclosing locals. A function must be
 defined before it is called at run time; definitions are collected
 from the whole program (including `use`d files) before parsing.
 
@@ -147,6 +177,9 @@ show replace "lopan" with "upi" in name
 let parts be split "red,green,blue" by ","
 show join parts with " + "
 show first of name then last of name then item 2 of name
+show substring of name from 2 to 4
+show number of "42" + 8
+show text of 42 + "!"
 ```
 
 ## Records and JSON
@@ -263,8 +296,8 @@ Honest limits: one request at a time, connection closes after each
 response, request and response bodies are text of at most 262144
 characters (the Upi string limit), chunked request bodies are
 refused, and there is no HTTPS server, authentication, static file
-serving, or concurrency yet. A runtime error inside the handler stops
-the server. Put a real reverse proxy in front before exposing it to
+serving, or concurrency yet. A runtime error inside the handler is a 500 response and the
+server keeps serving. Put a real reverse proxy in front before exposing it to
 the internet. The playground cannot listen on a port, and the
 self-hosting compiler does not compile `serve website` yet; both say
 so clearly.

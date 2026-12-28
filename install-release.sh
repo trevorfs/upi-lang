@@ -9,6 +9,11 @@
 # http:// works, https:// fails with a clear error and is never
 # downgraded. For https, build from source instead (./install.sh).
 # Pin a version with UPI_VERSION=0.5 (default: latest release).
+# Asset naming (must match .github/workflows/release.yml exactly):
+#   upi-<version>-<os>-<arch>.tar.gz
+# <os> is linux|macos, <arch> is x86_64|arm64 -- uname's amd64/
+# aarch64/Darwin spellings are mapped below, never used as-is.
+# The tarball's top-level directory is upi-<version>-<os>-<arch>/.
 set -eu
 REPO="trevorfs/upi-lang"
 PREFIX="${UPI_PREFIX:-$HOME/.local}"
@@ -24,7 +29,8 @@ case "$(uname -m)" in
 esac
 target="$os-$arch"
 if [ -n "${UPI_VERSION:-}" ]; then
-    version="$UPI_VERSION"
+    # Accept both 0.5 and v0.5; the tarball name has no leading v.
+    version="${UPI_VERSION#v}"
     base="https://github.com/$REPO/releases/download/v$version"
 else
     base="https://github.com/$REPO/releases/latest/download"
@@ -40,6 +46,10 @@ if [ -z "$version" ]; then
     version="${tag#v}"
     base="https://github.com/$REPO/releases/download/$tag"
 fi
+if [ -z "$version" ]; then
+    echo "error: could not resolve the Upi release version" >&2
+    exit 1
+fi
 tarball="upi-$version-$target.tar.gz"
 echo "downloading $tarball"
 curl -fsSL -o "$tmp/$tarball" "$base/$tarball"
@@ -52,6 +62,10 @@ curl -fsSL -o "$tmp/$tarball.sha256" "$base/$tarball.sha256"
     fi)
 tar -xzf "$tmp/$tarball" -C "$tmp"
 src="$tmp/upi-$version-$target"
+if [ ! -f "$src/upi" ]; then
+    echo "error: $tarball did not contain upi-$version-$target/upi" >&2
+    exit 1
+fi
 mkdir -p "$PREFIX/bin" "$PREFIX/share/upi/stdlib"
 install -m 755 "$src/upi" "$PREFIX/bin/upi"
 install -m 644 "$src"/stdlib/*.upi "$PREFIX/share/upi/stdlib/"

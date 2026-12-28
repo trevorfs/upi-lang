@@ -1,10 +1,52 @@
 # Installing Upi
 
-Upi is experimental (see `VERSION`). There is no package-manager
-release yet; you install from the source tree. That is one command,
-needs only a C compiler, and never needs sudo or the network.
+Upi is experimental (see `VERSION`). Two ways in: a prebuilt
+release binary (no compiler, no sudo), or building from the source
+tree (one command, needs only a C compiler, never needs sudo or
+the network). There is no published package-manager release yet;
+`packaging/homebrew/upi.rb` is a template for a future tap.
 
-## One command
+## Prebuilt release binary
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/trevorfs/upi-lang/main/install-release.sh | sh
+# pin a version:  UPI_VERSION=0.5 sh install-release.sh
+# other prefix:   UPI_PREFIX=/usr/local sh install-release.sh
+```
+
+That downloads the tarball for your OS/architecture from GitHub
+Releases, verifies its published SHA-256, and installs `bin/upi`
+plus `share/upi/stdlib/` under `~/.local` (override with
+`UPI_PREFIX`). Release assets are always named
+`upi-<version>-<os>-<arch>.tar.gz` with `<os>` = `linux` or
+`macos` and `<arch>` = `x86_64` or `arm64`:
+
+| File | Platform |
+| --- | --- |
+| `upi-<version>-linux-x86_64.tar.gz` | Linux, Intel/AMD 64-bit |
+| `upi-<version>-linux-arm64.tar.gz` | Linux, ARM 64-bit |
+| `upi-<version>-macos-arm64.tar.gz` | macOS, Apple Silicon |
+| `upi-<version>-macos-x86_64.tar.gz` | macOS, Intel |
+
+Each tarball contains `upi`, `stdlib/`, `README.md`, and `LICENSE`
+under a top-level `upi-<version>-<os>-<arch>/` directory, with a
+matching `.tar.gz.sha256` next to it. To install by hand:
+
+```sh
+sha256sum -c upi-<version>-linux-x86_64.tar.gz.sha256  # shasum -a 256 -c on macOS
+tar -xzf upi-<version>-linux-x86_64.tar.gz
+cd upi-<version>-linux-x86_64
+./upi --version
+```
+
+Run from the extracted directory so `./stdlib` is found, or point
+`UPI_HOME` at the extracted directory. Release binaries are built
+without TLS: `http://` works, `https://` fails with a clear error
+(never a silent downgrade). Need https? Build from source below.
+(The `make dist` source tarball is a different file:
+`upi-<version>.tar.gz`, no OS/arch suffix.)
+
+## From source: one command
 
 ```sh
 ./install.sh            # installs to ~/.local
@@ -61,6 +103,7 @@ clear errors there. Files are virtual and returned in `result.files`.
 
 ## Upgrading
 
-See [UPGRADING.md](UPGRADING.md). Short version: unpack the new
+See [UPGRADING.md](UPGRADING.md). Short version: re-run
+`install-release.sh` for a prebuilt binary, or unpack the new
 source tree and run `./install.sh` again. Your `.upi` programs and
 `upi_modules/` are never touched.

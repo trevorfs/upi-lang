@@ -7,7 +7,12 @@
    packages (use "...") are native
    only and are clear errors here. `arguments` is an empty list here.
    Files are virtual (in-memory) and loops have a safety cap so a runaway
-   program cannot hang the tab. */
+   program cannot hang the tab.
+   Semantics: lexical scoping (a function reads module/top-level and
+   global names, never its caller's locals; writes are local unless the
+   name is global), value semantics for lists/records via copy-on-write
+   (assignment shares, mutation detaches a shallow copy first), and
+   short-circuit `and`/`or` (`and` binds tighter than `or`). */
 (function (root, factory) {
   const api = factory();
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
@@ -24,11 +29,25 @@
   class UpiError extends Error {
     constructor(message, line) {
       super(line ? `line ${line}: ${message}` : message);
+      this.baseMessage = message; // what `error` holds in a try handler
       this.line = line;
+      this.frames = []; // {name, line} per function call, innermost first
+      this.fatal = false; // playground safety cap: try must not catch it
     }
   }
-  class GiveSignal { constructor(value) { this.value = value; } }
+  // Full text of an error: line, message, then the function call stack.
+  function errorText(e) {
+    if (!(e instanceof UpiError) || !e.frames.length) return e.message;
+    const shown = e.frames.slice(0, 10)
+      .map(f => `  in function "${f.name}" called at line ${f.line}`);
+    if (e.frames.length > 10)
+      shown.push(`  ... and ${e.frames.length - 10} more function calls`);
+    return e.message + '\n' + shown.join('\n');
+  }
+  class GiveSignal { constructor(value, line) { this.value = value; this.line = line; } }
   class ExitSignal { constructor(code) { this.code = code; } }
+  class BreakSignal { constructor(line) { this.line = line; } }
+  class ContinueSignal { constructor(line) { this.line = line; } }
 
   // ---------- tokenizer ----------
   function tokenize(src, lineNo) {
@@ -93,6 +112,35 @@
     peekAtIs(offset, w) {
       const t = this.t[this.pos + offset];
       return t && t.type === 'word' && t.value === w;
+    }
+    // Contextual keywords: a builtin word (length, date, item, ...)
+    // only starts its builtin form when the following tokens make that
+    // form unambiguous; otherwise it is an ordinary variable (or a
+    // user function) name, so `let length be 5` then `show length`
+    // works while `length of xs` still means the builtin.
+    startsValueAt(offset, allowMinus) {
+      const t = this.t[this.pos + offset];
+      if (!t) return false;
+      if (t.type === 'number' || t.type === 'string') return true;
+      if (t.type === 'op') return t.value === '(' || (allowMinus && t.value === '-');
+      return !['then', 'and', 'or', 'contains', 'starts', 'ends',
+               'with', 'of', 'to', 'from', 'by', 'in'].includes(t.value);
+    }
+    // Is there a top-level "of" ahead (before then/and/or)? Decides
+    // `item 1 of xs` / `field "x" of r` (builtin) versus a variable
+    // named item/field in arithmetic like `item - 1`.
+    hasTopLevelOf() {
+      let depth = 0;
+      for (let i = this.pos + 1; i < this.t.length; i++) {
+        const t = this.t[i];
+        if (t.type === 'op' && t.value === '(') depth++;
+        else if (t.type === 'op' && t.value === ')') { if (!depth) return false; depth--; }
+        else if (depth === 0 && t.type === 'word') {
+          if (t.value === 'of') return true;
+          if (['then', 'and', 'or'].includes(t.value)) return false;
+        }
+      }
+      return false;
     }
     expectWord(w) {
       if (!this.isWord(w)) throw new UpiError(`expected "${w}"`, this.line);
@@ -193,7 +241,7 @@
         this.next();
         return { kind: 'nothing', line: this.line };
       }
-      if (word === 'empty') {
+      if (word === 'empty' && (this.peekAtIs(1, 'record') || this.peekAtIs(1, 'list'))) {
         this.next();
         if (this.isWord('record')) {
           this.next();
@@ -202,7 +250,7 @@
         this.expectWord('list');
         return { kind: 'list', items: [], line: this.line };
       }
-      if (word === 'record') {
+      if (word === 'record' && this.peekAtIs(1, 'with')) {
         // record with name "lopan" and age 30 (nest with parentheses)
         this.next(); this.expectWord('with');
         const fields = [];
@@ -217,47 +265,58 @@
         }
         return { kind: 'record', fields, line: this.line };
       }
-      if (word === 'http') {
+      if (word === 'http' && (this.peekAtIs(1, 'get') || this.peekAtIs(1, 'post'))) {
         // Native only: the browser interpreter is synchronous and has
         // no sockets; fetch would also be blocked by CORS from file://.
         throw new UpiError('http get/post is native only; the playground cannot make http requests', this.line);
       }
-      if (word === 'parse') {
+      if (word === 'parse' && this.peekAtIs(1, 'json')) {
         this.next(); this.expectWord('json');
         return { kind: 'parseJson', expr: this.parseArg(), line: this.line };
       }
-      if (word === 'json') {
+      if (word === 'json' && this.peekAtIs(1, 'of')) {
         this.next(); this.expectWord('of');
         return { kind: 'jsonOf', expr: this.parseUnary(), line: this.line };
       }
-      if (word === 'field') {
+      if (word === 'field' && this.startsValueAt(1, true) && this.hasTopLevelOf()) {
         this.next();
         const key = this.parseArg();
         this.expectWord('of');
         return { kind: 'fieldOf', key, expr: this.parseUnary(), line: this.line };
       }
-      if (word === 'list') {
+      if (word === 'list' && this.peekAtIs(1, 'of')) {
         this.next(); this.expectWord('of');
         const items = [this.parseArg()];
         while (this.isWord('and')) { this.next(); items.push(this.parseArg()); }
         return { kind: 'list', items, line: this.line };
       }
-      if (word === 'length' || word === 'first' || word === 'last' ||
-          word === 'uppercase' || word === 'lowercase' || word === 'fields') {
+      if ((word === 'length' || word === 'first' || word === 'last' ||
+           word === 'uppercase' || word === 'lowercase' || word === 'fields' ||
+           word === 'number' || word === 'text') && this.peekAtIs(1, 'of')) {
         this.next(); this.expectWord('of');
         return { kind: word + 'Of', expr: this.parseUnary(), line: this.line };
       }
-      if (word === 'item') {
+      if (word === 'substring' && this.peekAtIs(1, 'of')) {
+        // substring of text from A to B (1-based, both ends included)
+        this.next(); this.expectWord('of');
+        const expr = this.parseArg();
+        this.expectWord('from');
+        const from = this.parseArg();
+        this.expectWord('to');
+        return { kind: 'substring', expr, from, to: this.parseArg(), line: this.line };
+      }
+      if (word === 'item' && this.startsValueAt(1, true) && this.hasTopLevelOf()) {
         this.next();
         const index = this.parseUnary();
         this.expectWord('of');
         return { kind: 'itemOf', index, expr: this.parseUnary(), line: this.line };
       }
-      if (word === 'trim') {
+      if (word === 'trim' && this.startsValueAt(1, false) &&
+          this.functions.trim === undefined) {
         this.next();
         return { kind: 'trim', expr: this.parseUnary(), line: this.line };
       }
-      if (word === 'replace') {
+      if (word === 'replace' && this.startsValueAt(1, false)) {
         this.next();
         const from = this.parseArg();
         this.expectWord('with');
@@ -265,19 +324,19 @@
         this.expectWord('in');
         return { kind: 'replace', from, to, expr: this.parseUnary(), line: this.line };
       }
-      if (word === 'split') {
+      if (word === 'split' && this.startsValueAt(1, false)) {
         this.next();
         const expr = this.parseArg();
         this.expectWord('by');
         return { kind: 'split', expr, by: this.parseArg(), line: this.line };
       }
-      if (word === 'join') {
+      if (word === 'join' && this.startsValueAt(1, false)) {
         this.next();
         const expr = this.parseArg();
         this.expectWord('with');
         return { kind: 'join', expr, with: this.parseArg(), line: this.line };
       }
-      if (word === 'read') {
+      if (word === 'read' && (this.peekAtIs(1, 'lines') || this.peekAtIs(1, 'file'))) {
         this.next();
         if (this.isWord('lines')) {
           this.next(); this.expectWord('from'); this.expectWord('file');
@@ -286,34 +345,37 @@
         this.expectWord('file');
         return { kind: 'readFile', expr: this.parseUnary(), line: this.line };
       }
-      if (word === 'file') {
+      if (word === 'file' && this.startsValueAt(1, false)) {
         this.next();
         const expr = this.parseUnary();
         this.expectWord('exists');
         return { kind: 'fileExists', expr, line: this.line };
       }
-      if (word === 'arguments') {
+      if ((word === 'arguments' || word === 'now' || word === 'today') &&
+          this.functions[word] === undefined) {
+        // A variable with this name shadows the builtin (checked at
+        // run time, so the shadow follows lexical scoping).
         this.next();
-        return { kind: 'arguments', line: this.line };
+        return { kind: 'contextual', name: word, line: this.line };
       }
-      if (word === 'now' || word === 'today') {
-        this.next();
-        return { kind: word, line: this.line };
+      if (word === 'date' && this.peekAtIs(1, 'of')) {
+        this.next(); this.expectWord('of');
+        return { kind: 'dateText', expr: this.parseUnary(), line: this.line };
       }
-      if (word === 'date') {
+      if (word === 'date' && this.startsValueAt(1, false) &&
+          this.functions.date === undefined) {
+        // date "2026-12-28" / date someText; a bare `date`, `date + 1`
+        // or `date - 1` is a variable named date instead.
         this.next();
-        if (this.isWord('of')) {
-          this.next();
-          return { kind: 'dateText', expr: this.parseUnary(), line: this.line };
-        }
         return { kind: 'dateParse', expr: this.parseUnary(), line: this.line };
       }
-      if (word === 'moment') {
+      if (word === 'moment' && this.peekAtIs(1, 'at')) {
+        this.next(); this.expectWord('at'); this.expectWord('timestamp');
+        return { kind: 'momentTimestamp', expr: this.parseUnary(), line: this.line };
+      }
+      if (word === 'moment' && this.startsValueAt(1, false) &&
+          this.functions.moment === undefined) {
         this.next();
-        if (this.isWord('at')) {
-          this.next(); this.expectWord('timestamp');
-          return { kind: 'momentTimestamp', expr: this.parseUnary(), line: this.line };
-        }
         return { kind: 'momentParse', expr: this.parseUnary(), line: this.line };
       }
       if (word === 'time' && this.peekAtIs(1, 'of')) {
@@ -422,19 +484,21 @@
     const functions = collectFunctions(lines);
     let pos = 0;
 
-    function parseBlock(indent) {
+    // ctx.loopDepth tracks enclosing loops for break/continue; a
+    // function body resets it, so break can never cross a call.
+    function parseBlock(indent, ctx) {
       const stmts = [];
       while (pos < lines.length && lines[pos].indent === indent) {
-        stmts.push(parseStatement(indent));
+        stmts.push(parseStatement(indent, ctx));
       }
       if (pos < lines.length && lines[pos].indent > indent)
         throw new UpiError('unexpected indentation', lines[pos].line);
       return stmts;
     }
-    function parseBody(parentIndent) {
+    function parseBody(parentIndent, ctx) {
       if (pos >= lines.length || lines[pos].indent <= parentIndent)
         throw new UpiError('expected an indented block', lines[Math.min(pos, lines.length - 1)]?.line);
-      return parseBlock(lines[pos].indent);
+      return parseBlock(lines[pos].indent, ctx);
     }
     function exprFrom(text, line) {
       return new ExprParser(tokenize(text, line), line, functions).parse();
@@ -444,9 +508,16 @@
       return text.slice(0, -1).trim();
     }
 
-    function parseStatement(indent) {
+    function parseStatement(indent, ctx) {
       const { text, line } = lines[pos++];
       let m;
+      if (text === 'break' || text === 'continue') {
+        if (!ctx.loopDepth)
+          throw new UpiError(`"${text}" outside a loop`, line);
+        return { kind: text, line };
+      }
+      if (/^otherwise\b/.test(text))
+        throw new UpiError('"otherwise" without a matching "when" or "try"', line);
       if (/^use\s+"/.test(text))
         throw new UpiError('use is native only; the playground cannot load packages', line);
       if (/^serve\s+website\b/.test(text))
@@ -488,22 +559,49 @@
             throw new UpiError('many needs a name, like: to total many numbers:', line);
           return param;
         });
-        return { kind: 'function', name: m[1], params, variadic, body: parseBody(indent), line };
+        return { kind: 'function', name: m[1], params, variadic,
+                 body: parseBody(indent, { loopDepth: 0 }), line };
       }
       if ((m = text.match(/^when\s+(.+):$/))) {
-        const stmt = { kind: 'when', cond: exprFrom(m[1], line), body: parseBody(indent), otherwise: null, line };
-        if (pos < lines.length && lines[pos].indent === indent && lines[pos].text === 'otherwise:') {
-          pos++;
-          stmt.otherwise = parseBody(indent);
+        // when cond: ... otherwise when cond: ... otherwise: ...
+        const branches = [{ cond: exprFrom(m[1], line), body: parseBody(indent, ctx), line }];
+        let otherwise = null;
+        while (pos < lines.length && lines[pos].indent === indent) {
+          const next = lines[pos];
+          const elseWhen = next.text.match(/^otherwise\s+when\s+(.+):$/);
+          if (elseWhen) {
+            pos++;
+            branches.push({ cond: exprFrom(elseWhen[1], next.line),
+                            body: parseBody(indent, ctx), line: next.line });
+          } else if (next.text === 'otherwise:') {
+            pos++;
+            otherwise = parseBody(indent, ctx);
+            break;
+          } else break;
         }
-        return stmt;
+        return { kind: 'when', branches, otherwise, line };
+      }
+      if (text === 'try:') {
+        // try: ... otherwise error: ...   (or plain otherwise:)
+        // The handler catches runtime errors; `error` holds the
+        // message text (uncaught errors also show line and stack).
+        const body = parseBody(indent, ctx);
+        const next = lines[pos];
+        if (!next || next.indent !== indent ||
+            (next.text !== 'otherwise error:' && next.text !== 'otherwise:'))
+          throw new UpiError('"try" needs "otherwise error:" or "otherwise:" after its block', line);
+        pos++;
+        return { kind: 'try', body, handler: parseBody(indent, ctx), line };
       }
       if ((m = text.match(/^while\s+(.+):$/)))
-        return { kind: 'while', cond: exprFrom(m[1], line), body: parseBody(indent), line };
+        return { kind: 'while', cond: exprFrom(m[1], line),
+                 body: parseBody(indent, { loopDepth: ctx.loopDepth + 1 }), line };
       if ((m = text.match(/^repeat\s+(.+)\s+times:$/)))
-        return { kind: 'repeat', count: exprFrom(m[1], line), body: parseBody(indent), line };
+        return { kind: 'repeat', count: exprFrom(m[1], line),
+                 body: parseBody(indent, { loopDepth: ctx.loopDepth + 1 }), line };
       if ((m = text.match(/^for\s+each\s+([A-Za-z_]\w*)\s+in\s+(.+):$/)))
-        return { kind: 'forEach', name: m[1], expr: exprFrom(m[2], line), body: parseBody(indent), line };
+        return { kind: 'forEach', name: m[1], expr: exprFrom(m[2], line),
+                 body: parseBody(indent, { loopDepth: ctx.loopDepth + 1 }), line };
       if ((m = text.match(/^add\s+(.+)\s+to\s+([A-Za-z_]\w*)$/)) && functions.add === undefined)
         return { kind: 'addTo', expr: exprFrom(m[1], line), name: m[2], line };
       if ((m = text.match(/^set\s+field\s+(.+?)\s+of\s+([A-Za-z_]\w*)\s+to\s+(.+)$/)))
@@ -522,7 +620,7 @@
       return { kind: 'expr', expr: exprFrom(text, line), line };
     }
 
-    const program = lines.length ? parseBlock(lines[0].indent) : [];
+    const program = lines.length ? parseBlock(lines[0].indent, { loopDepth: 0 }) : [];
     if (pos < lines.length) throw new UpiError('unexpected indentation', lines[pos].line);
     return program;
   }
@@ -611,12 +709,30 @@
     if (hour > 23 || minute > 59 || second > 59) bad();
     return makeTime(seconds + hour * 3600 + minute * 60 + second, line);
   }
-  function clone(v) {
-    if (v instanceof UpiTime) return new UpiTime(v.seconds);
-    if (Array.isArray(v)) return v.map(clone);
-    if (v instanceof Map) return new Map([...v].map(([k, x]) => [k, clone(x)]));
-    return v;
+  // Copy-on-write value semantics for lists/records: binding,
+  // passing, returning or extracting a container shares it and marks
+  // it shared; the first mutation through a name detaches a shallow
+  // copy (nested containers are then marked shared, so extracting
+  // and mutating one of those detaches again). Assignment is O(1)
+  // instead of a deep copy, yet no alias ever sees another's edits.
+  // Records are JS Maps, so field lookup is already hashed.
+  const isContainer = v => Array.isArray(v) || v instanceof Map;
+  function markShared(v) { if (isContainer(v)) v.__upiShared = true; return v; }
+  // Expressions that build a brand-new container nobody else can see;
+  // binding one needs no shared mark (first mutation stays in place).
+  const FRESH_KINDS = new Set(['list', 'record', 'parseJson', 'split',
+    'fieldsOf', 'readLines', 'arguments']);
+  function shareValue(v, expr) {
+    if (expr && (FRESH_KINDS.has(expr.kind) ||
+        (expr.kind === 'binary' && expr.op === '+'))) return v;
+    return markShared(v);
   }
+  function detachCopy(v) {
+    const copy = Array.isArray(v) ? v.slice() : new Map(v);
+    for (const x of (Array.isArray(v) ? v : v.values())) markShared(x);
+    return copy;
+  }
+  function ensureOwned(v) { return isContainer(v) && v.__upiShared ? detachCopy(v) : v; }
   function truthy(v) {
     if (v instanceof UpiTime) return true;
     if (Array.isArray(v)) return v.length > 0;
@@ -775,19 +891,67 @@
     const globals = new Set();
     let steps = 0, callDepth = 0;
     const step = line => {
-      if (++steps > MAX_STEPS)
-        throw new UpiError('program ran too long (playground safety cap)', line);
+      if (++steps > MAX_STEPS) {
+        const e = new UpiError('program ran too long (playground safety cap)', line);
+        e.fatal = true;
+        throw e;
+      }
     };
+    // Lexical scoping: the module env holds top-level (and global)
+    // names. A function env holds only its params/locals and reads
+    // fall through to the module env -- never to the caller's locals.
+    // Writes go to the local env, except a global name (not shadowed
+    // by a parameter) writes the module env.
+    const moduleEnv = new Map();
+    moduleEnv.module = moduleEnv;
+    moduleEnv.params = new Set();
+    function lookupVar(env, name) {
+      if (env.has(name)) return { found: true, value: env.get(name) };
+      if (env.module !== env && env.module.has(name))
+        return { found: true, value: env.module.get(name) };
+      return { found: false, value: undefined };
+    }
+    function getVar(env, name, line) {
+      const found = lookupVar(env, name);
+      if (!found.found) throw new UpiError(`unknown name "${name}"`, line);
+      return found.value;
+    }
+    const writesGlobal = (env, name) =>
+      env !== moduleEnv && globals.has(name) && !env.params.has(name);
+    function setVar(env, name, value) {
+      if (writesGlobal(env, name)) { env.delete(name); moduleEnv.set(name, value); }
+      else env.set(name, value);
+    }
+    // Resolve the container a mutation statement (add/set/remove)
+    // will edit, detaching a copy-on-write copy when it is shared.
+    // Mutating a module name from a function edits a local copy
+    // unless the name is global (write-local rule).
+    function mutableContainer(env, name, line, wantRecord) {
+      let owner, value, forceCopy = false;
+      if (writesGlobal(env, name)) {
+        if (!moduleEnv.has(name)) throw new UpiError(`unknown name "${name}"`, line);
+        owner = moduleEnv; value = moduleEnv.get(name); env.delete(name);
+      } else if (env.has(name)) {
+        owner = env; value = env.get(name);
+      } else if (env !== moduleEnv && moduleEnv.has(name)) {
+        owner = env; value = moduleEnv.get(name); forceCopy = true;
+      } else throw new UpiError(`unknown name "${name}"`, line);
+      if (wantRecord ? !(value instanceof Map) : !Array.isArray(value))
+        throw new UpiError(`"${name}" is not a ${wantRecord ? 'record' : 'list'}`, line);
+      const owned = forceCopy ? detachCopy(value) : ensureOwned(value);
+      owner.set(name, owned);
+      return owned;
+    }
 
     function evalExpr(node, env) {
       step(node.line);
       switch (node.kind) {
         case 'number': return node.value;
         case 'string': return node.value;
-        case 'list': return node.items.map(e => clone(evalExpr(e, env)));
+        case 'list': return node.items.map(e => shareValue(evalExpr(e, env), e));
         case 'record': {
           const out = new Map();
-          for (const [key, e] of node.fields) out.set(key, clone(evalExpr(e, env)));
+          for (const [key, e] of node.fields) out.set(key, shareValue(evalExpr(e, env), e));
           return out;
         }
         case 'nothing': return null;
@@ -803,17 +967,20 @@
           const v = evalExpr(node.expr, env);
           if (!(v instanceof Map)) throw new UpiError('field needs a record', node.line);
           if (!v.has(key)) throw new UpiError(`record has no field '${key}'`, node.line);
-          return clone(v.get(key));
+          return markShared(v.get(key));
         }
         case 'fieldsOf': {
           const v = evalExpr(node.expr, env);
           if (!(v instanceof Map)) throw new UpiError('fields needs a record', node.line);
           return [...v.keys()];
         }
-        case 'arguments': return [];
-        case 'now': return makeTime(Math.floor(Date.now() / 1000), node.line);
-        case 'today':
+        case 'contextual': {
+          const found = lookupVar(env, node.name);
+          if (found.found) return found.value;
+          if (node.name === 'arguments') return [];
+          if (node.name === 'now') return makeTime(Math.floor(Date.now() / 1000), node.line);
           return makeTime(Math.floor(Date.now() / 1000 / 86400) * 86400, node.line);
+        }
         case 'dateParse': case 'momentParse':
           return parseDateText(needText(evalExpr(node.expr, env), node.line),
             node.kind === 'momentParse', node.line);
@@ -856,9 +1023,29 @@
             throw new UpiError('between needs two dates/times', node.line);
           return (b.seconds - a.seconds) / TIME_UNITS[node.unit];
         }
-        case 'variable': {
-          if (!env.has(node.name)) throw new UpiError(`unknown name "${node.name}"`, node.line);
-          return env.get(node.name);
+        case 'variable': return getVar(env, node.name, node.line);
+        case 'numberOf': {
+          const v = evalExpr(node.expr, env);
+          if (typeof v === 'number') return checkNumber(v, node.line);
+          if (typeof v !== 'string')
+            throw new UpiError('number of needs numeric text like "42"', node.line);
+          const text = v.trim();
+          if (!/^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(text))
+            throw new UpiError('that text is not a number', node.line);
+          return checkNumber(Number(text), node.line);
+        }
+        case 'textOf': return format(evalExpr(node.expr, env));
+        case 'substring': {
+          const text = needText(evalExpr(node.expr, env), node.line);
+          const from = needNumber(evalExpr(node.from, env), node.line);
+          const to = needNumber(evalExpr(node.to, env), node.line);
+          if (!Number.isInteger(from) || !Number.isInteger(to) ||
+              from < 1 || to > text.length || from > to)
+            throw new UpiError(
+              `substring from ${from} to ${to} is out of range for text of ` +
+              `length ${text.length} (positions 1 to ${text.length}, start not after end)`,
+              node.line);
+          return text.slice(from - 1, to);
         }
         case 'negate': return checkNumber(-needNumber(evalExpr(node.expr, env), node.line), node.line);
         case 'not': return truthy(evalExpr(node.expr, env)) ? 0 : 1;
@@ -885,7 +1072,7 @@
           const v = evalExpr(node.expr, env);
           if (typeof v === 'string' || Array.isArray(v)) {
             if (!v.length) throw new UpiError('nothing there (empty)', node.line);
-            return clone(node.kind === 'firstOf' ? v[0] : v[v.length - 1]);
+            return markShared(node.kind === 'firstOf' ? v[0] : v[v.length - 1]);
           }
           throw new UpiError('first/last needs text or a list; use field ... of ... for a record', node.line);
         }
@@ -896,7 +1083,7 @@
             throw new UpiError('item needs text or a list; use field ... of ... for a record', node.line);
           if (!Number.isInteger(idx) || idx < 1 || idx > v.length)
             throw new UpiError(`item ${idx} does not exist`, node.line);
-          return clone(v[idx - 1]);
+          return markShared(v[idx - 1]);
         }
         case 'uppercaseOf': return needText(evalExpr(node.expr, env), node.line).toUpperCase();
         case 'lowercaseOf': return needText(evalExpr(node.expr, env), node.line).toLowerCase();
@@ -956,10 +1143,17 @@
       return a === b;
     }
     function evalBinary(node, env) {
+      // Short-circuit: the right side of and/or only runs when the
+      // left side does not already decide the result. The parser
+      // gives `and` tighter binding than `or`.
+      if (node.op === 'and')
+        return truthy(evalExpr(node.left, env)) &&
+               truthy(evalExpr(node.right, env)) ? 1 : 0;
+      if (node.op === 'or')
+        return truthy(evalExpr(node.left, env)) ||
+               truthy(evalExpr(node.right, env)) ? 1 : 0;
       const l = evalExpr(node.left, env), r = evalExpr(node.right, env);
       switch (node.op) {
-        case 'and': return truthy(l) && truthy(r) ? 1 : 0;
-        case 'or': return truthy(l) || truthy(r) ? 1 : 0;
         case '+':
           if (l instanceof UpiTime && r instanceof UpiTime)
             throw new UpiError('cannot add two dates/times; subtract them or add a duration like 7 days', node.line);
@@ -971,10 +1165,15 @@
               throw new UpiError('adding to a date/time needs a duration like 7 days', node.line);
             return makeTime(moment.seconds + amount, node.line);
           }
-          if (Array.isArray(l) && Array.isArray(r)) return clone(l).concat(clone(r));
+          if (Array.isArray(l) && Array.isArray(r)) {
+            for (const x of l) markShared(x);
+            for (const x of r) markShared(x);
+            return l.concat(r);
+          }
           if (l instanceof Map && r instanceof Map) {
-            const out = clone(l);
-            for (const [k, x] of r) out.set(k, clone(x));
+            const out = new Map(l);
+            for (const x of out.values()) markShared(x);
+            for (const [k, x] of r) out.set(k, markShared(x));
             return out;
           }
           if (typeof l === 'string' || typeof r === 'string') return format(l) + format(r);
@@ -1024,49 +1223,42 @@
           : `"${node.name}" takes ${fn.params.length} value(s), got ${node.args.length}`, node.line);
       if (++callDepth > MAX_CALL_DEPTH) { callDepth--; throw new UpiError('calls nested too deep', node.line); }
       try {
-        // deep snapshot: locals (and record/list edits) never leak
-        const local = new Map([...env].map(([k, v]) => [k, clone(v)]));
+        // Lexical scope: fresh locals (params only); reads fall
+        // through to the module env, never to the caller's locals.
+        // Arguments are shared copy-on-write, not deep-copied.
+        const local = new Map();
+        local.module = moduleEnv;
+        local.params = new Set(fn.params);
         const fixed = fn.variadic ? fn.params.length - 1 : fn.params.length;
         for (let i = 0; i < fixed; i++)
-          local.set(fn.params[i], clone(evalExpr(node.args[i], env)));
+          local.set(fn.params[i], shareValue(evalExpr(node.args[i], env), node.args[i]));
         if (fn.variadic)
           local.set(fn.params[fixed],
-                    node.args.slice(fixed).map(a => clone(evalExpr(a, env))));
-        let result = 0;
+                    node.args.slice(fixed).map(a => shareValue(evalExpr(a, env), a)));
         try {
           execBlock(fn.body, local);
         } catch (e) {
-          if (e instanceof GiveSignal) result = clone(e.value);
-          else throw e;
-        } finally {
-          // globals keep their new values; a parameter with a
-          // global's name still shadows it locally
-          for (const name of globals)
-            if (!fn.params.includes(name) && local.has(name))
-              env.set(name, clone(local.get(name)));
+          if (e instanceof GiveSignal) return e.value;
+          if (e instanceof BreakSignal || e instanceof ContinueSignal)
+            throw new UpiError(`"${e instanceof BreakSignal ? 'break' : 'continue'}" outside a loop`, e.line);
+          if (e instanceof UpiError) e.frames.push({ name: node.name, line: node.line });
+          throw e;
         }
-        return result;
+        return 0;
       } finally { callDepth--; }
-    }
-    function needList(env, name, line) {
-      const v = env.get(name);
-      if (!Array.isArray(v)) throw new UpiError(`"${name}" is not a list`, line);
-      return v;
-    }
-    function needRecord(env, name, line) {
-      const v = env.get(name);
-      if (!(v instanceof Map)) throw new UpiError(`"${name}" is not a record`, line);
-      return v;
     }
     function execBlock(stmts, env) { for (const s of stmts) exec(s, env); }
     function exec(stmt, env) {
       step(stmt.line);
       switch (stmt.kind) {
-        case 'let': env.set(stmt.name, clone(evalExpr(stmt.expr, env))); break;
-        case 'global':
+        case 'let': setVar(env, stmt.name, shareValue(evalExpr(stmt.expr, env), stmt.expr)); break;
+        case 'global': {
+          const value = shareValue(evalExpr(stmt.expr, env), stmt.expr);
           globals.add(stmt.name);
-          env.set(stmt.name, clone(evalExpr(stmt.expr, env)));
+          moduleEnv.set(stmt.name, value);
+          if (env !== moduleEnv && !env.params.has(stmt.name)) env.delete(stmt.name);
           break;
+        }
         case 'show': output.push(stmt.exprs.map(e => format(evalExpr(e, env))).join(' ')); break;
         case 'exit': {
           let code = 0;
@@ -1077,69 +1269,111 @@
           }
           throw new ExitSignal(code);
         }
-        case 'give': throw new GiveSignal(evalExpr(stmt.expr, env));
+        case 'give': throw new GiveSignal(shareValue(evalExpr(stmt.expr, env), stmt.expr), stmt.line);
+        case 'break': throw new BreakSignal(stmt.line);
+        case 'continue': throw new ContinueSignal(stmt.line);
         case 'ask': {
           if (!input.length) throw new UpiError('ask: no more input (add values in the Input box)', stmt.line);
           const raw = String(input.shift()).trim();
           const num = Number(raw);
-          env.set(stmt.name, raw !== '' && isFinite(num) ? num : raw);
+          setVar(env, stmt.name, raw !== '' && isFinite(num) ? num : raw);
           break;
         }
         case 'function': functions.set(stmt.name, stmt); break;
-        case 'when':
-          if (truthy(evalExpr(stmt.cond, env))) execBlock(stmt.body, env);
-          else if (stmt.otherwise) execBlock(stmt.otherwise, env);
+        case 'when': {
+          let done = false;
+          for (const branch of stmt.branches) {
+            if (truthy(evalExpr(branch.cond, env))) {
+              execBlock(branch.body, env); done = true; break;
+            }
+          }
+          if (!done && stmt.otherwise) execBlock(stmt.otherwise, env);
+          break;
+        }
+        case 'try':
+          try {
+            execBlock(stmt.body, env);
+          } catch (e) {
+            // Only runtime errors are caught: give/break/continue/
+            // exit pass through, and so does the safety cap.
+            if (!(e instanceof UpiError) || e.fatal) throw e;
+            setVar(env, 'error', e.baseMessage);
+            execBlock(stmt.handler, env);
+          }
           break;
         case 'while':
-          while (truthy(evalExpr(stmt.cond, env))) { step(stmt.line); execBlock(stmt.body, env); }
+          while (truthy(evalExpr(stmt.cond, env))) {
+            step(stmt.line);
+            try { execBlock(stmt.body, env); }
+            catch (e) {
+              if (e instanceof BreakSignal) break;
+              if (!(e instanceof ContinueSignal)) throw e;
+            }
+          }
           break;
         case 'repeat': {
           const n = needNumber(evalExpr(stmt.count, env), stmt.line);
-          for (let i = 0; i < n; i++) { step(stmt.line); execBlock(stmt.body, env); }
+          for (let i = 0; i < n; i++) {
+            step(stmt.line);
+            try { execBlock(stmt.body, env); }
+            catch (e) {
+              if (e instanceof BreakSignal) break;
+              if (!(e instanceof ContinueSignal)) throw e;
+            }
+          }
           break;
         }
         case 'forEach': {
           const value = evalExpr(stmt.expr, env);
           const list = value instanceof Map ? [...value.keys()] : value;
           if (!Array.isArray(list)) throw new UpiError('for each needs a list or a record', stmt.line);
-          for (const item of list.slice()) { step(stmt.line); env.set(stmt.name, clone(item)); execBlock(stmt.body, env); }
+          for (const item of list.slice()) {
+            step(stmt.line);
+            setVar(env, stmt.name, markShared(item));
+            try { execBlock(stmt.body, env); }
+            catch (e) {
+              if (e instanceof BreakSignal) break;
+              if (!(e instanceof ContinueSignal)) throw e;
+            }
+          }
           break;
         }
         case 'addTo': {
-          const current = env.get(stmt.name);
+          const current = getVar(env, stmt.name, stmt.line);
           if (current instanceof UpiTime) {
             const amount = evalExpr(stmt.expr, env);
             if (typeof amount !== 'number')
               throw new UpiError('adding to a date/time needs a duration like 7 days', stmt.line);
-            env.set(stmt.name, makeTime(current.seconds + amount, stmt.line));
+            setVar(env, stmt.name, makeTime(current.seconds + amount, stmt.line));
           } else {
-            needList(env, stmt.name, stmt.line).push(clone(evalExpr(stmt.expr, env)));
+            mutableContainer(env, stmt.name, stmt.line, false)
+              .push(shareValue(evalExpr(stmt.expr, env), stmt.expr));
           }
           break;
         }
         case 'setField': {
-          const record = needRecord(env, stmt.name, stmt.line);
+          const record = mutableContainer(env, stmt.name, stmt.line, true);
           const key = needText(evalExpr(stmt.key, env), stmt.line);
-          record.set(key, clone(evalExpr(stmt.expr, env)));
+          record.set(key, shareValue(evalExpr(stmt.expr, env), stmt.expr));
           break;
         }
         case 'removeField': {
-          const record = needRecord(env, stmt.name, stmt.line);
+          const record = mutableContainer(env, stmt.name, stmt.line, true);
           const key = needText(evalExpr(stmt.key, env), stmt.line);
           if (!record.delete(key))
             throw new UpiError(`record has no field '${key}'`, stmt.line);
           break;
         }
         case 'setItem': {
-          const list = needList(env, stmt.name, stmt.line);
+          const list = mutableContainer(env, stmt.name, stmt.line, false);
           const idx = needNumber(evalExpr(stmt.index, env), stmt.line);
           if (!Number.isInteger(idx) || idx < 1 || idx > list.length)
             throw new UpiError(`item ${idx} does not exist`, stmt.line);
-          list[idx - 1] = clone(evalExpr(stmt.expr, env));
+          list[idx - 1] = shareValue(evalExpr(stmt.expr, env), stmt.expr);
           break;
         }
         case 'remove': {
-          const list = needList(env, stmt.name, stmt.line);
+          const list = mutableContainer(env, stmt.name, stmt.line, false);
           if (!list.length) throw new UpiError('cannot remove from an empty list', stmt.line);
           if (stmt.which === 'first') list.shift();
           else if (stmt.which === 'last') list.pop();
@@ -1164,10 +1398,13 @@
 
     const program = parseProgram(source);
     try {
-      execBlock(program, new Map());
+      execBlock(program, moduleEnv);
     } catch (e) {
       if (e instanceof ExitSignal) return { output: output.join('\n') + (output.length ? '\n' : ''), files: Object.fromEntries(files), exitCode: e.code };
-      if (e instanceof GiveSignal) throw new UpiError('give outside a function');
+      if (e instanceof GiveSignal) throw new UpiError('give outside a function', e.line);
+      if (e instanceof BreakSignal || e instanceof ContinueSignal)
+        throw new UpiError(`"${e instanceof BreakSignal ? 'break' : 'continue'}" outside a loop`, e.line);
+      if (e instanceof UpiError && e.frames.length) e.message = errorText(e);
       throw e;
     }
     return { output: output.join('\n') + (output.length ? '\n' : ''), files: Object.fromEntries(files) };
