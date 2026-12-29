@@ -76,7 +76,7 @@ all: native/upi
 
 # FORCE: switching TLS=1/TLS=0 must rebuild even if the binary is newer
 # than the source, otherwise the old flavor would silently stay.
-native/upi: native/upi.c native/upi_regex.h native/upi_emit.inc native/upi_rt.c native/upi_rt.h FORCE
+native/upi: native/upi.c native/upi_regex.h native/upi_emit.inc native/upi_packages.inc native/upi_rt.c native/upi_rt.h FORCE
 	$(CC) $(CFLAGS) $(TLS_CFLAGS) -o $@ native/upi.c $(TLS_LDFLAGS) -lm -pthread
 
 # Release workflow copies ./upi into the tarball. Keep this name.
@@ -137,7 +137,7 @@ endif
 
 lib: build/libupi.a build/libupi.so
 
-build/upi-lib.o: native/upi.c include/upi.h
+build/upi-lib.o: native/upi.c native/upi_packages.inc include/upi.h
 	mkdir -p build
 	$(CC) $(CFLAGS) $(TLS_CFLAGS) -DUPI_NO_MAIN -fPIC -Iinclude -c native/upi.c -o $@
 

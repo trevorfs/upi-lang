@@ -365,6 +365,12 @@ elif grep -q "cannot find package 'nosuchpackage'" "$proj/err"; then
 else
     echo "FAIL use-missing-package-error (wrong error)"; cat "$proj/err"; fail=$((fail+1))
 fi
+if sh tests/git_packages.sh "$abs_bin" >"$tmp/gitpkg.out" 2>"$tmp/gitpkg.err" && \
+   grep -q "0 failed" "$tmp/gitpkg.out"; then
+    echo "PASS git-packages"; pass=$((pass+1))
+else
+    echo "FAIL git-packages"; cat "$tmp/gitpkg.out" "$tmp/gitpkg.err"; fail=$((fail+1))
+fi
 printf 'show arguments\nshow item 2 of arguments\n' > "$proj/main.upi"
 if (cd "$proj" && "$abs_bin" main.upi one two >args.out 2>err && \
     "$abs_bin" --tree main.upi one two >args-tree.out 2>>err) && \

@@ -61,6 +61,7 @@
 #include <ctype.h>
 #include <math.h>
 #include <unistd.h>
+#include <sys/wait.h>
 #include <errno.h>
 #include <time.h>
 #include <fcntl.h>
@@ -6718,16 +6719,20 @@ done:
  *
  * The package manager is deliberately small and local for now:
  *   upi init [name]        create upi.json and main.upi
- *   upi install <source>   install from a local package directory, or
- *                          by name from $UPI_REGISTRY (default
- *                          ./registry); copies into ./upi_modules and
- *                          records the dependency in ./upi.json
+ *   upi install <source>   install from a local package directory, a
+ *                          Git URL (https://, http://, file://, with
+ *                          optional #ref), or by name from
+ *                          $UPI_REGISTRY (default ./registry); copies
+ *                          into ./upi_modules, records the dependency
+ *                          in ./upi.json, and writes upi-lock.json
+ *   upi install            reinstall from upi-lock.json and verify
+ *                          commit SHA and content SHA-256
  *   upi packages           list installed packages
  *   upi remove <name>      remove from ./upi_modules and ./upi.json
  * A package is a directory with upi-package.json
  * ({"name": "greet", "version": "0.1.0", "main": "greet.upi"}) and
- * its .upi files. There is no central registry yet, so installing by
- * name needs a local registry directory; nothing is downloaded. */
+ * its .upi files. There is no central registry; Git URLs are cloned
+ * with the system git binary. Integrity is the lockfile hash. */
 
 static int path_join(char *out, size_t cap, const char *a, const char *b) {
     int n;
@@ -6996,90 +7001,7 @@ static int cmd_init(const char *name) {
     return 0;
 }
 
-static int cmd_install(const char *source) {
-    char src[1024];
-    if (dir_exists(source)) {
-        if (strlen(source) >= sizeof(src)) {
-            fprintf(stderr, "error: package path too long\n");
-            return 1;
-        }
-        strcpy(src, source);
-    } else {
-        const char *registry = getenv("UPI_REGISTRY");
-        if (!registry || !registry[0]) registry = "registry";
-        if (!valid_package_name(source) ||
-            !path_join(src, sizeof(src), registry, source) ||
-            !dir_exists(src)) {
-            fprintf(stderr,
-                    "error: cannot find package '%s'\n"
-                    "install from a local package directory "
-                    "(upi install ./path/to/package), or set UPI_REGISTRY "
-                    "to a local registry directory that contains it; "
-                    "there is no central registry yet and nothing is "
-                    "downloaded\n", source);
-            return 1;
-        }
-    }
-    char manifest[1024];
-    if (!path_join(manifest, sizeof(manifest), src, "upi-package.json") ||
-        !file_exists(manifest)) {
-        fprintf(stderr,
-                "error: '%s' is not an Upi package "
-                "(no upi-package.json in it)\n", src);
-        return 1;
-    }
-    char name[128], version[64], main_file[256];
-    if (!manifest_field(manifest, "name", name, sizeof(name)) ||
-        !valid_package_name(name)) {
-        fprintf(stderr, "error: bad or missing package name in %s\n",
-                manifest);
-        return 1;
-    }
-    if (!manifest_field(manifest, "version", version, sizeof(version)))
-        strcpy(version, "0.0.0");
-    if (!valid_version_text(version)) {
-        fprintf(stderr, "error: bad package version in %s\n", manifest);
-        return 1;
-    }
-    if (!manifest_field(manifest, "main", main_file, sizeof(main_file)))
-        strcpy(main_file, "main.upi");
-    if (main_file[0] == '/' || strstr(main_file, "..")) {
-        fprintf(stderr, "error: bad package main file in %s\n", manifest);
-        return 1;
-    }
-    char main_src[1024];
-    if (!path_join(main_src, sizeof(main_src), src, main_file) ||
-        !file_exists(main_src)) {
-        fprintf(stderr, "error: package main file '%s' not found in %s\n",
-                main_file, src);
-        return 1;
-    }
-    char dest[1024];
-    if (!path_join(dest, sizeof(dest), "upi_modules", name)) {
-        fprintf(stderr, "error: package path too long\n");
-        return 1;
-    }
-    if (dir_exists(dest)) delete_package_dir(dest, 0);
-    int count = 0;
-    if (!copy_package_dir(src, dest, 0, &count)) {
-        delete_package_dir(dest, 0);
-        fprintf(stderr,
-                "error: could not install '%s' "
-                "(links, oversized files, and deep trees are refused)\n",
-                name);
-        return 1;
-    }
-    read_project_manifest();
-    set_dependency(name, version);
-    if (!write_project_manifest()) {
-        fprintf(stderr, "error: installed, but cannot write upi.json\n");
-        return 1;
-    }
-    printf("installed %s %s into %s (%d file%s)\n", name, version, dest,
-           count, count == 1 ? "" : "s");
-    printf("use it with: use \"%s\"\n", name);
-    return 0;
-}
+#include "upi_packages.inc"
 
 static int cmd_packages(void) {
     DIR *dir = opendir("upi_modules");
@@ -7143,6 +7065,9 @@ static int cmd_remove(const char *name) {
     read_project_manifest();
     remove_dependency(name);
     write_project_manifest();
+    read_lockfile();
+    remove_lock(name);
+    write_lockfile();
     printf("removed %s\n", name);
     return 0;
 }
@@ -7162,8 +7087,10 @@ static int package_command(int argc, char **argv) {
         return cmd_init(argc > 2 ? argv[2] : NULL);
     }
     if (!strcmp(argv[1], "install") || !strcmp(argv[1], "add")) {
+        if (argc == 2) return cmd_install(NULL);
         if (argc != 3) {
-            fprintf(stderr, "error: usage: upi install <package-or-path>\n");
+            fprintf(stderr,
+                    "error: usage: upi install [package-path-or-git-url]\n");
             return 1;
         }
         return cmd_install(argv[2]);
@@ -8169,7 +8096,7 @@ int main(int argc, char **argv) {
         printf("Upi %s (experimental, %s)\n"
                "usage: upi [--tree] [file.upi] [arguments...]\n"
                "       upi init [name]\n"
-               "       upi install <package-or-path>\n"
+               "       upi install [package-path-or-git-url]\n"
                "       upi packages\n"
                "       upi remove <name>\n"
                "       upi check <file.upi>... (parse+compile+types, never runs)\n"
