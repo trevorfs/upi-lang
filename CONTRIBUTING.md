@@ -65,8 +65,8 @@ Every bug fix and every new feature needs a test in `tests/`:
 - Prefer one obvious way to say something over several aliases.
 - Exceeding a limit must be a clear error with a line number, never a
   crash, silent truncation, or a quietly wrong result.
-- Update `README.md` (syntax, limits, examples) and `CHANGELOG.md` in
-  the same change.
+- Update `README.md` (syntax, limits, examples), `docs/SPEC.md`,
+  and `CHANGELOG.md` in the same change.
 - Add or update an example in `examples/` when a feature is meant for
   everyday programs.
 

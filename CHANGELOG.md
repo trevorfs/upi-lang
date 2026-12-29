@@ -5,6 +5,18 @@ syntax and behavior may change between versions.
 
 ## Unreleased
 
+- v0.6 kickoff docs: [ROADMAP.md](ROADMAP.md) (v0.5 → v1.0) and
+  [docs/SPEC.md](docs/SPEC.md) (formal language spec derived from
+  `native/upi.c`, `selfhost/compiler.upi`, and the test suite).
+- Prebuilt release binaries are built with TLS (`-DUPI_WITH_TLS`).
+  OpenSSL is linked statically on Linux and macOS so the tarball
+  runs without a matching `libssl`. HTTPS still verifies
+  certificates; well-known system CA bundle paths are loaded when
+  OpenSSL's compiled-in default directory is missing. `make TLS=0`
+  remains the http-only source build. Release asset names use
+  `linux-arm64` (matching `install-release.sh`), not `linux-aarch64`.
+- Playground `index.html` is regenerated so the inlined interpreter
+  matches `upi.js` again (`make test` / CI).
 - Call syntax is unambiguous: 0-argument calls stay `tick` / `tick()`,
   1-argument calls stay `greet "lopan"` / `greet("lopan")`, and two or
   more arguments always need parentheses (`add(2, 3)`). The old form
@@ -62,8 +74,8 @@ syntax and behavior may change between versions.
   playground WebAssembly engine and deploys it, and a release
   workflow: pushing a `v*` tag builds prebuilt tarballs for Linux
   and macOS (x86_64 and arm64) with SHA-256 files. Release binaries
-  are built without TLS (http works, https is a clear error, never a
-  downgrade); `install-release.sh` installs one with checksum
+  were first shipped without TLS; current release builds enable TLS
+  (see Unreleased). `install-release.sh` installs one with checksum
   verification, and `packaging/homebrew/upi.rb` is a formula
   template for a future tap.
 - Playground WebAssembly engine: the native C interpreter compiled

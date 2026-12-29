@@ -13,7 +13,8 @@ upi --version
 
 See [INSTALL.md](INSTALL.md) for prefixes, CMake, JavaScript, and
 embedding Upi in your own program ([EMBEDDING.md](EMBEDDING.md)).
-Prefer not to install? Build in place.
+Prebuilt release binaries include HTTPS. Prefer not to install?
+Build in place.
 
 You need a C compiler. The default build has HTTPS support and needs
 the OpenSSL development files (`libssl-dev` on Debian/Ubuntu,

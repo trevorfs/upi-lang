@@ -83,7 +83,9 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
    global names, never its caller's locals; writes are local unless the
    name is global), value semantics for lists/records via copy-on-write
    (assignment shares, mutation detaches a shallow copy first), and
-   short-circuit `and`/`or` (`and` binds tighter than `or`). */
+   short-circuit `and`/`or` (`and` binds tighter than `or`), `not`
+   looser than comparisons, and parentheses required for calls with
+   two or more arguments. */
 (function (root, factory) {
   const api = factory();
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
@@ -98,10 +100,11 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
     week: 604800, weeks: 604800 };
 
   class UpiError extends Error {
-    constructor(message, line) {
-      super(line ? `line ${line}: ${message}` : message);
+    constructor(message, line, col) {
+      super(line ? (col ? `line ${line} column ${col}: ${message}` : `line ${line}: ${message}`) : message);
       this.baseMessage = message; // what `error` holds in a try handler
       this.line = line;
+      this.col = col;
       this.frames = []; // {name, line} per function call, innermost first
       this.fatal = false; // playground safety cap: try must not catch it
     }
@@ -138,7 +141,7 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
           } else { out += src[j]; j++; }
         }
         if (j >= src.length) throw new UpiError('unterminated text', lineNo);
-        tokens.push({ type: 'string', value: out });
+        tokens.push({ type: 'string', value: out, col: i + 1 });
         i = j + 1; continue;
       }
       if (/[0-9]/.test(c) || (c === '.' && /[0-9]/.test(src[i + 1] || ''))) {
@@ -149,23 +152,23 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
         if (!isFinite(value)) throw new UpiError('bad number ' + text, lineNo);
         if (Number.isInteger(value) && Math.abs(value) > MAX_SAFE)
           throw new UpiError('number too large to represent exactly', lineNo);
-        tokens.push({ type: 'number', value });
+        tokens.push({ type: 'number', value, col: i + 1 });
         i = j; continue;
       }
       if (/[A-Za-z_]/.test(c)) {
         let j = i;
         while (j < src.length && /[A-Za-z0-9_]/.test(src[j])) j++;
-        tokens.push({ type: 'word', value: src.slice(i, j) });
+        tokens.push({ type: 'word', value: src.slice(i, j), col: i + 1 });
         i = j; continue;
       }
       const two = src.slice(i, i + 2);
       if (['==', '!=', '>=', '<='].includes(two)) {
-        tokens.push({ type: 'op', value: two }); i += 2; continue;
+        tokens.push({ type: 'op', value: two, col: i + 1 }); i += 2; continue;
       }
       if ('+-*/%><(),:'.includes(c)) {
-        tokens.push({ type: 'op', value: c }); i++; continue;
+        tokens.push({ type: 'op', value: c, col: i + 1 }); i++; continue;
       }
-      throw new UpiError('unexpected character ' + JSON.stringify(c), lineNo);
+      throw new UpiError('unexpected character ' + JSON.stringify(c), lineNo, i + 1);
     }
     return tokens;
   }
@@ -177,6 +180,8 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
     }
     peek() { return this.t[this.pos]; }
     next() { return this.t[this.pos++]; }
+    col() { const t = this.peek(); return t && t.col ? t.col : 1; }
+    err(message) { throw new UpiError(message, this.line, this.col()); }
     atEnd() { return this.pos >= this.t.length; }
     isWord(w) { const t = this.peek(); return t && t.type === 'word' && t.value === w; }
     isOp(o) { const t = this.peek(); return t && t.type === 'op' && t.value === o; }
@@ -214,16 +219,16 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
       return false;
     }
     expectWord(w) {
-      if (!this.isWord(w)) throw new UpiError(`expected "${w}"`, this.line);
+      if (!this.isWord(w)) this.err(`expected "${w}"`);
       this.next();
     }
     expectOp(o) {
-      if (!this.isOp(o)) throw new UpiError(`expected "${o}"`, this.line);
+      if (!this.isOp(o)) this.err(`expected "${o}"`);
       this.next();
     }
     parse() {
       const e = this.parseOr();
-      if (!this.atEnd()) throw new UpiError('unexpected extra words', this.line);
+      if (!this.atEnd()) this.err('unexpected extra words');
       return e;
     }
     parseOr() {
@@ -234,11 +239,24 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
       }
       return left;
     }
+    parseNot() {
+      if (this.isWord('not')) {
+        const nxt = this.t[this.pos + 1];
+        const starts = nxt && (nxt.type === 'number' || nxt.type === 'string' ||
+          (nxt.type === 'op' && ['(', '-', '+'].includes(nxt.value)) ||
+          (nxt.type === 'word' && !['then', 'and', 'or', 'times'].includes(nxt.value)));
+        if (starts || (nxt && nxt.type === 'word' && nxt.value === 'not')) {
+          this.next();
+          return { kind: 'not', expr: this.parseNot(), line: this.line };
+        }
+      }
+      return this.parseComparison();
+    }
     parseAnd() {
-      let left = this.parseComparison();
+      let left = this.parseNot();
       while (this.isWord('and')) {
         this.next();
-        left = { kind: 'binary', op: 'and', left, right: this.parseComparison(), line: this.line };
+        left = { kind: 'binary', op: 'and', left, right: this.parseNot(), line: this.line };
       }
       return left;
     }
@@ -277,7 +295,16 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
     }
     parseUnary() {
       if (this.isOp('-')) { this.next(); return { kind: 'negate', expr: this.parseUnary(), line: this.line }; }
-      if (this.isWord('not')) { this.next(); return { kind: 'not', expr: this.parseUnary(), line: this.line }; }
+      if (this.isWord('not')) {
+        const nxt = this.t[this.pos + 1];
+        const starts = nxt && (nxt.type === 'number' || nxt.type === 'string' ||
+          (nxt.type === 'op' && ['(', '-', '+'].includes(nxt.value)) ||
+          (nxt.type === 'word' && !['then', 'and', 'or', 'times'].includes(nxt.value)));
+        if (starts || (nxt && nxt.type === 'word' && nxt.value === 'not')) {
+          this.next();
+          return { kind: 'not', expr: this.parseUnary(), line: this.line };
+        }
+      }
       const expr = this.parsePrimary();
       // A duration: 7 days, 2 hours. A plain number of seconds.
       const t = this.peek();
@@ -481,43 +508,39 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
         this.expectOp(')');
         return { kind: 'call', name: word, args, line: this.line };
       }
-      // function call, sentence form: name 1 and 2  (arity known from "to")
+      // Call syntax is unambiguous: 0 args = name / name(); 1 arg =
+      // name arg / name(arg); 2+ args always need parentheses.
       const info = this.functions[word];
-      if (info !== undefined && info.variadic) {
-        // total 1 and 2 and 3; greet "lopan" and "hi" (fixed first).
-        // Extra and-separated arguments are collected greedily, so
-        // nest a variadic call in parentheses: add(total(1, 2), 3).
-        const fixed = info.arity - 1;
-        const args = [];
-        for (let k = 0; k < fixed; k++) {
-          if (k > 0) this.expectWord('and');
-          args.push(this.parseArg());
-        }
+      if (info !== undefined) {
+        const needed = info.variadic ? info.arity - 1 : info.arity;
         const next = this.peek();
         const startsArg = next && (next.type === 'number' ||
           next.type === 'string' ||
           (next.type === 'op' && ['(', '-', '+'].includes(next.value)) ||
-          (next.type === 'word' && !['then', 'and'].includes(next.value)));
-        if (fixed > 0 || startsArg) {
-          if (fixed === 0) args.push(this.parseArg());
-          while (this.isWord('and')) {
-            this.next();
-            if (args.length >= 64) throw new UpiError('too many arguments', this.line);
-            args.push(this.parseArg());
-          }
+          (next.type === 'word' && !['then', 'and', 'or'].includes(next.value)));
+        if (needed >= 2) {
+          this.err(`function "${word}" needs parentheses for its arguments, like ${word}(...)`);
         }
-        return { kind: 'call', name: word, args, line: this.line };
-      }
-      const arity = info ? info.arity : undefined;
-      if (arity !== undefined && arity > 0) {
-        const args = [this.parseArg()];
-        for (let k = 1; k < arity; k++) {
-          this.expectWord('and');
+        const args = [];
+        if (needed === 1 || (info.variadic && needed === 0 && startsArg)) {
           args.push(this.parseArg());
+          if (info.variadic && this.isWord('and')) {
+            const after = this.t[this.pos + 1];
+            if (after && (after.type === 'number' || after.type === 'string' ||
+                after.type === 'word' ||
+                (after.type === 'op' && ['(', '-', '+'].includes(after.value)))) {
+              this.err(`function "${word}" needs parentheses for several arguments, like ${word}(...)`);
+            }
+          }
+        } else if (needed > 0) {
+          this.err(`function "${word}" needs ${needed} argument(s)`);
         }
+        if (!info.variadic && args.length !== info.arity)
+          this.err(`function "${word}" needs ${info.arity} argument(s), got ${args.length}`);
+        if (info.variadic && args.length < needed)
+          this.err(`function "${word}" needs at least ${needed} argument(s), got ${args.length}`);
         return { kind: 'call', name: word, args, line: this.line };
       }
-      if (arity === 0) return { kind: 'call', name: word, args: [], line: this.line };
       return { kind: 'variable', name: word, line: this.line };
     }
   }
@@ -598,16 +621,18 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
       if ((m = text.match(/^let\s+([A-Za-z_]\w*)\s+be\s+(.+)$/)))
         return { kind: 'let', name: m[1], expr: exprFrom(m[2], line), line };
       if ((m = text.match(/^show\s+(.+)$/))) {
-        // split top-level "then" (strings are single tokens, so safe)
+        // Parse values separated by `then`. A variable named `then` is
+        // a value, so only a `then` that follows a complete expression
+        // is the separator (same rule as the native interpreter).
         const tokens = tokenize(m[1], line);
-        const parts = [[]]; let depth = 0;
-        for (const tok of tokens) {
-          if (tok.type === 'op' && tok.value === '(') depth++;
-          if (tok.type === 'op' && tok.value === ')') depth--;
-          if (depth === 0 && tok.type === 'word' && tok.value === 'then') parts.push([]);
-          else parts[parts.length - 1].push(tok);
+        const parser = new ExprParser(tokens, line, functions);
+        const exprs = [parser.parseOr()];
+        while (parser.isWord('then')) {
+          parser.next();
+          exprs.push(parser.parseOr());
         }
-        return { kind: 'show', exprs: parts.map(p => new ExprParser(p, line, functions).parse()), line };
+        if (!parser.atEnd()) parser.err('unexpected extra words');
+        return { kind: 'show', exprs, line };
       }
       if ((m = text.match(/^exit(?:\s+with\s+(.+))?$/)))
         return { kind: 'exit', expr: m[1] ? exprFrom(m[1], line) : null, line };

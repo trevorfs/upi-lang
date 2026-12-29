@@ -2288,11 +2288,36 @@ static SSL *https_start_tls(int fd, const HttpUrl *url) {
             close(fd);
             die(buf);
         }
-    } else if (SSL_CTX_set_default_verify_paths(ctx) != 1) {
-        SSL_CTX_free(ctx);
-        close(fd);
-        die("https failed: cannot load the system CA certificates; "
-            "set UPI_CA_FILE to a CA bundle file");
+    } else {
+        /* Default OpenSSL paths, plus well-known system CA bundles.
+         * A statically linked release binary often has a compiled-in
+         * OPENSSLDIR that does not exist on the machine that runs it
+         * (Homebrew's prefix on macOS is the usual case). Loading the
+         * host bundle keeps HTTPS working out of the box. */
+        int loaded = SSL_CTX_set_default_verify_paths(ctx) == 1;
+        static const char *bundles[] = {
+            "/etc/ssl/certs/ca-certificates.crt", /* Debian/Ubuntu */
+            "/etc/pki/tls/certs/ca-bundle.crt",   /* Fedora/RHEL */
+            "/etc/ssl/cert.pem",                  /* macOS, Alpine */
+            "/etc/ssl/ca-bundle.pem",             /* openSUSE */
+            "/usr/local/share/certs/ca-root-nss.crt",
+            "/usr/local/etc/openssl@3/cert.pem",
+            "/usr/local/etc/openssl/cert.pem",
+            "/opt/homebrew/etc/openssl@3/cert.pem",
+            "/opt/homebrew/etc/openssl/cert.pem",
+            NULL
+        };
+        for (int i = 0; bundles[i]; i++) {
+            if (access(bundles[i], R_OK) == 0 &&
+                SSL_CTX_load_verify_locations(ctx, bundles[i], NULL) == 1)
+                loaded = 1;
+        }
+        if (!loaded) {
+            SSL_CTX_free(ctx);
+            close(fd);
+            die("https failed: cannot load the system CA certificates; "
+                "set UPI_CA_FILE to a CA bundle file");
+        }
     }
     SSL *ssl = SSL_new(ctx);
     SSL_CTX_free(ctx);
