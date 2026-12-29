@@ -10,11 +10,10 @@ This file is the plan from the current tree to v1.0. Syntax and
 behavior can still change before v1.0; each milestone lists what
 must be true before that version is tagged.
 
-## Where v0.5 already is
+## Where v0.6 already is
 
-The current release is **v0.5 (experimental)**. `main` also carries
-unreleased language and packaging work on top of that tag (see
-[CHANGELOG.md](CHANGELOG.md)). Together they already include:
+The current tree is **v0.6 (experimental)**. See
+[CHANGELOG.md](CHANGELOG.md). It already includes:
 
 - A native C interpreter in [`native/upi.c`](native/upi.c): tokenizer,
   recursive-descent parser, AST, bytecode compiler, and stack VM.
@@ -36,14 +35,12 @@ unreleased language and packaging work on top of that tag (see
   `serve website`, local packages (`use`, `upi install`),
   `try:` / `otherwise`, `break` / `continue`, and lexical scoping.
 
-HTTPS already works in a source build (`make` with OpenSSL). Until
-this kickoff, prebuilt release binaries were built with `TLS=0`, so
-`https://` failed unless the user compiled from source.
+HTTPS works in a source build (`make` with OpenSSL) and in
+prebuilt release binaries, which link OpenSSL statically.
 
-Honest limits that the later milestones address: no formal spec
-until this kickoff, no regex, no optional types, no LSP, no Git
-package URLs, no async I/O, and websites are a small sequential
-HTTP server.
+Honest limits that the later milestones address: no optional types,
+no LSP, no Git package URLs, no async I/O, and websites are a small
+sequential HTTP server.
 
 ## Niche
 
@@ -60,6 +57,8 @@ Goal: a person can install a prebuilt binary and write a small
 HTTP/JSON/CLI program without compiling Upi or dropping into
 another language for the missing pieces.
 
+This milestone is implemented on the current tree:
+
 - **TLS in prebuilt release binaries.** Linux and macOS tarballs
   (x86_64 and arm64) are built with `-DUPI_WITH_TLS` and link
   OpenSSL so `https://` works out of the box. Certificate
@@ -69,15 +68,15 @@ another language for the missing pieces.
   language as implemented in `native/upi.c` and
   `selfhost/compiler.upi`. Language changes update the spec in the
   same change.
-- **Structured error handling.** v0.5 already has `try:` with an
-  `otherwise` handler that binds the error message. v0.6 keeps that
-  form (no second `try`/`catch` dialect) and makes it consistent
-  across native, self-host, and playground, including any remaining
-  handler-name restrictions.
-- **HTTP / JSON / regex stdlib polish.** Tighten the existing HTTP
-  client and JSON builtins, and add a small regex module, so common
-  app tasks do not need an external script. Non-2xx stays a normal
-  HTTP result; invalid JSON stays a clear error.
+- **Structured error handling.** `try:` / `otherwise` is the only
+  error-handling form. Any non-reserved handler name works, plain
+  `otherwise:` binds nothing, and native, self-host, and playground
+  agree.
+- **HTTP / JSON / regex stdlib polish.** The HTTP client and JSON
+  builtins cover common CLI/web scripts. Non-2xx stays a normal
+  HTTP result; invalid JSON is a clear, catchable error. Regex is
+  built into the language (`matches`, `find`, `extract`,
+  `replace matching`).
 
 ## v0.7 — Gradual typing and developer tooling
 

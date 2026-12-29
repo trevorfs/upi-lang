@@ -1,8 +1,7 @@
 # Upi language specification
 
 This document describes Upi as implemented on the current tree
-(`VERSION` 0.5 plus unreleased changes on `main`). The reference
-implementation is the native interpreter in
+(`VERSION` 0.6). The reference implementation is the native interpreter in
 [`native/upi.c`](../native/upi.c). The self-hosted compiler in
 [`selfhost/compiler.upi`](../selfhost/compiler.upi) compiles the
 same language to C, with the differences listed at the end.
@@ -97,7 +96,7 @@ Otherwise they are ordinary names (`let then be 1`, `let length be 7`,
 - Builtins and constructors: `length`, `first`, `last`, `item`,
   `list`, `empty`, `record`, `field`, `fields`, `uppercase`,
   `lowercase`, `trim`, `split`, `join`, `replace`, `contains`,
-  `starts`, `ends`, `parse`, `json`, `http`, `read`, `file`,
+  `starts`, `ends`, `matches`, `find`, `extract`, `parse`, `json`, `http`, `read`, `file`,
   `arguments`, `now`, `today`, `date`, `moment`, `time`, `year`,
   `month`, `day`, `hour`, `minute`, `second`, `weekday`,
   `timestamp`, `number`, `text`, `substring`, `nothing`
@@ -319,6 +318,16 @@ present, the word is a name.
 - `substring of t from a to b` — 1-based, inclusive
 - `number of t`, `text of v`
 
+**Regex** (same dialect on native, `--tree`, self-host, and playground)
+
+- `text matches pattern` — `1` if `pattern` matches the whole text, else `0`
+- `find pattern in text` — first match text, or `nothing`
+- `find all pattern in text` — list of non-overlapping match texts
+- `extract pattern from text` — `nothing`, or a record with `match` and `groups` (unmatched groups are `nothing`)
+- `replace matching pattern with replacement in text` — `$0`..`$9` insert groups, `$$` is a literal `$`
+
+The dialect is byte-oriented on the native runtime (`.` is one byte, classes are bytes) and UTF-16 code-unit-oriented in the playground JavaScript engine. Patterns support literals, `.` (not newline), `^`, `$`, `*`, `+`, `?`, `{n}`, `{n,}`, `{n,m}`, `|`, capturing `()`, `[abc]` / `[^abc]` / `[a-z]`, and escapes `\n \t \r \d \D \w \W \s \S` plus escaped punctuation. There are no backreferences or lookaheads. An invalid pattern is a clear error. At most 9 capturing groups.
+
 **JSON**
 
 - `parse json text`
@@ -359,8 +368,11 @@ with the character position. JSON nesting is limited to 64.
 
 The result is a record with `status`, `ok` (`1` for 200–299),
 `body`, and `headers` (lowercased names). A non-2xx status is a
-normal result. Redirects (301, 302, 303, 307, 308) are followed at
-most 5 times. `Authorization` is not forwarded to a different host.
+normal result. Query strings (`/path?x=1` and `?x=1` with no path)
+are sent to the server. A caller `Accept` or `User-Agent` header
+replaces the default. Redirects (301, 302, 303, 307, 308) are
+followed at most 5 times. `Authorization` is not forwarded to a
+different host.
 A redirect from `https://` to `http://` is refused. Bodies longer
 than 262144 characters and requests longer than 10 seconds are
 errors.
@@ -510,9 +522,13 @@ otherwise:
 
 `try` must be followed by an `otherwise` block at the same indent.
 If `otherwise` is followed by a name, that name is bound to the
-error message text. A runtime error in the `try` body, including
-inside functions it calls, jumps to the handler. `exit` is not
-caught. Nested `try` forms nest.
+error message text. Plain `otherwise:` binds nothing. The handler
+name may be any non-reserved identifier (`otherwise problem:`);
+`error` is conventional, not required. A runtime error in the `try`
+body, including inside functions it calls, jumps to the handler.
+Inside a function the handler name is a local. `exit` is not
+caught. Nested `try` forms nest. Invalid JSON and invalid regex
+are runtime errors and can be caught.
 
 Uncaught errors print:
 
@@ -605,7 +621,9 @@ call forms are in [`docs/STDLIB.md`](STDLIB.md).
 | `cli` | flag parsing over `arguments` |
 | `http` | website response helpers and a small router |
 
-There is no regex module yet.
+Regex is a language builtin (`matches`, `find`, `extract`,
+`replace matching`), not a `use` module, so playground programs
+can use it too. Details are in §3.
 
 Package commands (`upi init`, `upi install`, `upi packages`,
 `upi remove`) are documented in [`docs/PACKAGES.md`](PACKAGES.md).
@@ -698,9 +716,8 @@ the `not` / comparison precedence in §3.1.
 
 The playground cannot make HTTP requests, listen on a port, or
 load packages; those are clear errors. Files are virtual and
-in-memory for one run. The playground `try` parser currently
-accepts only `otherwise error:` or `otherwise:`; the native
-interpreter accepts any handler name (`otherwise problem:`).
+in-memory for one run. Regex is available; `.` and character
+classes match UTF-16 code units rather than bytes.
 
 ### 9.4 `upi.py`
 

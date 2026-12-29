@@ -306,19 +306,35 @@ survived
 EOF
 run_case 06-try-nested ok
 
-# Native and self-host accept any handler name (otherwise problem:);
-# playground JS only accepts otherwise error: / otherwise: for now.
 cat > "$tmp/07-try-custom-name.upi" <<'EOF'
 try:
     show 1 / 0
 otherwise problem:
     show "caught" then problem
+try:
+    show number of "abc"
+otherwise:
+    show "plain handler"
 EOF
 cat > "$tmp/07-try-custom-name.out" <<'EOF'
 caught division by zero
+plain handler
 EOF
-skip_backends="js"; skip_reason="playground only supports otherwise error: / otherwise:"
 run_case 07-try-custom-name ok
+
+cat > "$tmp/07b-regex.upi" <<'EOF'
+show "abc" matches "^a.c$"
+show find "\\d+" in "ab12cd"
+show find all "\\d+" in "a1b2"
+show replace matching "\\s+" with "-" in "a  b"
+EOF
+cat > "$tmp/07b-regex.out" <<'EOF'
+1
+12
+["1", "2"]
+a-b
+EOF
+run_case 07b-regex ok
 
 cat > "$tmp/08-short-circuit.upi" <<'EOF'
 global calls be 0

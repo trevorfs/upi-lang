@@ -1,0 +1,14 @@
+show "abc" matches "^a.c$"
+show "abc" matches "z"
+show "Color" matches "[A-Za-z]+"
+show find "\\d+" in "ab12cd34"
+show find "zz" in "abc"
+show find all "\\d+" in "a1b22c"
+show extract "(\\w+)@(\\w+)" from "mail lopan@upi now"
+show replace matching "\\s+" with " " in "a   b  c"
+show replace matching "(\\w+)=(\\w+)" with "$2:$1" in "a=1 b=2"
+show find all "[A-Z]+" in "abCDefGH"
+try:
+    show "x" matches "("
+otherwise error:
+    show "bad pattern" then error

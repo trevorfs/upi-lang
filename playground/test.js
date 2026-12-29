@@ -124,8 +124,9 @@ check('break and continue in while/repeat/for each', () => {
 check('try catches runtime errors into error (otherwise error: and otherwise:)', () => {
   runEq('try:\n    show 1 / 0\notherwise error:\n    show "caught" then error\nshow "after"\n',
         'caught division by zero\nafter\n');
-  runEq('try:\n    show missing\notherwise:\n    show error\n',
+  runEq('try:\n    show missing\notherwise problem:\n    show problem\n',
         'unknown name "missing"\n');
+  runEq('try:\n    show 1 / 0\notherwise:\n    show "plain"\n', 'plain\n');
   runEq('try:\n    show "fine"\notherwise error:\n    show "no"\n', 'fine\n');
   // nested try: inner handler runs, later error reaches the outer one
   runEq('try:\n    try:\n        show 1 / 0\n    otherwise error:\n        show "inner"\n' +
@@ -136,7 +137,9 @@ check('try catches runtime errors into error (otherwise error: and otherwise:)',
         '    otherwise error:\n        show "no"\nshow i\n', '2\n');
   const r = Upi.run('try:\n    exit with 3\notherwise error:\n    show "no"\n');
   if (r.output !== '' || r.exitCode !== 3) throw new Error('exit through try failed');
-  runErr('try:\n    show 1\nshow 2\n', /"try" needs "otherwise error:"/);
+  runErr('try:\n    show 1\nshow 2\n', /"try" needs an "otherwise" block/);
+  runEq('try:\n    show 1 / 0\notherwise problem:\n    show "caught" then problem\n',
+        'caught division by zero\n');
 });
 check('and/or short-circuit, and binds tighter than or', () => {
   runEq('show 0 and missing\nshow 1 or missing\nshow 1 or 0 and missing\n', '0\n1\n1\n');

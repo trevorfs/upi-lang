@@ -71,6 +71,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_body(200, "x" * 100000)
         elif self.path == "/headers":
             self.send_body(200, self.headers.get("X-From-Upi", "missing"))
+        elif self.path.startswith("/query"):
+            query = self.path.split("?", 1)[1] if "?" in self.path else ""
+            self.send_body(200, query)
         else:
             self.send_body(404, "not here")
 

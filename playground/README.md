@@ -23,7 +23,8 @@ functions with `give` and non-leaking locals, `when`/`otherwise`,
 `while`, `repeat`, `for each`, lists, records and JSON
 (`parse json`, `json of`, `field "name" of user`), dates/times in UTC
 (`date "2026-12-28"`, `start + 7 days`, `weekday of start`, `now`,
-`today`), text operations, and `ask`.
+`today`), text operations, regex (`matches`, `find`, `extract`,
+`replace matching`), `try:` / `otherwise`, and `ask`.
 The native C interpreter in `../native/upi.c` remains the reference.
 
 Differences from native, on purpose:

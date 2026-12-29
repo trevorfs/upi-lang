@@ -31,7 +31,7 @@
 extern "C" {
 #endif
 
-/* Version string of the linked interpreter, e.g. "0.5". */
+/* Version string of the linked interpreter, e.g. "0.6". */
 const char *upi_version(void);
 
 /* Run Upi source text. `use "..."` packages resolve relative to the

@@ -25,6 +25,11 @@ module functions carry a prefix (`cli_`, `http_`, `test_`, `assert_`).
 | `cli` | `use "cli"` | Flag parsing from `arguments` |
 | `http` | `use "http"` | Website response helpers and a small router |
 
+Regex is not a `use` module. `matches`, `find`, `find all`,
+`extract`, and `replace matching` are language builtins, so they
+work in the native interpreter, `--tree`, the self-hosted compiler,
+and the playground. Details are in [SPEC.md](SPEC.md).
+
 ## mathx
 
 ```

@@ -3,7 +3,7 @@
 # Upi
 
 [![Written in Upi (self-hosted)](https://img.shields.io/badge/written%20in-Upi%20(self--hosted)-a3e635)](selfhost/compiler.upi)
-[![Version 0.5 experimental](https://img.shields.io/badge/version-0.5%20experimental-orange)](CHANGELOG.md)
+[![Version 0.6 experimental](https://img.shields.io/badge/version-0.6%20experimental-orange)](CHANGELOG.md)
 [![License MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Try the playground](https://img.shields.io/badge/try-playground-black)](playground/index.html)
 [![VS Code extension](https://img.shields.io/badge/editor-VS%20Code%20extension-007acc)](tools/vscode-upi/)
@@ -15,7 +15,7 @@ not in GitHub Linguist yet - the badge above is the honest label.
 Start with the [playground](playground/index.html) or the
 [example projects](examples/projects/).
 
-**Experimental — version 0.5.** Upi is a new, simple programming
+**Experimental — version 0.6.** Upi is a new, simple programming
 language by lopan that reads like English sentences. It is under active
 development: syntax and behavior can change between versions, so do not
 rely on it for production work yet. Feedback and contributions are
@@ -83,6 +83,8 @@ usual CA certificates (`UPI_CA_FILE` overrides the CA bundle).
 with `make TLS=0` only if you want an http-only binary.
 Standard library modules (`use "test"`, `use "cli"`, `use "http"`,
 `use "mathx"`) are documented in [docs/STDLIB.md](docs/STDLIB.md).
+Regex (`matches`, `find`, `extract`, `replace matching`) is built
+into the language.
 The formal language spec is [docs/SPEC.md](docs/SPEC.md). To run Upi inside your own
 program instead of as a separate binary:
 
@@ -349,9 +351,10 @@ history of what already shipped:
 - v0.5 Package manager + standard library (local packages, `use`, `stdlib/`), documentation and beginner examples, variadic functions
 - v0.5 Self-hosting: the Upi compiler written in Upi, fixpoint-checked, with a bootstrap seed (`make bootstrap`) — Upi builds Upi with only a C compiler
 
-Next is v0.6: TLS in prebuilt release binaries, this spec kept in
-sync with the implementation, consistent `try` / `otherwise` error
-handling, and HTTP/JSON/regex stdlib polish.
+- v0.6 Real-world app readiness: TLS prebuilt binaries, formal spec,
+  consistent `try` / `otherwise`, HTTP/JSON polish, and regex
+
+Next is v0.7: optional types, a lightweight LSP, and fuller stack traces.
 
 ## License
 
