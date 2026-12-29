@@ -1,4 +1,4 @@
-/* Upi Playground interpreter (experimental)
+/* Upi Playground interpreter
    A JavaScript implementation of the Upi v0.5 sentence syntax for the
    browser. The native C interpreter in ../native/upi.c is the reference;
    this is a faithful subset (lists, records, JSON, text, files,
@@ -1988,5 +1988,5 @@
     return { output: output.join('\n') + (output.length ? '\n' : ''), files: Object.fromEntries(files) };
   }
 
-  return { run, UpiError, version: '0.7 (experimental, playground)' };
+  return { run, UpiError, version: '1.0 (playground)' };
 });

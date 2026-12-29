@@ -1,8 +1,8 @@
 # Contributing to Upi
 
-Thanks for trying Upi. It is experimental: syntax and behavior can still
-change between versions. Bug reports, small fixes, examples, and ideas are
-all welcome.
+Thanks for trying Upi. Core syntax is frozen as of 1.0: a program
+that ran on 1.0 keeps running. Bug reports, small fixes, examples,
+and ideas are all welcome.
 
 ## Build and test
 

@@ -1,0 +1,19 @@
+# Status site: HTML pages plus a JSON API, served by Upi.
+use "http"
+
+to page title and text:
+    give "<!doctype html><html><head><meta charset=\"utf-8\"><title>" + title + "</title><style>body{font-family:system-ui;margin:3rem;line-height:1.5}</style></head><body><h1>" + title + "</h1><p>" + text + "</p><p><a href=\"/\">Home</a> · <a href=\"/about\">About</a> · <a href=\"/api\">API</a></p></body></html>"
+
+to handle request:
+    when http_is_get request and field "path" of request == "/":
+        give http_html page("Upi status", "This site is served by Upi 1.0.")
+    when http_is_get request and field "path" of request == "/about":
+        give http_html page("About", "HTTPS, JSON, packages, and serve website in one language.")
+    when http_is_get request and field "path" of request == "/api":
+        give http_json (record with name "upi" and version "1.0" and ok "yes")
+    give http_not_found "not here"
+
+let chosen_port be 8080
+when length of arguments > 0:
+    let chosen_port be item 1 of arguments
+serve website on port chosen_port with handle

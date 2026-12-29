@@ -3,7 +3,7 @@
 # Upi
 
 [![Written in Upi (self-hosted)](https://img.shields.io/badge/written%20in-Upi%20(self--hosted)-a3e635)](selfhost/compiler.upi)
-[![Version 0.7 experimental](https://img.shields.io/badge/version-0.7%20experimental-orange)](CHANGELOG.md)
+[![Version 1.0](https://img.shields.io/badge/version-1.0-brightgreen)](CHANGELOG.md)
 [![License MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Try the playground](https://img.shields.io/badge/try-playground-black)](playground/index.html)
 [![VS Code extension](https://img.shields.io/badge/editor-VS%20Code%20extension-007acc)](tools/vscode-upi/)
@@ -12,15 +12,15 @@ The Upi compiler is written in Upi itself
 ([`selfhost/compiler.upi`](selfhost/compiler.upi)); the interpreter
 that runs it is C. GitHub's language bar still says C because Upi is
 not in GitHub Linguist yet - the badge above is the honest label.
-Start with the [playground](playground/index.html) or the
-[example projects](examples/projects/).
+Start with [Getting started](docs/GETTING-STARTED.md), the
+[playground](playground/index.html), or the
+[showcase apps](examples/showcase/).
 
-**Experimental — version 0.7.** Upi is a new, simple programming
-language by lopan that reads like English sentences. It is under active
-development: syntax and behavior can change between versions, so do not
-rely on it for production work yet. Feedback and contributions are
-welcome; see [CONTRIBUTING.md](CONTRIBUTING.md) and
-[CHANGELOG.md](CHANGELOG.md).
+**Version 1.0.** Upi is a simple programming language by lopan that
+reads like English sentences. Core syntax is frozen: a program that
+runs on 1.0 keeps running on later 1.x releases. See
+[docs/SPEC.md](docs/SPEC.md) for the compatibility contract,
+[CONTRIBUTING.md](CONTRIBUTING.md), and [CHANGELOG.md](CHANGELOG.md).
 
 ## Build and run
 
@@ -259,11 +259,13 @@ show item 2 of lines
   `upi init [name]` creates `upi.json` and `main.upi`,
   `upi install ./path/to/package` installs a local package directory,
   `upi install greet` installs by name from a local registry
-  directory (`$UPI_REGISTRY`, default `./registry`; there is no
-  central registry yet and nothing is downloaded), `upi packages`
+  directory (`$UPI_REGISTRY`, default `./registry`),
+  `upi install https://...` or `file://...` clones a Git package
+  (optional `#ref`), `upi install` with no arguments reinstalls from
+  `upi-lock.json` and verifies SHA-256 hashes, `upi packages`
   lists what is installed, and `upi remove greet` removes it.
   Installing copies the package into `./upi_modules/` and records it
-  in `./upi.json`. A package is a directory with `upi-package.json`
+  in `./upi.json` and `./upi-lock.json`. A package is a directory with `upi-package.json`
   (`{"name": "greet", "version": "0.1.0", "main": "greet.upi"}`) and
   its `.upi` files; see `packages/greet`, `packages/mathx`, and
   `examples/package-demo`. Arguments after the program file are
@@ -356,8 +358,12 @@ history of what already shipped:
 - v0.7 Gradual typing and developer tooling: optional type
   annotations, a lightweight LSP, and stack traces with column on
   every frame
-
-Next is v0.8: Git package URLs, CI fuzzing, and simple async I/O.
+- v0.8 Production scale: growing allocations, concurrent websites
+  and HTTP, and `upi build`
+- v0.9 Ecosystem and VM reliability: Git-URL packages with a hash
+  lockfile, ASan/UBSan, and parser/VM fuzzing
+- v1.0 Stability: frozen core syntax, showcase apps, and
+  getting-started docs
 
 ## License
 

@@ -1,0 +1,38 @@
+# v1.0 frozen core: unannotated programs keep this behavior.
+let name be "lopan"
+show "Hello" then name
+
+to sum a and b:
+    give a + b
+show sum(2, 3)
+
+when 5 > 3:
+    show "five wins"
+otherwise:
+    show "no"
+
+repeat 2 times:
+    show "Upi lives"
+
+let scores be list of 10 and 20 and 30
+add 40 to scores
+show length of scores then item 2 of scores
+
+let user be parse json "{\"name\": \"lopan\", \"age\": 30}"
+show field "name" of user
+set field "age" of user to 31
+show field "age" of user
+
+show "lopan" matches "lo.an"
+show uppercase of name
+
+let start be date "2026-12-28"
+show date of (start + 7 days)
+
+try:
+    show 1 / 0
+otherwise problem:
+    show "caught"
+
+let typed as number be 4
+show typed

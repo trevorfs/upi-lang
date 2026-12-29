@@ -1,7 +1,7 @@
 {
   "name": "upi-lang",
-  "version": "0.7.0",
-  "description": "Upi: a small experimental programming language that reads like English sentences (JavaScript interpreter)",
+  "version": "1.0.0",
+  "description": "Upi: a small programming language that reads like English sentences (JavaScript interpreter)",
   "license": "MIT",
   "main": "playground/upi.js",
   "types": "index.d.ts",

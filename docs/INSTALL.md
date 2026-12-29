@@ -1,6 +1,6 @@
 # Installing Upi
 
-Upi is experimental (see `VERSION`). Two ways in: a prebuilt
+Upi 1.0 (see `VERSION`). Two ways in: a prebuilt
 release binary (no compiler, no sudo), or building from the source
 tree (one command, needs only a C compiler, never needs sudo or
 the network). There is no published package-manager release yet;

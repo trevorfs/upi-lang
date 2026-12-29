@@ -1,5 +1,5 @@
 /*
- * Upi native interpreter v0.7 (experimental)
+ * Upi native interpreter v1.0
  *
  * A small sentence-like language. This interpreter is written in C and
  * compiled to a standalone binary; it does not need Python at runtime.
@@ -298,7 +298,7 @@ static int call_depth = 0;
 static int returning = 0;
 static Value return_value;
 
-#define UPI_VERSION "0.7"
+#define UPI_VERSION "1.0"
 
 /* Embedding (see include/upi.h): when a host program runs Upi through
  * upi_run_source()/upi_run_file(), errors and the `exit` statement
@@ -2997,7 +2997,7 @@ static Value http_request(const char *method, const char *url_text,
                     has_accept = 1;
             }
         }
-        if (!has_user_agent) sb_puts(&request, "User-Agent: Upi/0.7\r\n");
+        if (!has_user_agent) sb_puts(&request, "User-Agent: Upi/1.0\r\n");
         if (!has_accept) sb_puts(&request, "Accept: */*\r\n");
         sb_puts(&request, "Accept-Encoding: identity\r\n");
         sb_puts(&request, "Connection: close\r\n");
@@ -8092,8 +8092,11 @@ static int check_fmt_command(int argc, char **argv) {
 }
 
 int main(int argc, char **argv) {
+    /* Free interpreter heap at process exit so ASan leak checks stay
+     * useful. Errors and `exit` still go through exit(), which runs this. */
+    atexit(upi_reset_state);
     if (argc > 1 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h"))) {
-        printf("Upi %s (experimental, %s)\n"
+        printf("Upi %s (%s)\n"
                "usage: upi [--tree] [file.upi] [arguments...]\n"
                "       upi init [name]\n"
                "       upi install [package-path-or-git-url]\n"
@@ -8115,7 +8118,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc > 1 && !strcmp(argv[1], "--version")) {
-        printf("Upi %s (experimental, %s)\n", UPI_VERSION,
+        printf("Upi %s (%s)\n", UPI_VERSION,
 #ifdef UPI_WITH_TLS
                "https"
 #else

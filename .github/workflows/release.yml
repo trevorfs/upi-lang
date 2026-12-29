@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to publish (for example v0.6.0)"
+        description: "Release tag to publish (for example v1.0.0)"
         required: true
         type: string
 
@@ -49,7 +49,7 @@ jobs:
           else
             make release
           fi
-          ./upi --version | grep -q ', https)'
+          ./upi --version | grep -q 'https)'
           if [ "$(uname -s)" = Linux ]; then
             if ldd ./upi | grep -E 'libssl|libcrypto'; then
               echo "error: release binary still depends on libssl/libcrypto" >&2
@@ -74,7 +74,24 @@ jobs:
           tar -czf "dist/${name}.tar.gz" -C dist "${name}"
           cd dist
           shasum -a 256 "${name}.tar.gz" > "${name}.tar.gz.sha256"
-      - name: Upload to release
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all platform builds
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish release once
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}

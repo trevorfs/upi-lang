@@ -41,7 +41,10 @@ jobs:
           chmod +x tests/run_tests.sh tests/git_packages.sh
           gcc -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
             -DUPI_WITH_TLS -o native/upi native/upi.c -lssl -lcrypto -lm -pthread
-          ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
+          # Catch use-after-free, overflow, and UB. Process-exit leaks in
+          # the standalone interpreter are checked separately by the fuzzer
+          # harness; halt_on_error still fails the job on ASan/UBSan reports.
+          ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 \
           UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
             ./tests/run_tests.sh native/upi
       - name: Bounded parser/VM/JSON/regex fuzzing

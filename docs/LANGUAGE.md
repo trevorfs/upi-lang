@@ -1,6 +1,7 @@
 # Upi language reference
 
-Upi is experimental; syntax can change between versions. Programs are
+Upi 1.0 freezes core syntax; see the compatibility contract in
+[SPEC.md](SPEC.md). Programs are
 sentences, one per line. Blocks are indented; blank lines and `#`
 comment lines never end a block. The native interpreter tokenizes,
 parses to an AST, compiles to bytecode, and runs a stack VM
@@ -368,7 +369,7 @@ from a file, or received over HTTP.
 ```sh
 upi [--tree] [file.upi] [arguments...]
 upi init [name]
-upi install <package-or-path>
+upi install [package-path-or-git-url]
 upi packages
 upi remove <name>
 upi check <file.upi>...
