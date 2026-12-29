@@ -205,6 +205,7 @@ show replace "lopan" with "upi" in name
 let parts be split "red,green,blue" by ","
 show join parts with " + "
 show first of name then last of name then item 2 of name
+show byte 1 of name
 show substring of name from 2 to 4
 show number of "42" + 8
 show text of 42 + "!"

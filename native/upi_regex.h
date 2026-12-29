@@ -479,6 +479,7 @@ static int upi_rx_search(const char *pat, const char *text, int whole,
     }
 }
 
+static char *upi_rx_dup_range(const char *a, const char *b) __attribute__((unused));
 static char *upi_rx_dup_range(const char *a, const char *b) {
     size_t n = (size_t)(b - a);
     char *s = malloc(n + 1);

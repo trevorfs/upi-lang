@@ -97,7 +97,9 @@ upi build hello.upi -o hello
 
 The binary prints the same output as `upi hello.upi`. Typed
 `number` functions can run close to C speed; see
-`examples/typed.upi`.
+`examples/typed.upi`. `upi build` works from a release tarball
+or any working directory: the runtime is embedded in the `upi`
+binary and is also packaged next to it.
 
 ## 5. Serve a small website
 

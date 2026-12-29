@@ -1,5 +1,5 @@
 /*
- * Upi native interpreter v1.0
+ * Upi native interpreter v1.0.1
  *
  * A small sentence-like language. This interpreter is written in C and
  * compiled to a standalone binary; it does not need Python at runtime.
@@ -87,6 +87,9 @@
 #endif
 #include <sys/types.h>
 #include <setjmp.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 #if !defined(__wasi__) && !defined(__EMSCRIPTEN__)
 #include <pthread.h>
 #define UPI_HAVE_THREADS 1
@@ -301,7 +304,7 @@ static int call_depth = 0;
 static int returning = 0;
 static Value return_value;
 
-#define UPI_VERSION "1.0"
+#define UPI_VERSION "1.0.1"
 
 /* Embedding (see include/upi.h): when a host program runs Upi through
  * upi_run_source()/upi_run_file(), errors and the `exit` statement
@@ -1618,6 +1621,17 @@ static Expr *parse_primary(Parser *p) {
         return e;
     }
     if (!strcmp(name, "item") && !next_is_value_end(p) && !peek_at_is(p, 1, "of")) {
+        next_tok(p);
+        Expr *e = builtin_expr(p, name);
+        int saved_no_of = p->no_of;
+        p->no_of = 1;
+        expr_add_child(e, parse_call_arg(p));
+        p->no_of = saved_no_of;
+        expect_word(p, "of");
+        expr_add_child(e, parse_unary(p));
+        return e;
+    }
+    if (!strcmp(name, "byte") && !next_is_value_end(p) && !peek_at_is(p, 1, "of")) {
         next_tok(p);
         Expr *e = builtin_expr(p, name);
         int saved_no_of = p->no_of;
@@ -4102,6 +4116,16 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
         free_value(v);
         return result;
     }
+    if (!strcmp(name, "byte")) {
+        Value idx = args[0];
+        Value v = args[1];
+        const char *t = need_text(&v, "byte needs text");
+        int i = need_index(&idx, (int)strlen(t), "byte");
+        Value result = make_num((double)(unsigned char)t[i]);
+        free_value(idx);
+        free_value(v);
+        return result;
+    }
     if (!strcmp(name, "trim")) {
         Value v = args[0];
         const char *t = need_text(&v, "trim needs text");
@@ -5827,7 +5851,7 @@ static const char *const builtin_names[] = {
     "weekday", "monthname", "timestamp", "between",
     "httpget", "httppost", "httppostjson", "httpgetall",
     "starthttpget", "finish", "arguments",
-    "numberof", "textof", "substring", NULL
+    "numberof", "textof", "substring", "byte", NULL
 };
 static int builtin_id(const char *name) {
     for (int i = 0; builtin_names[i]; i++)
@@ -7546,7 +7570,7 @@ static void infer_builtin(Expr *e, char *out) {
         !strcmp(n, "year") || !strcmp(n, "month") || !strcmp(n, "day") ||
         !strcmp(n, "hour") || !strcmp(n, "minute") || !strcmp(n, "second") ||
         !strcmp(n, "weekday") || !strcmp(n, "timestamp") || !strcmp(n, "between") ||
-        !strcmp(n, "contains") || !strcmp(n, "matches")) {
+        !strcmp(n, "contains") || !strcmp(n, "matches") || !strcmp(n, "byte")) {
         strcpy(out, "number");
         return;
     }
@@ -7868,6 +7892,7 @@ int upi_check_source(const char *source) {
 }
 
 #ifndef UPI_NO_MAIN
+#include "upi_rt_embed.h"
 #include "upi_emit.inc"
 /* ---- upi check / upi fmt ----
  * check: load (with use "..."), parse, and compile, but never run a

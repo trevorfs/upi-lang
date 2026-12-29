@@ -3,12 +3,12 @@
 # Upi
 
 [![Written in Upi (self-hosted)](https://img.shields.io/badge/written%20in-Upi%20(self--hosted)-a3e635)](selfhost/compiler.upi)
-[![Version 1.0](https://img.shields.io/badge/version-1.0-brightgreen)](CHANGELOG.md)
+[![Version 1.0.1](https://img.shields.io/badge/version-1.0.1-brightgreen)](CHANGELOG.md)
 [![License MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Try the playground](https://img.shields.io/badge/try-playground-black)](https://trevorfs.github.io/upi-lang/)
 [![VS Code extension](https://img.shields.io/badge/editor-VS%20Code%20extension-007acc)](tools/vscode-upi/)
 
-**Upi 1.0** is a programming language that reads like plain English
+**Upi 1.0.1** is a programming language that reads like plain English
 sentences and compiles to a fast, single native binary. It is
 batteries-included for automation, CLI tools, lightweight concurrent
 servers, and small AI agent companions such as watchers, tool
@@ -203,7 +203,8 @@ show item 2 of lines
   `trim name`, `name contains "pan"`, `name starts with "lo"`,
   `name ends with "pan"`, `replace "lopan" with "upi" in name`,
   `split "a,b" by ","`, `join parts with ", "`,
-  `first of name`, `last of name`, `item 2 of name`.
+  `first of name`, `last of name`, `item 2 of name`,
+  `byte 2 of name` (byte/character code at a 1-based index).
 - Records and JSON: `parse json text` turns JSON text into a value
   (objects become records, arrays become lists, `true`/`false` become
   `1`/`0`, `null` becomes `nothing`), `json of user` turns a value back

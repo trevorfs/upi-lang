@@ -1,0 +1,4 @@
+show byte 1 of "A" then byte 2 of "AB"
+show byte 1 of "upi"
+let byte be 7
+show byte

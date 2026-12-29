@@ -362,6 +362,12 @@
         this.expectWord('of');
         return { kind: 'itemOf', index, expr: this.parseUnary(), line: this.line };
       }
+      if (word === 'byte' && this.startsValueAt(1, true) && this.hasTopLevelOf()) {
+        this.next();
+        const index = this.parseUnary();
+        this.expectWord('of');
+        return { kind: 'byteOf', index, expr: this.parseUnary(), line: this.line };
+      }
       if (word === 'trim' && this.startsValueAt(1, false) &&
           this.functions.trim === undefined) {
         this.next();
@@ -810,6 +816,7 @@
         return '';
       }
       case 'unary': case 'not': case 'and': case 'or': case 'compare': return 'number';
+      case 'byteOf': case 'lengthOf': case 'numberOf': return 'number';
       case 'binary': {
         if (node.op === '+') {
           const l = inferExpr(node.left, env, functions);
@@ -1663,6 +1670,15 @@
             throw new UpiError(`item ${idx} does not exist`, node.line);
           return markShared(v[idx - 1]);
         }
+        case 'byteOf': {
+          const v = evalExpr(node.expr, env);
+          const idx = needNumber(evalExpr(node.index, env), node.line);
+          if (typeof v !== 'string')
+            throw new UpiError('byte needs text', node.line);
+          if (!Number.isInteger(idx) || idx < 1 || idx > v.length)
+            throw new UpiError(`byte index out of range (1 to ${v.length})`, node.line);
+          return v.charCodeAt(idx - 1);
+        }
         case 'uppercaseOf': return needText(evalExpr(node.expr, env), node.line).toUpperCase();
         case 'lowercaseOf': return needText(evalExpr(node.expr, env), node.line).toLowerCase();
         case 'trim': return needText(evalExpr(node.expr, env), node.line).trim();
@@ -1988,5 +2004,5 @@
     return { output: output.join('\n') + (output.length ? '\n' : ''), files: Object.fromEntries(files) };
   }
 
-  return { run, UpiError, version: '1.0 (playground)' };
+  return { run, UpiError, version: '1.0.1 (playground)' };
 });

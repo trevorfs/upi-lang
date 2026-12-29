@@ -49,14 +49,14 @@ struct Obj {
 };
 
 static Obj *live = NULL;
-static Obj *cycle_buf = NULL;
+static Obj *cycle_buf __attribute__((unused)) = NULL;
 static int live_count = 0;
 static int gc_threshold = 256;
 
 static jmp_buf *try_stack[256];
 static char try_msg[256][1024];
 static int try_depth = 0;
-static int exit_code = 0;
+static int exit_code __attribute__((unused)) = 0;
 static char **rt_args = NULL;
 static int n_rt_args = 0;
 
@@ -203,6 +203,22 @@ double uv_checked(double result, double a, double b) {
         uv_die("number too large to represent exactly");
     return result;
 }
+static double uv_nn_fast(double result, double a, double b) {
+    if (result <= MAX_SAFE_INTEGER && result >= -MAX_SAFE_INTEGER) return result;
+    return uv_checked(result, a, b);
+}
+double uv_nn_add(double a, double b) { return uv_nn_fast(a + b, a, b); }
+double uv_nn_sub(double a, double b) { return uv_nn_fast(a - b, a, b); }
+double uv_nn_mul(double a, double b) { return uv_nn_fast(a * b, a, b); }
+double uv_nn_div(double a, double b) {
+    if (b == 0) uv_die("division by zero");
+    return uv_nn_fast(a / b, a, b);
+}
+double uv_nn_mod(double a, double b) {
+    if (b == 0) uv_die("division by zero");
+    return uv_nn_fast(fmod(a, b), a, b);
+}
+double uv_nn_neg(double a) { return -a; }
 double uv_as_num(UVal v) {
     if (v.kind != UV_NUM && v.kind != UV_TIME) uv_die("expected a number");
     return v.num;
@@ -364,6 +380,34 @@ UVal uv_length(UVal v) {
     uv_die("length needs a list, record, or text");
     return uv_num(0);
 }
+double uv_length_num(UVal v) {
+    UVal n = uv_length(v);
+    return n.num;
+}
+double uv_list_get_num(UVal list, double idx) {
+    if (list.kind != UV_LIST) uv_die("item needs a list or text; use field ... of ... for a record");
+    UVal boxed = uv_num(idx);
+    int i = need_index(boxed, ((Obj *)list.ptr)->n, "item");
+    UVal v = ((Obj *)list.ptr)->items[i];
+    if (v.kind != UV_NUM) uv_die("expected a number");
+    return v.num;
+}
+void uv_list_set_num(UVal *list, double idx, double v) {
+    UVal boxed_i = uv_num(idx);
+    UVal boxed_v = uv_num(v);
+    uv_set_item(list, boxed_i, boxed_v);
+}
+void uv_list_push_num(UVal *list, double v) {
+    UVal boxed = uv_num(v);
+    uv_list_push(list, boxed);
+}
+double uv_byte(UVal idx, UVal text) {
+    if (text.kind != UV_STR) uv_die("byte needs text");
+    const char *s = ((Obj *)text.ptr)->str;
+    int i = need_index(idx, (int)strlen(s), "byte");
+    return (double)(unsigned char)s[i];
+}
+
 UVal uv_item(UVal idx, UVal seq) {
     if (seq.kind == UV_LIST) {
         int i = need_index(idx, ((Obj *)seq.ptr)->n, "item");
@@ -717,6 +761,47 @@ static UVal json_string_val(JP *j) {
         else if (e == 'r') sb_puts(&b, "\r");
         else if (e == 'b') sb_puts(&b, "\b");
         else if (e == 'f') sb_puts(&b, "\f");
+        else if (e == 'u') {
+            unsigned cp = 0;
+            for (int k = 0; k < 4; k++) {
+                char h = j->s[j->pos++];
+                cp <<= 4;
+                if (h >= '0' && h <= '9') cp |= (unsigned)(h - '0');
+                else if (h >= 'a' && h <= 'f') cp |= (unsigned)(h - 'a' + 10);
+                else if (h >= 'A' && h <= 'F') cp |= (unsigned)(h - 'A' + 10);
+                else json_die(j, "bad \\u escape");
+            }
+            if (cp >= 0xD800 && cp <= 0xDBFF && j->s[j->pos] == '\\' && j->s[j->pos + 1] == 'u') {
+                j->pos += 2;
+                unsigned low = 0;
+                for (int k = 0; k < 4; k++) {
+                    char h = j->s[j->pos++];
+                    low <<= 4;
+                    if (h >= '0' && h <= '9') low |= (unsigned)(h - '0');
+                    else if (h >= 'a' && h <= 'f') low |= (unsigned)(h - 'a' + 10);
+                    else if (h >= 'A' && h <= 'F') low |= (unsigned)(h - 'A' + 10);
+                    else json_die(j, "bad \\u escape");
+                }
+                cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00);
+            }
+            char utf[4];
+            int n = 0;
+            if (cp < 0x80) utf[n++] = (char)cp;
+            else if (cp < 0x800) {
+                utf[n++] = (char)(0xC0 | (cp >> 6));
+                utf[n++] = (char)(0x80 | (cp & 0x3F));
+            } else if (cp < 0x10000) {
+                utf[n++] = (char)(0xE0 | (cp >> 12));
+                utf[n++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+                utf[n++] = (char)(0x80 | (cp & 0x3F));
+            } else {
+                utf[n++] = (char)(0xF0 | (cp >> 18));
+                utf[n++] = (char)(0x80 | ((cp >> 12) & 0x3F));
+                utf[n++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+                utf[n++] = (char)(0x80 | (cp & 0x3F));
+            }
+            sb_putn(&b, utf, (size_t)n);
+        }
         else json_die(j, "bad escape in string");
     }
     UVal r = uv_str(b.buf ? b.buf : "");
@@ -766,18 +851,33 @@ static UVal json_value(JP *j, int depth) {
     if (c == '-' || isdigit((unsigned char)c)) {
         int start = j->pos;
         if (j->s[j->pos] == '-') j->pos++;
-        while (isdigit((unsigned char)j->s[j->pos])) j->pos++;
-        if (j->s[j->pos] == '.') { j->pos++; while (isdigit((unsigned char)j->s[j->pos])) j->pos++; }
+        if (j->s[j->pos] == '0') j->pos++;
+        else if (j->s[j->pos] >= '1' && j->s[j->pos] <= '9') {
+            while (isdigit((unsigned char)j->s[j->pos])) j->pos++;
+        } else json_die(j, "bad number");
+        int integer = 1;
+        if (j->s[j->pos] == '.') {
+            integer = 0;
+            j->pos++;
+            if (!isdigit((unsigned char)j->s[j->pos])) json_die(j, "bad number");
+            while (isdigit((unsigned char)j->s[j->pos])) j->pos++;
+        }
         if (j->s[j->pos] == 'e' || j->s[j->pos] == 'E') {
+            integer = 0;
             j->pos++;
             if (j->s[j->pos] == '+' || j->s[j->pos] == '-') j->pos++;
+            if (!isdigit((unsigned char)j->s[j->pos])) json_die(j, "bad number");
             while (isdigit((unsigned char)j->s[j->pos])) j->pos++;
         }
         char buf[128];
         int len = j->pos - start;
         if (len >= (int)sizeof(buf)) json_die(j, "number too large");
         memcpy(buf, j->s + start, (size_t)len); buf[len] = 0;
-        return uv_num(strtod(buf, NULL));
+        double num = strtod(buf, NULL);
+        if (!isfinite(num)) json_die(j, "number too large");
+        if (integer && fabs(num) > MAX_SAFE_INTEGER)
+            uv_die("number too large to represent exactly");
+        return uv_num(num == 0 ? 0 : num);
     }
     if (!strncmp(j->s + j->pos, "true", 4)) { j->pos += 4; return uv_num(1); }
     if (!strncmp(j->s + j->pos, "false", 5)) { j->pos += 5; return uv_num(0); }
@@ -871,6 +971,15 @@ UVal uv_read_lines(UVal path) {
     UVal nl = uv_str("\n");
     UVal lines = uv_split(text, nl);
     uv_release(text); uv_release(nl);
+    /* Match the interpreter: a trailing newline does not add an empty line. */
+    if (lines.kind == UV_LIST) {
+        Obj *o = lines.ptr;
+        if (o->n > 0 && o->items[o->n - 1].kind == UV_STR &&
+            ((Obj *)o->items[o->n - 1].ptr)->str[0] == 0) {
+            uv_release(o->items[o->n - 1]);
+            o->n--;
+        }
+    }
     return lines;
 }
 UVal uv_file_exists(UVal path) { return uv_num(access(as_text_ptr(path), F_OK) == 0); }
@@ -1146,6 +1255,14 @@ UVal uv_get(const char *name) {
     snprintf(buf, sizeof(buf), "unknown name '%s'", name);
     uv_die(buf);
     return uv_null();
+}
+int uv_try_get(const char *name, UVal *out) {
+    for (int i = nglobals - 1; i >= 0; i--)
+        if (!strcmp(globals[i].name, name) && globals[i].scope == 0) {
+            *out = uv_clone(globals[i].value);
+            return 1;
+        }
+    return 0;
 }
 void uv_set(const char *name, UVal v) {
     int want = rtscope;

@@ -744,6 +744,65 @@ EOF
     else
         echo "FAIL upi-build-asan"; cat "$tmp/asan-build.err" "$tmp/asan.err"; fail=$((fail+1))
     fi
+    if "$BIN" build tests/61-typed-build.upi -o "$tmp/typed-build" >"$tmp/out" 2>"$tmp/err" && \
+       "$tmp/typed-build" >"$tmp/built.out" && "$BIN" tests/61-typed-build.upi >"$tmp/native.out" && \
+       cmp -s "$tmp/built.out" "$tmp/native.out" && \
+       cmp -s "$tmp/built.out" tests/61-typed-build.out; then
+        echo "PASS upi-build-typed-regression"; pass=$((pass+1))
+    else
+        echo "FAIL upi-build-typed-regression"; cat "$tmp/err" "$tmp/built.out"; fail=$((fail+1))
+    fi
+    if "$BIN" build tests/60-byte.upi -o "$tmp/byte-built" >"$tmp/out" 2>"$tmp/err" && \
+       "$tmp/byte-built" >"$tmp/built.out" && cmp -s "$tmp/built.out" tests/60-byte.out; then
+        echo "PASS upi-build-byte"; pass=$((pass+1))
+    else
+        echo "FAIL upi-build-byte"; cat "$tmp/err" "$tmp/built.out"; fail=$((fail+1))
+    fi
+    # Standalone release-style build: copied binary, cwd /tmp, no source tree.
+    stand=$(mktemp -d)
+    cp "$abs_bin" "$stand/upi"
+    cp examples/hello.upi "$stand/hello.upi"
+    if (cd /tmp && "$stand/upi" build "$stand/hello.upi" -o "$stand/hello-built") >"$tmp/out" 2>"$tmp/err" && \
+       "$stand/hello-built" >"$tmp/built.out" && grep -q "Hello lopan" "$tmp/built.out"; then
+        echo "PASS upi-build-standalone-tmp"; pass=$((pass+1))
+    else
+        echo "FAIL upi-build-standalone-tmp"; cat "$tmp/err" "$tmp/built.out"; fail=$((fail+1))
+    fi
+    rm -rf "$stand"
+    cat > "$tmp/partition-bench.upi" <<'EOF'
+to partition n as number giving number:
+    let dp as list of number be empty list
+    let i as number be 0
+    while i <= n:
+        add 0 to dp
+        let i be i + 1
+    set item 1 of dp to 1
+    let k as number be 1
+    while k <= n:
+        let j as number be k
+        while j <= n:
+            set item (j + 1) of dp to (item (j + 1) of dp) + (item (j - k + 1) of dp)
+            let j be j + 1
+        let k be k + 1
+    give item (n + 1) of dp
+show partition 256
+EOF
+    if "$BIN" build "$tmp/partition-bench.upi" -o "$tmp/partition-built" >"$tmp/out" 2>"$tmp/err" && \
+       [ "$("$tmp/partition-built")" = "365749566870782" ] && \
+       [ "$("$BIN" "$tmp/partition-bench.upi")" = "365749566870782" ]; then
+        vm_t=$(python3 -c 'import subprocess,time,sys
+t=time.perf_counter(); subprocess.check_call(sys.argv[1:], stdout=subprocess.DEVNULL); print(time.perf_counter()-t)' "$BIN" "$tmp/partition-bench.upi")
+        bd_t=$(python3 -c 'import subprocess,time,sys
+t=time.perf_counter(); subprocess.check_call(sys.argv[1:], stdout=subprocess.DEVNULL); print(time.perf_counter()-t)' "$tmp/partition-built")
+        echo "upi-build-partition-bench vm=${vm_t}s build=${bd_t}s"
+        if python3 -c "import sys; sys.exit(0 if float('$bd_t') < float('$vm_t') else 1)"; then
+            echo "PASS upi-build-faster-than-vm"; pass=$((pass+1))
+        else
+            echo "FAIL upi-build-faster-than-vm (build $bd_t vm $vm_t)"; fail=$((fail+1))
+        fi
+    else
+        echo "FAIL upi-build-partition-bench"; cat "$tmp/err"; fail=$((fail+1))
+    fi
 fi
 # v1.0 compatibility and showcase smoke tests.
 if sh tests/v1_compat.sh "$abs_bin" >"$tmp/v1.out" 2>"$tmp/v1.err" && \
