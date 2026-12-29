@@ -49,6 +49,18 @@ ifeq ($(TLS),1)
       $(error STATIC_TLS=1 needs $(OPENSSL_LIBDIR)/libssl.a and libcrypto.a)
     endif
     TLS_LDFLAGS := $(OPENSSL_LIBDIR)/libssl.a $(OPENSSL_LIBDIR)/libcrypto.a
+    # Static libcrypto drags in transitive private dependencies that
+    # vary by distro/OpenSSL build (Ubuntu 26.04 / OpenSSL 3.5+:
+    # libjitterentropy, zlib, zstd -- without them the link dies with
+    # undefined references to jent_* from libcrypto.a). pkg-config
+    # knows the list via Libs.private; take it from --static output,
+    # minus -lssl/-lcrypto/-L so the explicit .a files above stay the
+    # only OpenSSL on the line (a stray -lssl could pull the shared
+    # library back in). Skipped with OPENSSL_PREFIX (e.g. Homebrew),
+    # whose static OpenSSL has no such private deps.
+    ifndef OPENSSL_PREFIX
+      TLS_LDFLAGS += $(filter-out -lssl -lcrypto -L%,$(shell pkg-config --static --libs openssl 2>/dev/null))
+    endif
     ifeq ($(UNAME_S),Linux)
       TLS_LDFLAGS += -ldl -pthread
     endif
