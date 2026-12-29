@@ -105,11 +105,21 @@ wasm:
 	sh playground/build-wasm.sh
 
 clean:
-	rm -f native/upi upi selfhost/upi-bootstrap
+	rm -f native/upi upi selfhost/upi-bootstrap native/fuzz_upi
 	rm -rf build
 	rm -f playground/upi.wasm
 
-.PHONY: all upi release test clean bootstrap wasm FORCE
+# Memory-safety fuzzing: deterministic seeded mutator under ASan+UBSan.
+# Optional libFuzzer binary: make fuzz-libfuzzer (needs clang).
+test-fuzz:
+	sh tests/fuzz.sh
+
+fuzz-libfuzzer:
+	clang -O1 -g -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer \
+	  -DUPI_NO_MAIN -Iinclude -o native/fuzz_upi native/fuzz_upi.c native/upi.c \
+	  $(TLS_CFLAGS) $(TLS_LDFLAGS) -lm -pthread
+
+.PHONY: all upi release test clean bootstrap wasm FORCE test-fuzz fuzz-libfuzzer
 
 # ---- install / embed library / distribution ----
 #   make lib        build/libupi.a + build/libupi.so (embed API, include/upi.h)

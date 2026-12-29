@@ -1,0 +1,2 @@
+show "lopan" matches "lo.an"
+show find "[0-9]+" in "ab12"
