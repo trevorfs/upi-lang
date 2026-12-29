@@ -1,7 +1,7 @@
 # Upi language specification
 
 This document describes Upi as implemented on the current tree
-(`VERSION` 0.7). The reference implementation is the native interpreter in
+(`VERSION` 0.7, with the production-scale runtime work in progress). The reference implementation is the native interpreter in
 [`native/upi.c`](../native/upi.c). The self-hosted compiler in
 [`selfhost/compiler.upi`](../selfhost/compiler.upi) compiles the
 same language to C, with the differences listed at the end.
@@ -24,9 +24,8 @@ status.
 ### 1.1 Files and lines
 
 A program is UTF-8 text, conventionally in a `.upi` file. Lines are
-separated by `\n`; a trailing `\r` is stripped. A line longer than
-2048 characters is a load-time error. A program may contain at most
-8192 lines after `use` files are spliced in.
+separated by `\n`; a trailing `\r` is stripped. Source lines and the number of lines grow with the program; allocation
+failure is `out of memory`.
 
 With no file argument, the native binary reads the program from
 standard input.
@@ -82,7 +81,7 @@ function names:
 
 ```
 let show ask when otherwise repeat while to give
-true false for exit global try break continue use serve
+true false for exit global try break continue use serve wait
 ```
 
 **Contextual words** are keywords only when they fill that role.
@@ -104,6 +103,7 @@ Otherwise they are ordinary names (`let then be 1`, `let length be 7`,
   `week(s)`
 
 `true` and `false` are reserved literals, not contextual names.
+`wait` is reserved.
 
 A line that is not a statement must start with a word. The parser
 reports `cannot understand '<word>'` for an unknown leading word.
@@ -141,9 +141,8 @@ Every runtime value has one of these kinds:
 | Nothing | `nothing` | `nothing` |
 | Date/time | `date "2026-12-28"`, `now` | `YYYY-MM-DD HH:MM:SS UTC` |
 
-Lists hold at most 8192 items. Records hold at most 1024 fields.
-Runtime text holds at most 262144 characters. Exceeding a limit is
-a clear error, never silent truncation.
+Lists, records, and runtime text grow until memory is exhausted.
+Allocation failure is `out of memory`, never silent truncation.
 
 ### 2.1 Truthiness
 
@@ -373,9 +372,15 @@ are sent to the server. A caller `Accept` or `User-Agent` header
 replaces the default. Redirects (301, 302, 303, 307, 308) are
 followed at most 5 times. `Authorization` is not forwarded to a
 different host.
-A redirect from `https://` to `http://` is refused. Bodies longer
-than 262144 characters and requests longer than 10 seconds are
-errors.
+A redirect from `https://` to `http://` is refused. Requests longer
+than 10 seconds are errors. Response bodies grow with the reply, up
+to the HTTP safety cap in §7.
+
+- `http get all urls` — `urls` is a list of text URLs. The result is
+  a list of response records, in the same order. The requests run
+  concurrently.
+- `start http get url` — starts a GET and gives a task record.
+- `finish task` — waits for that task and gives the response record.
 
 HTTPS requires a TLS build (`-DUPI_WITH_TLS`). TLS 1.2 or newer is
 required. The server certificate is always verified against the
@@ -519,7 +524,7 @@ append expr to file expr
 ```
 
 Paths are relative to the process working directory. `write`
-replaces the file. `read file` reads at most 262144 characters.
+replaces the file. `read file` reads the whole file as text.
 
 ### 4.6 Errors
 
@@ -659,28 +664,38 @@ Package commands (`upi init`, `upi install`, `upi packages`,
 Install today copies a local directory or a name from a local
 registry; nothing is downloaded.
 
+### 4.11 Concurrent I/O
+
+```
+wait expr
+```
+
+`wait` pauses for a number of seconds. Duration units work:
+`wait 1 second`. A negative wait is an error.
+
+`http get all`, `start http get`, and `finish` are described in §3.3.
+
+`serve website` accepts connections concurrently. Request I/O runs
+on worker threads. The Upi handler runs under a VM lock, so handler
+semantics stay the same as a sequential server.
+
 ## 7. Limits
 
-Exceeding a limit is a clear error:
+Program size, variables, functions, lists, records, and strings grow
+with the workload. Allocation failure is `out of memory`. Remaining
+safety caps:
 
 | Limit | Value |
 | --- | --- |
-| Lines | 8192 |
-| Characters per line | 2048 |
-| Tokens per line | 512 |
-| AST nodes per expression | 16384 |
 | Expression nesting | 128 |
-| Variables | 4096 |
-| Functions | 256 |
 | Parameters | 8 |
 | Name length | 63 |
-| String length | 262144 |
-| List items | 8192 |
-| Record fields | 1024 |
 | JSON nesting | 64 |
 | Nested calls | 512 |
 | Included files | 128 |
 | HTTP URL / header value | 8192 |
+| HTTP request headers | 1024 |
+| HTTP body safety cap | 64 MiB |
 | HTTP redirects | 5 |
 | HTTP timeout | 10 seconds |
 | Exact integer magnitude | 2^53 − 1 |
@@ -691,9 +706,16 @@ Exceeding a limit is a clear error:
 upi [--tree] [file.upi] [arguments...]
 upi check <file.upi>...
 upi fmt [--write|--check] <file.upi>...
+upi build <file.upi> [-o <output>]
 upi --version
 upi --help
 ```
+
+`upi build` compiles a program to a standalone native binary through
+C, using the system C compiler (`cc`, `gcc`, or `clang`). Typed
+`number` functions and loops emit unboxed `double` code. The compiled
+runtime reference-counts heap values and reclaims remaining objects
+at shutdown.
 
 `upi check` loads, parses, compiles, and type-checks annotated
 programs, and never runs a statement. `upi fmt` is whitespace-only
@@ -773,7 +795,7 @@ statement   := let_stmt | global_stmt | ask_stmt | show_stmt
              | write_stmt | give_stmt | exit_stmt
              | when_stmt | while_stmt | repeat_stmt | for_stmt
              | break_stmt | continue_stmt | try_stmt
-             | func_stmt | serve_stmt
+             | func_stmt | serve_stmt | wait_stmt
 
 let_stmt    := 'let' name [ 'as' type ] 'be' expr
 global_stmt := 'global' name [ 'as' type ] 'be' expr
@@ -797,6 +819,7 @@ type        := 'number' | 'text' | 'nothing' | 'date' | 'list'
              | 'record' 'with' name 'as' type { 'and' name 'as' type }
 serve_stmt  := 'serve' 'website' 'on' 'port' additive
                [ 'at' additive ] 'with' name
+wait_stmt   := 'wait' expr
 ```
 
 Expression grammar is §3.1 plus the builtin phrases in §3.3.

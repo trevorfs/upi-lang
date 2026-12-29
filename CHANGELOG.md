@@ -3,6 +3,21 @@
 All notable changes to Upi are recorded here. Upi is experimental, so
 syntax and behavior may change between versions.
 
+## Unreleased — production scale
+
+- Lists, records, strings, variables, functions, and source lines
+  grow with the program. The old fixed ceilings are gone; allocation
+  failure is `out of memory`.
+- `serve website` accepts connections concurrently. Request I/O runs
+  on worker threads; the Upi handler still runs under a VM lock so
+  program semantics stay sequential.
+- Concurrent I/O phrases: `wait 1 second`, `http get all urls`,
+  `start http get url`, and `finish task`.
+- `upi build <file.upi> [-o output]` compiles a program to a native
+  binary through C. Typed `number` functions use unboxed `double`
+  code. The compiled runtime reference-counts values and frees
+  remaining objects at shutdown.
+
 ## v0.7 — 2026-12-29
 
 - Optional type annotations: `let name as text be "lopan"`,

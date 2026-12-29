@@ -38,9 +38,9 @@ The current tree is **v0.7 (experimental)**. See
 HTTPS works in a source build (`make` with OpenSSL) and in
 prebuilt release binaries, which link OpenSSL statically.
 
-Honest limits that the later milestones address: no optional types,
-no LSP, no Git package URLs, no async I/O, and websites are a small
-sequential HTTP server.
+The production-scale work on this tree removes the old fixed
+runtime ceilings, serves websites concurrently, adds concurrent
+HTTP and timers, and compiles programs with `upi build`.
 
 ## Niche
 
@@ -97,19 +97,36 @@ This milestone is implemented on the current tree:
   on uncaught errors, with column on every frame and the same
   shape on every backend that reports errors.
 
-## v0.8 — Ecosystem and VM reliability
+## v0.8 — Production scale
+
+Goal: Upi can run larger programs and small production services
+without giving up one readable language.
+
+This milestone is implemented on the current tree:
+
+- **Dynamic runtime allocations.** Lists, records, strings,
+  variables, functions, and source lines grow until memory is
+  exhausted. Safety caps remain for names, HTTP headers, JSON
+  depth, and call depth.
+- **Concurrent `serve website`.** Connections are accepted
+  concurrently. Handler execution stays serialized so existing
+  programs keep the same observable state.
+- **Concurrent I/O.** `wait`, `http get all`, `start http get`,
+  and `finish` let a program overlap requests and timers.
+- **`upi build`.** Compiles Upi to a native binary through C.
+  Optional `number` annotations emit unboxed arithmetic. The
+  compiled runtime manages memory so long-running programs do
+  not leak.
+
+## v0.9 — Ecosystem and VM reliability
 
 Goal: share code and trust the C runtime under hostile input.
 
 - **Git-URL package dependencies** with a hash lockfile. Today's
   `upi install` copies a local directory or a name from a local
   registry; nothing is downloaded.
-- **CI memory-safety checks** on `native/upi.c`: ASan/UBSan (CI
-  already builds those) plus parser/VM fuzzing.
-- **Simple async I/O** for network and timers, so a program can
-  wait on more than one request or a timeout without inventing
-  threads in Upi. The current HTTP client and website server are
-  synchronous.
+- **CI memory-safety checks** on `native/upi.c`: ASan/UBSan plus
+  parser/VM fuzzing.
 
 ## v1.0 — Stability
 
