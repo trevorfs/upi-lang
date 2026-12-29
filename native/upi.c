@@ -83,6 +83,10 @@
 #endif
 #include <sys/types.h>
 #include <setjmp.h>
+#if !defined(__wasi__) && !defined(__EMSCRIPTEN__)
+#include <pthread.h>
+#define UPI_HAVE_THREADS 1
+#endif
 #ifdef UPI_WITH_TLS
 #include <openssl/ssl.h>
 #include <openssl/err.h>
@@ -314,7 +318,20 @@ static void upi_fail(int code) {
     exit(code);
 }
 
+#ifdef UPI_HAVE_THREADS
+static __thread int upi_http_worker = 0;
+static __thread jmp_buf upi_http_worker_jump;
+static __thread char upi_http_worker_error[1024];
+static pthread_mutex_t upi_vm_lock = PTHREAD_MUTEX_INITIALIZER;
+#endif
+
 static void die(const char *msg) {
+#ifdef UPI_HAVE_THREADS
+    if (upi_http_worker) {
+        snprintf(upi_http_worker_error, sizeof(upi_http_worker_error), "%s", msg);
+        longjmp(upi_http_worker_jump, 1);
+    }
+#endif
     if (try_top) {
         snprintf(try_top->message, sizeof(try_top->message), "%s", msg);
         try_top->line = cur_line;
@@ -1091,7 +1108,7 @@ static int is_reserved(const char *s) {
      * words (length, date, item, ...) were already contextual. */
     static const char *kw[] = {"let","show","ask","when","otherwise","repeat",
         "while","to","give","true","false","for","exit","global",
-        "try","break","continue","use","serve",NULL};
+        "try","break","continue","use","serve","wait",NULL};
     for (int i = 0; kw[i]; i++) if (!strcmp(s, kw[i])) return 1;
     return 0;
 }
@@ -1642,6 +1659,7 @@ static Expr *parse_primary(Parser *p) {
     if (!strcmp(name, "http") && (peek_at_is(p, 1, "get") || peek_at_is(p, 1, "post"))) {
         /* http get "http://127.0.0.1:8765/hello"
          * http get "http://..." with headers (record with Accept "application/json")
+         * http get all urls
          * http post "http://..." with "hello"
          * http post json "http://..." with user
          * http post "http://..." with "hello" and headers (record with ...)
@@ -1652,6 +1670,12 @@ static Expr *parse_primary(Parser *p) {
         if (peek_is(p, T_IDENT, "get")) { next_tok(p); is_post = 0; }
         else if (peek_is(p, T_IDENT, "post")) { next_tok(p); is_post = 1; }
         else die("http needs get or post, like http get \"http://example.com\"");
+        if (!is_post && peek_is(p, T_IDENT, "all")) {
+            next_tok(p);
+            Expr *e = builtin_expr(p, "httpgetall");
+            expr_add_child(e, parse_unary(p));
+            return e;
+        }
         int json_body = 0;
         if (is_post && peek_is(p, T_IDENT, "json")) {
             next_tok(p);
@@ -1677,6 +1701,21 @@ static Expr *parse_primary(Parser *p) {
         } else {
             expr_add_child(e, new_expr(p, E_NULL, NULL));
         }
+        return e;
+    }
+    if (!strcmp(name, "start") && peek_at_is(p, 1, "http") &&
+        (peek_at_is(p, 2, "get"))) {
+        next_tok(p);
+        next_tok(p);
+        next_tok(p);
+        Expr *e = builtin_expr(p, "starthttpget");
+        expr_add_child(e, parse_unary(p));
+        return e;
+    }
+    if (!strcmp(name, "finish") && !next_is_value_end(p)) {
+        next_tok(p);
+        Expr *e = builtin_expr(p, "finish");
+        expr_add_child(e, parse_unary(p));
         return e;
     }
     if (!strcmp(name, "read") && (peek_at_is(p, 1, "file") || peek_at_is(p, 1, "lines"))) {
@@ -3076,10 +3115,11 @@ static Value http_request(const char *method, const char *url_text,
  * names) and gives back either HTML text (200, text/html) or a record
  * with status, body, type, and headers fields. The default bind
  * address is 127.0.0.1, so a website is local until the program says
- * otherwise. Requests are handled one at a time and each connection
- * closes after its response: this is a small website server, not a
- * production web server. There is no HTTPS, authentication, static
- * file serving, or request concurrency yet. */
+ * otherwise. Each connection closes after its response. Incoming
+ * connections are accepted concurrently; request I/O runs on worker
+ * threads, and the Upi handler runs under a VM lock so handler
+ * semantics stay the same as the sequential server. There is no
+ * HTTPS, authentication, or static file serving yet. */
 typedef Value (*WebsiteHandler)(const char *name, Value request);
 
 static const char *website_status_text(int status) {
@@ -3229,6 +3269,11 @@ static long website_header_end(const char *buf, size_t len) {
         if (!memcmp(buf + i, "\n\n", 2)) return (long)i + 2;
     return -1;
 }
+static void website_unlock(void) {
+#ifdef UPI_HAVE_THREADS
+    pthread_mutex_unlock(&upi_vm_lock);
+#endif
+}
 static void website_handle_connection(int fd, const char *handler_name,
                                       WebsiteHandler handler) {
     struct timeval timeout = { 5, 0 };
@@ -3251,19 +3296,53 @@ static void website_handle_connection(int fd, const char *handler_name,
         header_end = website_header_end(raw, len);
     }
     raw[len] = 0;
+    /* Read the body before taking the VM lock so a slow client does
+     * not stall other connections. Content-Length is parsed from the
+     * raw headers; the later record parse still validates them. */
+    long early_length = 0;
+    {
+        char *headers_text = strndup(raw, (size_t)header_end);
+        if (headers_text) {
+            char *cl = strcasestr(headers_text, "content-length:");
+            if (cl) early_length = strtol(cl + 15, NULL, 10);
+            free(headers_text);
+        }
+    }
+    if (early_length < 0) early_length = 0;
+    if (early_length > 0 && early_length <= MAX_HTTP_REQUEST_BODY) {
+        size_t wanted_early = (size_t)header_end + (size_t)early_length;
+        if (wanted_early > (size_t)MAX_HTTP_RAW) wanted_early = (size_t)MAX_HTTP_RAW;
+        if (wanted_early > len) {
+            char *grown = realloc(raw, wanted_early + 1);
+            if (!grown) die("out of memory");
+            raw = grown;
+        }
+        while (len < wanted_early) {
+            ssize_t n = recv(fd, raw + len, wanted_early - len, 0);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) break;
+            len += (size_t)n;
+        }
+        raw[len] = 0;
+    }
+#ifdef UPI_HAVE_THREADS
+    pthread_mutex_lock(&upi_vm_lock);
+#endif
     char method[16], target[MAX_URL + 1], version[16];
     if (sscanf(raw, "%15s %8192s %15s", method, target, version) != 3 ||
         (strcmp(version, "HTTP/1.1") && strcmp(version, "HTTP/1.0")) ||
         target[0] != '/') {
         website_send_simple(fd, 400, "bad request\n", 0);
         free(raw);
+        website_unlock();
         return;
     }
     for (const char *p = method; *p; p++) {
         if (!isupper((unsigned char)*p)) {
             website_send_simple(fd, 400, "bad request method\n", 0);
             free(raw);
-            return;
+            website_unlock();
+        return;
         }
     }
     int head_only = !strcmp(method, "HEAD");
@@ -3339,6 +3418,7 @@ static void website_handle_connection(int fd, const char *handler_name,
         free_value(headers);
         website_send_simple(fd, 400, "bad request header\n", head_only);
         free(raw);
+        website_unlock();
         return;
     }
     if (chunked) {
@@ -3346,6 +3426,7 @@ static void website_handle_connection(int fd, const char *handler_name,
         website_send_simple(fd, 501,
             "chunked request bodies are not supported yet\n", head_only);
         free(raw);
+        website_unlock();
         return;
     }
     if (content_length > MAX_HTTP_REQUEST_BODY) {
@@ -3367,6 +3448,7 @@ static void website_handle_connection(int fd, const char *handler_name,
         website_send_simple(fd, 413,
             "request body too large\n", head_only);
         free(raw);
+        website_unlock();
         return;
     }
     if (expect_continue)
@@ -3384,6 +3466,7 @@ static void website_handle_connection(int fd, const char *handler_name,
         website_send_simple(fd, 400, "request body cut off early\n",
                             head_only);
         free(raw);
+        website_unlock();
         return;
     }
     const char *body = raw + header_end;
@@ -3392,6 +3475,7 @@ static void website_handle_connection(int fd, const char *handler_name,
         website_send_simple(fd, 400, "request body must be text\n",
                             head_only);
         free(raw);
+        website_unlock();
         return;
     }
     (void)has_content_length;
@@ -3430,12 +3514,14 @@ static void website_handle_connection(int fd, const char *handler_name,
                  guard->message);
         free(guard);
         website_send_simple(fd, 500, body, head_only);
+        website_unlock();
         return;
     }
     Value response = handler(handler_name, request); /* consumes request */
     try_top = guard->next;
     free(guard);
     website_send_response(fd, response, head_only);
+    website_unlock();
 }
 static int website_port(Value port_value) {
     double port;
@@ -3457,6 +3543,20 @@ static int website_port(Value port_value) {
         die("website port needs a whole number from 0 to 65535");
     return (int)port;
 }
+#ifdef UPI_HAVE_THREADS
+static void *website_thread_main(void *arg) {
+    typedef struct {
+        int fd;
+        const char *handler_name;
+        WebsiteHandler handler;
+    } WebsiteJob;
+    WebsiteJob *job = arg;
+    website_handle_connection(job->fd, job->handler_name, job->handler);
+    close(job->fd);
+    free(job);
+    return NULL;
+}
+#endif
 static void serve_website(Value port_value, Value host_value,
                           const char *handler_name,
                           WebsiteHandler handler) {
@@ -3522,6 +3622,9 @@ static void serve_website(Value port_value, Value host_value,
     signal(SIGPIPE, SIG_IGN);
     printf("Upi website listening on http://%s:%d/\n", host, actual_port);
     fflush(stdout);
+#ifdef UPI_HAVE_THREADS
+    listen(listener, 128);
+#endif
     for (;;) {
         int fd = accept(listener, NULL, NULL);
         if (fd < 0) {
@@ -3531,8 +3634,33 @@ static void serve_website(Value port_value, Value host_value,
                      strerror(errno));
             die(buf);
         }
+#ifdef UPI_HAVE_THREADS
+        typedef struct {
+            int fd;
+            const char *handler_name;
+            WebsiteHandler handler;
+        } WebsiteJob;
+        WebsiteJob *job = malloc(sizeof(WebsiteJob));
+        if (!job) { close(fd); die("out of memory"); }
+        job->fd = fd;
+        job->handler_name = handler_name;
+        job->handler = handler;
+        pthread_t thread;
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+        if (pthread_create(&thread, &attr, website_thread_main, job) != 0) {
+            pthread_attr_destroy(&attr);
+            website_handle_connection(fd, handler_name, handler);
+            close(fd);
+            free(job);
+        } else {
+            pthread_attr_destroy(&attr);
+        }
+#else
         website_handle_connection(fd, handler_name, handler);
         close(fd);
+#endif
     }
 }
 
@@ -3553,6 +3681,174 @@ static void serve_website(Value port_value, Value host_value,
     die("serve website is native only (not available in the browser playground)");
 }
 #endif /* UPI_NO_NETWORK */
+
+#ifdef UPI_HAVE_THREADS
+typedef struct {
+    char *url;
+    Value result;
+    char error[1024];
+    int failed;
+} HttpGetJob;
+static void *http_get_job_main(void *arg) {
+    HttpGetJob *job = arg;
+    upi_http_worker = 1;
+    if (setjmp(upi_http_worker_jump) == 0) {
+        Value headers = make_null();
+        job->result = http_request("GET", job->url, NULL, 0, NULL, headers);
+        free_value(headers);
+    } else {
+        job->failed = 1;
+        snprintf(job->error, sizeof(job->error), "%s", upi_http_worker_error);
+        job->result = make_null();
+    }
+    upi_http_worker = 0;
+    return NULL;
+}
+typedef struct {
+    int id;
+    pthread_t thread;
+    HttpGetJob job;
+    int used;
+} HttpTask;
+static HttpTask *http_tasks = NULL;
+static int n_http_tasks = 0, cap_http_tasks = 0;
+static int next_http_task_id = 1;
+static pthread_mutex_t http_task_lock = PTHREAD_MUTEX_INITIALIZER;
+#endif
+
+static Value eval_async_builtin(const char *name, Value *args, int nargs) {
+    (void)nargs;
+    if (!strcmp(name, "httpgetall")) {
+        Value listv = args[0];
+        if (listv.kind != VK_LIST) die("http get all needs a list of URLs");
+        int n = listv.list->n;
+        char **urls = calloc((size_t)(n > 0 ? n : 1), sizeof(char *));
+        if (!urls) die("out of memory");
+        for (int i = 0; i < n; i++) {
+            if (listv.list->items[i].kind != VK_STR)
+                die("http get all needs a list of URLs as text");
+            urls[i] = strdup(listv.list->items[i].str);
+            if (!urls[i]) die("out of memory");
+        }
+        free_value(listv);
+        Value out = make_list();
+#ifdef UPI_HAVE_THREADS
+        HttpGetJob *jobs = calloc((size_t)(n > 0 ? n : 1), sizeof(HttpGetJob));
+        pthread_t *threads = calloc((size_t)(n > 0 ? n : 1), sizeof(pthread_t));
+        if (!jobs || !threads) die("out of memory");
+        for (int i = 0; i < n; i++) {
+            jobs[i].url = urls[i];
+            if (pthread_create(&threads[i], NULL, http_get_job_main, &jobs[i]) != 0)
+                die("cannot start concurrent http request");
+        }
+        for (int i = 0; i < n; i++) pthread_join(threads[i], NULL);
+        for (int i = 0; i < n; i++) {
+            if (jobs[i].failed) {
+                for (int k = 0; k < n; k++) {
+                    if (!jobs[k].failed) free_value(jobs[k].result);
+                    free(urls[k]);
+                }
+                free(jobs); free(threads); free(urls);
+                die(jobs[i].error);
+            }
+            list_push_owned(out.list, jobs[i].result);
+        }
+        free(jobs); free(threads);
+#else
+        for (int i = 0; i < n; i++) {
+            Value headers = make_null();
+            Value reply = http_request("GET", urls[i], NULL, 0, NULL, headers);
+            free_value(headers);
+            list_push_owned(out.list, reply);
+        }
+#endif
+        for (int i = 0; i < n; i++) free(urls[i]);
+        free(urls);
+        return out;
+    }
+    if (!strcmp(name, "starthttpget")) {
+        Value urlv = args[0];
+        const char *url = need_text(&urlv, "start http get needs a URL as text");
+#ifdef UPI_HAVE_THREADS
+        pthread_mutex_lock(&http_task_lock);
+        if (n_http_tasks == cap_http_tasks) {
+            int cap = cap_http_tasks ? cap_http_tasks * 2 : 8;
+            HttpTask *grown = realloc(http_tasks, sizeof(HttpTask) * (size_t)cap);
+            if (!grown) die("out of memory");
+            http_tasks = grown;
+            cap_http_tasks = cap;
+        }
+        HttpTask *task = &http_tasks[n_http_tasks++];
+        memset(task, 0, sizeof(*task));
+        task->id = next_http_task_id++;
+        task->used = 1;
+        task->job.url = strdup(url);
+        if (!task->job.url) die("out of memory");
+        if (pthread_create(&task->thread, NULL, http_get_job_main, &task->job) != 0)
+            die("cannot start http task");
+        int id = task->id;
+        pthread_mutex_unlock(&http_task_lock);
+        free_value(urlv);
+        Value rec = make_record();
+        Value kind = make_str("http");
+        Value idv = make_num(id);
+        record_set(rec.record, "kind", kind);
+        record_set(rec.record, "id", idv);
+        free_value(kind);
+        free_value(idv);
+        return rec;
+#else
+        Value headers = make_null();
+        Value reply = http_request("GET", url, NULL, 0, NULL, headers);
+        free_value(headers);
+        free_value(urlv);
+        return reply;
+#endif
+    }
+    /* finish task */
+    Value taskv = args[0];
+#ifdef UPI_HAVE_THREADS
+    if (taskv.kind != VK_RECORD) die("finish needs a task from start http get");
+    int at = record_find(taskv.record, "id");
+    if (at < 0 || taskv.record->items[at].kind != VK_NUM)
+        die("finish needs a task from start http get");
+    int id = (int)taskv.record->items[at].num;
+    free_value(taskv);
+    pthread_mutex_lock(&http_task_lock);
+    HttpTask *task = NULL;
+    for (int i = 0; i < n_http_tasks; i++)
+        if (http_tasks[i].used && http_tasks[i].id == id) task = &http_tasks[i];
+    if (!task) {
+        pthread_mutex_unlock(&http_task_lock);
+        die("that http task is already finished or unknown");
+    }
+    pthread_t thread = task->thread;
+    pthread_mutex_unlock(&http_task_lock);
+    pthread_join(thread, NULL);
+    pthread_mutex_lock(&http_task_lock);
+    task = NULL;
+    for (int i = 0; i < n_http_tasks; i++)
+        if (http_tasks[i].used && http_tasks[i].id == id) task = &http_tasks[i];
+    if (!task) {
+        pthread_mutex_unlock(&http_task_lock);
+        die("that http task is already finished or unknown");
+    }
+    task->used = 0;
+    Value result = task->job.result;
+    int failed = task->job.failed;
+    char error[1024];
+    snprintf(error, sizeof(error), "%s", task->job.error);
+    free(task->job.url);
+    pthread_mutex_unlock(&http_task_lock);
+    if (failed) {
+        free_value(result);
+        die(error);
+    }
+    return result;
+#else
+    return taskv;
+#endif
+}
 
 /* Builtin logic on already-evaluated arguments. Consumes (frees) every
  * argument. aux carries the seconds factor for "between". The tree
@@ -4024,6 +4320,10 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
         free_value(pathv);
         return make_num(exists);
     }
+    if (!strcmp(name, "httpgetall") || !strcmp(name, "starthttpget") ||
+        !strcmp(name, "finish")) {
+        return eval_async_builtin(name, args, nargs);
+    }
     dief("unknown builtin", name);
     return make_num(0);
 }
@@ -4177,7 +4477,7 @@ typedef enum {
     S_LET, S_ASK, S_SHOW, S_ADD, S_REMOVE, S_SET, S_SET_FIELD,
     S_REMOVE_FIELD, S_WRITE, S_GIVE, S_EXIT, S_GLOBAL,
     S_FUNC, S_WHEN, S_REPEAT, S_WHILE, S_FOR, S_EXPR, S_SERVE,
-    S_BREAK, S_CONTINUE, S_TRY
+    S_BREAK, S_CONTINUE, S_TRY, S_WAIT
 } StmtKind;
 
 struct Stmt {
@@ -4516,6 +4816,12 @@ static Stmt *parse_statement(int *pos, int end) {
         copy_name(s->name, p, "global needs a name");
         parse_optional_as_type(p, s->type_ann);
         expect_word(p, "be");
+        s->expr = parse_expr(p);
+        expect_end(p);
+        *pos = i + 1;
+    } else if (!strcmp(kw, "wait")) {
+        s = new_stmt(S_WAIT, lines[i].lineno);
+        next_tok(p);
         s->expr = parse_expr(p);
         expect_end(p);
         *pos = i + 1;
@@ -5060,6 +5366,18 @@ static void exec_stmt(Stmt *s) {
         free_value(v);
         break;
     }
+    case S_WAIT: {
+        Value v = eval_expr(s->expr);
+        if (v.kind != VK_NUM) die("wait needs a number of seconds");
+        if (v.num < 0) die("wait needs a number of seconds that is 0 or more");
+        double seconds = v.num;
+        free_value(v);
+        struct timespec ts;
+        ts.tv_sec = (time_t)seconds;
+        ts.tv_nsec = (long)((seconds - (double)ts.tv_sec) * 1e9);
+        while (nanosleep(&ts, &ts) != 0 && errno == EINTR) {}
+        break;
+    }
     case S_EXIT: {
         int code = 0;
         if (s->expr) {
@@ -5224,7 +5542,7 @@ typedef enum {
     OP_SHOW, OP_SHOW_END,
     OP_ADD_TO, OP_REMOVE, OP_SET_ITEM, OP_SET_FIELD, OP_REMOVE_FIELD,
     OP_WRITE, OP_DEF_FUNC, OP_CHECK_FUNC, OP_CALL, OP_RETURN, OP_HALT, OP_POP,
-    OP_DIE_GIVE, OP_EXIT, OP_STORE_GLOBAL, OP_JUMP, OP_JUMP_IF_FALSE, OP_SERVE,
+    OP_DIE_GIVE, OP_EXIT, OP_WAIT, OP_STORE_GLOBAL, OP_JUMP, OP_JUMP_IF_FALSE, OP_SERVE,
     OP_REPEAT_SETUP, OP_REPEAT_NEXT, OP_FOR_SETUP, OP_FOR_NEXT,
     OP_BUILD_LIST, OP_BUILD_RECORD, OP_BUILTIN,
     OP_NEG, OP_NOT, OP_PLUS,
@@ -5503,7 +5821,8 @@ static const char *const builtin_names[] = {
     "now", "today", "date", "datetext", "moment", "momenttimestamp",
     "timetext", "year", "month", "day", "hour", "minute", "second",
     "weekday", "monthname", "timestamp", "between",
-    "httpget", "httppost", "httppostjson", "arguments",
+    "httpget", "httppost", "httppostjson", "httpgetall",
+    "starthttpget", "finish", "arguments",
     "numberof", "textof", "substring", NULL
 };
 static int builtin_id(const char *name) {
@@ -5664,6 +5983,10 @@ static void compile_stmt(Compiler *c, Stmt *s) {
     case S_GLOBAL:
         compile_expr(c, s->expr);
         emit(c, OP_STORE_GLOBAL, slot_for(s->name), 0);
+        break;
+    case S_WAIT:
+        compile_expr(c, s->expr);
+        emit(c, OP_WAIT, 0, 0);
         break;
     case S_EXIT:
         if (s->expr) {
@@ -6121,6 +6444,18 @@ static Value vm_run(Chunk *chunk) {
             Value v = vm_pop();
             slots[in->arg].is_global = 1;
             store_slot(in->arg, v);
+            break;
+        }
+        case OP_WAIT: {
+            Value v = vm_pop();
+            if (v.kind != VK_NUM) die("wait needs a number of seconds");
+            if (v.num < 0) die("wait needs a number of seconds that is 0 or more");
+            double seconds = v.num;
+            free_value(v);
+            struct timespec ts;
+            ts.tv_sec = (time_t)seconds;
+            ts.tv_nsec = (long)((seconds - (double)ts.tv_sec) * 1e9);
+            while (nanosleep(&ts, &ts) != 0 && errno == EINTR) {}
             break;
         }
         case OP_EXIT: {
@@ -7304,8 +7639,12 @@ static void infer_builtin(Expr *e, char *out) {
         return;
     }
     if (!strcmp(n, "httpget") || !strcmp(n, "httppost") || !strcmp(n, "httppostjson") ||
-        !strcmp(n, "extract")) {
+        !strcmp(n, "extract") || !strcmp(n, "finish") || !strcmp(n, "starthttpget")) {
         strcpy(out, "record");
+        return;
+    }
+    if (!strcmp(n, "httpgetall")) {
+        strcpy(out, "list");
         return;
     }
     if (!strcmp(n, "first") || !strcmp(n, "last") || !strcmp(n, "item") ||
@@ -7501,6 +7840,7 @@ static void typecheck_stmt(Stmt *s) {
     case S_REMOVE_FIELD:
     case S_WRITE:
     case S_EXIT:
+    case S_WAIT:
     case S_SERVE:
         if (s->expr) infer_expr(s->expr, got);
         if (s->expr2) infer_expr(s->expr2, got);
@@ -7598,6 +7938,7 @@ int upi_check_source(const char *source) {
 }
 
 #ifndef UPI_NO_MAIN
+#include "upi_emit.inc"
 /* ---- upi check / upi fmt ----
  * check: load (with use "..."), parse, and compile, but never run a
  * statement, so checking cannot write files, call http, serve a
@@ -7833,6 +8174,7 @@ int main(int argc, char **argv) {
                "       upi remove <name>\n"
                "       upi check <file.upi>... (parse+compile+types, never runs)\n"
                "       upi fmt [--write|--check] <file.upi>...\n"
+               "       upi build <file.upi> [-o <output>]\n"
                "  default: compile the AST to bytecode and run the VM\n"
                "  --tree:  run the old tree-walking executor\n"
                "  arguments after the file are the program's "
@@ -7857,6 +8199,8 @@ int main(int argc, char **argv) {
     }
     int check_fmt_result = check_fmt_command(argc, argv);
     if (check_fmt_result >= 0) return check_fmt_result;
+    int build_result = build_command(argc, argv);
+    if (build_result >= 0) return build_result;
     int package_result = package_command(argc, argv);
     if (package_result >= 0) return package_result;
     int tree_mode = 0;

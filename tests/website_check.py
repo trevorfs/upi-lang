@@ -71,8 +71,8 @@ def main():
         status, _, body = request(port, "POST", "/echo", body="x" * 100000)
         assert status == 200 and body == "x" * 100000, status
 
-        status, _, _ = request(port, "POST", "/echo", body="x" * 262145)
-        assert status == 413, status
+        status, _, body = request(port, "POST", "/echo", body="x" * 600000)
+        assert status == 200 and body == "x" * 600000, status
     finally:
         proc.terminate()
         try:

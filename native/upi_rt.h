@@ -1,0 +1,129 @@
+/* Runtime for programs produced by `upi build`. */
+#ifndef UPI_RT_H
+#define UPI_RT_H
+
+#include <stddef.h>
+
+typedef struct UVal UVal;
+typedef struct UList UList;
+typedef struct URec URec;
+
+enum { UV_NUM = 0, UV_STR, UV_LIST, UV_REC, UV_NULL, UV_TIME };
+
+struct UVal {
+    int kind;
+    double num;
+    void *ptr;
+};
+
+UVal uv_num(double n);
+UVal uv_str(const char *s);
+UVal uv_str_len(const char *s, size_t n);
+UVal uv_null(void);
+UVal uv_time(double seconds);
+UVal uv_list(void);
+UVal uv_rec(void);
+UVal uv_clone(UVal v);
+void uv_retain(UVal v);
+void uv_release(UVal v);
+
+int uv_truthy(UVal v);
+int uv_equal(UVal a, UVal b);
+UVal uv_add(UVal a, UVal b);
+UVal uv_sub(UVal a, UVal b);
+UVal uv_mul(UVal a, UVal b);
+UVal uv_div(UVal a, UVal b);
+UVal uv_mod(UVal a, UVal b);
+UVal uv_neg(UVal a);
+UVal uv_cmp(const char *op, UVal a, UVal b);
+UVal uv_not(UVal a);
+
+void uv_show_begin(void);
+void uv_show_value(UVal v, int space);
+void uv_show_end(void);
+
+UVal uv_get(const char *name);
+void uv_set(const char *name, UVal v);
+void uv_push_scope(void);
+void uv_pop_scope(void);
+void uv_bind(const char *name, UVal v);
+UVal uv_local_get(UVal *slot);
+void uv_local_set(UVal *slot, UVal v);
+
+void uv_unique(UVal *v);
+void uv_list_push(UVal *list, UVal item);
+UVal uv_length(UVal v);
+UVal uv_for_snapshot(UVal v);
+UVal uv_item(UVal idx, UVal seq);
+UVal uv_first(UVal v);
+UVal uv_last(UVal v);
+UVal uv_field(UVal key, UVal rec);
+UVal uv_fields(UVal rec);
+void uv_set_item(UVal *list, UVal idx, UVal v);
+void uv_set_field(UVal *rec, UVal key, UVal v);
+void uv_remove_item(UVal *list, int flag, UVal idx);
+void uv_remove_field(UVal *rec, UVal key);
+
+UVal uv_upper(UVal v);
+UVal uv_lower(UVal v);
+UVal uv_trim(UVal v);
+UVal uv_split(UVal text, UVal sep);
+UVal uv_join(UVal list, UVal sep);
+UVal uv_replace(UVal oldv, UVal newv, UVal text);
+UVal uv_contains(UVal a, UVal b);
+UVal uv_starts(UVal a, UVal b);
+UVal uv_ends(UVal a, UVal b);
+UVal uv_substring(UVal text, UVal from, UVal to);
+UVal uv_number_of(UVal v);
+UVal uv_text_of(UVal v);
+UVal uv_json_of(UVal v);
+UVal uv_parse_json(UVal v);
+UVal uv_matches(UVal text, UVal pat);
+UVal uv_find(UVal pat, UVal text);
+UVal uv_findall(UVal pat, UVal text);
+UVal uv_extract(UVal pat, UVal text);
+UVal uv_replace_matching(UVal pat, UVal repl, UVal text);
+
+UVal uv_read_file(UVal path);
+UVal uv_read_lines(UVal path);
+UVal uv_file_exists(UVal path);
+void uv_write_file(UVal text, UVal path, int append);
+
+UVal uv_now(void);
+UVal uv_today(void);
+UVal uv_date(UVal text);
+UVal uv_moment(UVal text);
+UVal uv_date_text(UVal v);
+UVal uv_time_text(UVal v);
+UVal uv_time_part(const char *part, UVal v);
+UVal uv_month_name(UVal v);
+UVal uv_timestamp(UVal v);
+UVal uv_moment_at(UVal n);
+UVal uv_between(const char *unit, UVal a, UVal b);
+
+UVal uv_http_get(UVal url, UVal headers);
+UVal uv_http_post(UVal url, UVal body, UVal headers);
+UVal uv_http_post_json(UVal url, UVal body, UVal headers);
+UVal uv_http_get_all(UVal urls);
+UVal uv_start_http_get(UVal url);
+UVal uv_finish(UVal task);
+void uv_wait(UVal seconds);
+UVal uv_arguments(void);
+
+void uv_try_push(void);
+int uv_try_caught(void);
+UVal uv_try_message(void);
+void uv_try_pop(void);
+void *uv_try_buf(void);
+void uv_die(const char *msg);
+void uv_exit(int code);
+
+void uv_rt_init(int argc, char **argv);
+void uv_rt_shutdown(void);
+void uv_serve(UVal port, UVal host, UVal (*handler)(UVal request));
+
+double uv_as_num(UVal v);
+UVal uv_from_num(double n);
+double uv_checked(double result, double a, double b);
+
+#endif

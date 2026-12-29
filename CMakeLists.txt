@@ -16,6 +16,8 @@ target_include_directories(upi PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
 target_link_libraries(upi PUBLIC m)
+find_package(Threads REQUIRED)
+target_link_libraries(upi PUBLIC Threads::Threads)
 
 if(UPI_TLS)
   find_package(OpenSSL)
@@ -30,7 +32,7 @@ endif()
 if(UPI_BUILD_CLI)
   add_executable(upi-cli native/upi.c)
   set_target_properties(upi-cli PROPERTIES OUTPUT_NAME upi)
-  target_link_libraries(upi-cli PRIVATE m)
+  target_link_libraries(upi-cli PRIVATE m Threads::Threads)
   if(UPI_TLS AND OpenSSL_FOUND)
     target_compile_definitions(upi-cli PRIVATE UPI_WITH_TLS)
     target_link_libraries(upi-cli PRIVATE OpenSSL::SSL OpenSSL::Crypto)

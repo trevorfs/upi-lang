@@ -24,27 +24,26 @@ for src in tests/*.upi; do
     rm -f "$out" "$err"
   done
 done
-# Generated bounds tests: many variables and a long string must work
-# within limits, and exceeding a limit must be a clear error.
+# Generated scaling tests: programs, lists, strings, records, and
+# functions grow past the old fixed ceilings.
 tmp=$(mktemp -d)
 awk 'BEGIN{for(i=1;i<=300;i++) printf "let v%d be %d\n", i, i; print "show v300"}' > "$tmp/many-vars.upi"
 if [ "$("$BIN" "$tmp/many-vars.upi")" = "300" ]; then echo "PASS many-vars-300"; pass=$((pass+1)); else echo "FAIL many-vars-300"; fail=$((fail+1)); fi
-awk 'BEGIN{for(i=1;i<=5000;i++) printf "let v%d be %d\n", i, i}' > "$tmp/too-many-vars.upi"
-if "$BIN" "$tmp/too-many-vars.upi" 2>"$tmp/err"; then echo "FAIL too-many-vars (no error)"; fail=$((fail+1));
-elif grep -q "too many variables" "$tmp/err"; then echo "PASS too-many-vars"; pass=$((pass+1));
-else echo "FAIL too-many-vars (wrong error)"; cat "$tmp/err"; fail=$((fail+1)); fi
+awk 'BEGIN{for(i=1;i<=5000;i++) printf "let v%d be %d\n", i, i; print "show v5000"}' > "$tmp/many-vars-5000.upi"
+if [ "$("$BIN" "$tmp/many-vars-5000.upi")" = "5000" ] && [ "$("$BIN" --tree "$tmp/many-vars-5000.upi")" = "5000" ]; then echo "PASS many-vars-5000"; pass=$((pass+1)); else echo "FAIL many-vars-5000"; fail=$((fail+1)); fi
 awk 'BEGIN{s=""; for(i=0;i<300;i++) s=s "x"; printf "show \"%s\"\n", s}' > "$tmp/long-string.upi"
 if [ "$("$BIN" "$tmp/long-string.upi" | wc -c)" -eq 301 ]; then echo "PASS long-string-300"; pass=$((pass+1)); else echo "FAIL long-string-300"; fail=$((fail+1)); fi
 awk 'BEGIN{s=""; for(i=0;i<2000;i++) s=s "x"; printf "show \"%s\"\n", s}' > "$tmp/long-literal.upi"
 if [ "$("$BIN" "$tmp/long-literal.upi" | wc -c)" -eq 2001 ]; then echo "PASS long-literal-2000"; pass=$((pass+1)); else echo "FAIL long-literal-2000"; fail=$((fail+1)); fi
-# A whole page built by concatenation: 2000 x 100 = 200000 characters,
-# under the 262144 string cap, in VM and --tree mode.
-awk 'BEGIN{s=""; for(i=0;i<100;i++) s=s "x"; printf "let page be \"\"\nrepeat 2000 times:\n    let page be page + \"%s\"\nshow length of page\n", s}' > "$tmp/big-string.upi"
-if [ "$("$BIN" "$tmp/big-string.upi")" = "200000" ] && [ "$("$BIN" --tree "$tmp/big-string.upi")" = "200000" ]; then echo "PASS big-string-200000"; pass=$((pass+1)); else echo "FAIL big-string-200000"; fail=$((fail+1)); fi
-awk 'BEGIN{s=""; for(i=0;i<100;i++) s=s "x"; printf "let page be \"\"\nrepeat 3000 times:\n    let page be page + \"%s\"\nshow length of page\n", s}' > "$tmp/too-long-string.upi"
-if "$BIN" "$tmp/too-long-string.upi" 2>"$tmp/err"; then echo "FAIL too-long-string (no error)"; fail=$((fail+1));
-elif grep -q "string too long" "$tmp/err"; then echo "PASS too-long-string"; pass=$((pass+1));
-else echo "FAIL too-long-string (wrong error)"; cat "$tmp/err"; fail=$((fail+1)); fi
+# Concatenation past the old 262144 string cap, in VM and --tree mode.
+awk 'BEGIN{s=""; for(i=0;i<100;i++) s=s "x"; printf "let page be \"\"\nrepeat 6000 times:\n    let page be page + \"%s\"\nshow length of page\n", s}' > "$tmp/big-string.upi"
+if [ "$("$BIN" "$tmp/big-string.upi")" = "600000" ] && [ "$("$BIN" --tree "$tmp/big-string.upi")" = "600000" ]; then echo "PASS big-string-600000"; pass=$((pass+1)); else echo "FAIL big-string-600000"; fail=$((fail+1)); fi
+printf 'let xs be empty list\nlet i be 0\nwhile i < 20000:\n    add i to xs\n    let i be i + 1\nshow length of xs then item 20000 of xs\n' > "$tmp/big-list.upi"
+if [ "$("$BIN" "$tmp/big-list.upi")" = "20000 19999" ] && [ "$("$BIN" --tree "$tmp/big-list.upi")" = "20000 19999" ]; then echo "PASS big-list-20000"; pass=$((pass+1)); else echo "FAIL big-list-20000"; fail=$((fail+1)); fi
+printf 'let r be empty record\nlet i be 0\nwhile i < 2000:\n    set field (text of i) of r to i\n    let i be i + 1\nshow length of r then field "1999" of r\n' > "$tmp/big-record.upi"
+if [ "$("$BIN" "$tmp/big-record.upi")" = "2000 1999" ]; then echo "PASS big-record-2000"; pass=$((pass+1)); else echo "FAIL big-record-2000"; fail=$((fail+1)); fi
+awk 'BEGIN{for(i=0;i<320;i++) printf "to f%d:\n    give %d\n", i, i; print "show f319"}' > "$tmp/many-funcs.upi"
+if [ "$("$BIN" "$tmp/many-funcs.upi")" = "319" ]; then echo "PASS many-funcs-320"; pass=$((pass+1)); else echo "FAIL many-funcs-320"; fail=$((fail+1)); fi
 # HTTP tests against a local server on 127.0.0.1 (tests/http_server.py):
 # GET, POST text, POST JSON, custom headers, redirect, chunked body, and
 # a 404 as a normal result. No external network is touched. The same
@@ -115,13 +114,11 @@ EOF
         else
             echo "FAIL http-big-body-ok"; cat "$tmp/err"; fail=$((fail+1))
         fi
-        printf 'let reply be http get "http://127.0.0.1:%s/big"\nshow field "body" of reply\n' "$port" > "$tmp/http-big.upi"
-        if "$BIN" "$tmp/http-big.upi" >"$tmp/out" 2>"$tmp/err"; then
-            echo "FAIL http-big-body-error (no error)"; fail=$((fail+1))
-        elif grep -q "http response body too long" "$tmp/err"; then
-            echo "PASS http-big-body-error"; pass=$((pass+1))
+        printf 'let reply be http get "http://127.0.0.1:%s/big"\nshow length of field "body" of reply\n' "$port" > "$tmp/http-big.upi"
+        if [ "$("$BIN" "$tmp/http-big.upi" 2>"$tmp/err")" = "300000" ]; then
+            echo "PASS http-big-body-300000"; pass=$((pass+1))
         else
-            echo "FAIL http-big-body-error (wrong error)"; cat "$tmp/err"; fail=$((fail+1))
+            echo "FAIL http-big-body-300000"; cat "$tmp/err"; fail=$((fail+1))
         fi
     fi
     kill "$http_pid" 2>/dev/null
@@ -140,8 +137,8 @@ else
 fi
 # Website server tests: examples/website.upi serves on an ephemeral
 # 127.0.0.1 port (argument 0); tests/website_check.py checks GET /,
-# /about, /api JSON, POST /echo, 404, HEAD, and a 413 for a body over
-# 262144 characters, in VM and --tree mode. No external network.
+# /about, /api JSON, POST /echo, 404, HEAD, and a 600000-character
+# body, in VM and --tree mode. No external network.
 if command -v python3 >/dev/null 2>&1; then
     if python3 tests/website_check.py "$BIN" examples/website.upi >"$tmp/out" 2>"$tmp/err"; then
         echo "PASS website-local"; pass=$((pass+1))
@@ -633,6 +630,114 @@ if command -v node >/dev/null 2>&1; then
     fi
 else
     echo "SKIP lsp-protocol (node not found)"
+fi
+# Concurrent website requests, async HTTP, and upi build.
+if command -v python3 >/dev/null 2>&1; then
+    python3 - "$BIN" <<'PY' >"$tmp/conc.out" 2>"$tmp/conc.err"
+import subprocess, sys, threading, urllib.request, re
+binary = sys.argv[1]
+proc = subprocess.Popen([binary, "examples/website.upi", "0"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+line = proc.stdout.readline()
+port = int(re.search(r":(\d+)/", line).group(1))
+ok = []
+def hit(path):
+    with urllib.request.urlopen("http://127.0.0.1:%d%s" % (port, path), timeout=5) as r:
+        ok.append(r.status == 200)
+threads = [threading.Thread(target=hit, args=(p,)) for p in ["/", "/about", "/api"] * 6]
+for t in threads: t.start()
+for t in threads: t.join()
+proc.terminate(); proc.wait(timeout=5)
+assert len(ok) == 18 and all(ok)
+print("concurrent website ok")
+PY
+    if grep -q "concurrent website ok" "$tmp/conc.out"; then echo "PASS website-concurrent"; pass=$((pass+1));
+    else echo "FAIL website-concurrent"; cat "$tmp/conc.out" "$tmp/conc.err"; fail=$((fail+1)); fi
+    python3 tests/http_server.py >"$tmp/async-port" 2>"$tmp/async-err" &
+    async_pid=$!
+    aport=""; _t=0
+    while [ "$_t" -lt 50 ]; do
+        if [ -s "$tmp/async-port" ]; then aport=$(cat "$tmp/async-port"); break; fi
+        _t=$((_t+1)); sleep 0.1
+    done
+    if [ -n "$aport" ]; then
+        cat > "$tmp/async.upi" <<EOF
+wait 0.01
+let urls be list of "http://127.0.0.1:$aport/hello" and "http://127.0.0.1:$aport/json"
+let replies be http get all urls
+show length of replies then field "body" of item 1 of replies
+let job be start http get "http://127.0.0.1:$aport/hello"
+show field "body" of finish job
+EOF
+        if [ "$("$BIN" "$tmp/async.upi")" = "2 hello from http
+hello from http" ] && [ "$("$BIN" --tree "$tmp/async.upi")" = "2 hello from http
+hello from http" ]; then
+            echo "PASS async-http"; pass=$((pass+1))
+        else
+            echo "FAIL async-http"; "$BIN" "$tmp/async.upi"; fail=$((fail+1))
+        fi
+    else
+        echo "FAIL async-http (server did not start)"; fail=$((fail+1))
+    fi
+    kill "$async_pid" 2>/dev/null; wait "$async_pid" 2>/dev/null
+fi
+if command -v cc >/dev/null 2>&1; then
+    if "$BIN" build examples/hello.upi -o "$tmp/hello-built" >"$tmp/out" 2>"$tmp/err" && \
+       "$tmp/hello-built" >"$tmp/built.out" && "$BIN" examples/hello.upi >"$tmp/native.out" && \
+       cmp -s "$tmp/built.out" "$tmp/native.out"; then
+        echo "PASS upi-build-hello"; pass=$((pass+1))
+    else
+        echo "FAIL upi-build-hello"; cat "$tmp/err" "$tmp/built.out"; fail=$((fail+1))
+    fi
+    if "$BIN" build examples/fib.upi -o "$tmp/fib-built" >"$tmp/out" 2>"$tmp/err" && \
+       "$tmp/fib-built" >"$tmp/built.out" && "$BIN" examples/fib.upi >"$tmp/native.out" && \
+       cmp -s "$tmp/built.out" "$tmp/native.out"; then
+        echo "PASS upi-build-fib"; pass=$((pass+1))
+    else
+        echo "FAIL upi-build-fib"; cat "$tmp/err"; fail=$((fail+1))
+    fi
+    if "$BIN" build examples/typed.upi -o "$tmp/typed-built" >"$tmp/out" 2>"$tmp/err" && \
+       "$tmp/typed-built" >"$tmp/built.out" && "$BIN" examples/typed.upi >"$tmp/native.out" && \
+       cmp -s "$tmp/built.out" "$tmp/native.out"; then
+        echo "PASS upi-build-typed"; pass=$((pass+1))
+    else
+        echo "FAIL upi-build-typed"; cat "$tmp/err"; fail=$((fail+1))
+    fi
+    cat > "$tmp/loop1m.upi" <<'EOF'
+let n as number be 0
+let acc as number be 0
+while n < 1000000:
+    let acc be acc + n
+    let n be n + 1
+show acc
+EOF
+    if "$BIN" build "$tmp/loop1m.upi" -o "$tmp/loop1m" >"$tmp/out" 2>"$tmp/err" && \
+       [ "$("$tmp/loop1m")" = "499999500000" ]; then
+        echo "PASS upi-build-loop-1m"; pass=$((pass+1))
+    else
+        echo "FAIL upi-build-loop-1m"; cat "$tmp/err"; fail=$((fail+1))
+    fi
+    cat > "$tmp/fib28.upi" <<'EOF'
+to fib n as number giving number:
+    when n < 2:
+        give n
+    give fib(n - 1) + fib(n - 2)
+show fib 28
+EOF
+    if "$BIN" build "$tmp/fib28.upi" -o "$tmp/fib28" >"$tmp/out" 2>"$tmp/err" && \
+       [ "$("$tmp/fib28")" = "317811" ] && [ "$("$BIN" "$tmp/fib28.upi")" = "317811" ]; then
+        echo "PASS upi-build-fib28"; pass=$((pass+1))
+    else
+        echo "FAIL upi-build-fib28"; cat "$tmp/err"; fail=$((fail+1))
+    fi
+    if gcc -O1 -fsanitize=address,undefined -o "$tmp/hello-asan" \
+         $(UPI_KEEP_C=1 "$BIN" build examples/hello.upi -o "$tmp/hello-keep" 2>"$tmp/keep.err" >/dev/null; awk '/kept/{print $2}' "$tmp/keep.err") \
+         native/upi_rt.c -Inative -lm -pthread 2>"$tmp/asan-build.err" && \
+       ASAN_OPTIONS=detect_leaks=1 "$tmp/hello-asan" >"$tmp/asan.out" 2>"$tmp/asan.err" && \
+       grep -q "Hello lopan" "$tmp/asan.out"; then
+        echo "PASS upi-build-asan"; pass=$((pass+1))
+    else
+        echo "FAIL upi-build-asan"; cat "$tmp/asan-build.err" "$tmp/asan.err"; fail=$((fail+1))
+    fi
 fi
 rm -rf "$tmp"
 rm -f tests/file-test.txt
