@@ -13,7 +13,9 @@
   .brand img { width: 48px; height: 48px; border-radius: 11px; }
   .badge { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 8px;
            border: 1px solid currentColor; border-radius: 999px; vertical-align: middle; }
-  .sub { opacity: .75; margin: 0 0 16px; }
+  .sub { opacity: .75; margin: 0 0 8px; }
+  .links { margin: 0 0 16px; font-size: 14px; }
+  .links a, .sub a, .hint a { color: inherit; }
   .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
   button, select { font: inherit; padding: 7px 14px; border-radius: 8px; cursor: pointer; }
   #run { font-weight: 700; }
@@ -34,11 +36,14 @@
 <p class="sub">Upi is a simple programming language that reads like English sentences.
 Write code, press <b>Run</b>, see the output. No install needed.
 New here? Choose <b>start: hello</b>, then the other start examples, or follow
-<a href="../docs/GETTING-STARTED.md">Getting started</a>.
+<a href="https://github.com/trevorfs/upi-lang/blob/main/docs/GETTING-STARTED.md" target="_blank" rel="noopener">Getting started</a>.
 This page runs the native Upi interpreter compiled to WebAssembly when
 <code>upi.wasm</code> is served next to it, and falls back to a JavaScript
 version in a single-file preview. Files are virtual either way.
 <span id="engine" class="hint"></span></p>
+<p class="links"><a href="https://github.com/trevorfs/upi-lang" target="_blank" rel="noopener">GitHub</a>
+ · <a href="https://github.com/trevorfs/upi-lang/blob/main/docs/GETTING-STARTED.md" target="_blank" rel="noopener">Getting started</a>
+ · <a href="https://github.com/trevorfs/upi-lang/blob/main/README.md" target="_blank" rel="noopener">README</a></p>
 
 <div class="toolbar">
   <label for="example" style="margin:0">Example</label>
@@ -71,7 +76,8 @@ version in a single-file preview. Files are virtual either way.
 <div id="output" role="status" aria-live="polite">Press Run.</div>
 
 <p class="hint">Try it: <code>let name be "lopan"</code> then <code>show "Hello" then name</code>.
-Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
+Blocks are indented with 4 spaces. Full syntax is in the
+<a href="https://github.com/trevorfs/upi-lang/blob/main/README.md" target="_blank" rel="noopener">project README</a>.</p>
 
 <!-- BEGIN INLINED UPI INTERPRETER (generated from upi.js by build.js; do not edit) -->
 <script>

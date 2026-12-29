@@ -15,6 +15,9 @@ All notable changes to Upi are recorded here.
   website, and a package consumer, with `tests/showcase.sh`.
 - Getting-started docs in `docs/GETTING-STARTED.md`, linked from
   the README, plus playground start examples.
+- Playground "Getting started" and related links now point at GitHub,
+  so they work on the GitHub Pages site
+  (`https://trevorfs.github.io/upi-lang/`).
 
 ## v0.9 — 2026-12-29
 

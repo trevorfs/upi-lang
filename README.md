@@ -5,22 +5,45 @@
 [![Written in Upi (self-hosted)](https://img.shields.io/badge/written%20in-Upi%20(self--hosted)-a3e635)](selfhost/compiler.upi)
 [![Version 1.0](https://img.shields.io/badge/version-1.0-brightgreen)](CHANGELOG.md)
 [![License MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-[![Try the playground](https://img.shields.io/badge/try-playground-black)](playground/index.html)
+[![Try the playground](https://img.shields.io/badge/try-playground-black)](https://trevorfs.github.io/upi-lang/)
 [![VS Code extension](https://img.shields.io/badge/editor-VS%20Code%20extension-007acc)](tools/vscode-upi/)
+
+**Upi 1.0** is a programming language that reads like plain English
+sentences and compiles to a fast, single native binary. It is
+batteries-included for automation, CLI tools, lightweight concurrent
+servers, and small AI agent companions such as watchers, tool
+servers, and guardrails.
+
+**Try it in the browser:** [live playground](https://trevorfs.github.io/upi-lang/)
+— no install needed. New here? Start with
+[Getting started](docs/GETTING-STARTED.md) or the
+[showcase apps](examples/showcase/).
+
+```
+let name be "lopan"
+show "Hello" then name
+
+to add a and b:
+    give a + b
+
+show add(2, 3)
+```
+
+Heavy loops on the bytecode VM run **2.10x–2.51x** faster than the
+previous tree-walking executor (`loop-sum` 5,000,000 iterations:
+0.705s vs 1.481s; `loop-arith` 2,000,000 iterations: 0.470s vs
+1.181s). Absolute times vary by machine; see
+[benchmarks/](benchmarks/README.md).
 
 The Upi compiler is written in Upi itself
 ([`selfhost/compiler.upi`](selfhost/compiler.upi)); the interpreter
 that runs it is C. GitHub's language bar still says C because Upi is
 not in GitHub Linguist yet - the badge above is the honest label.
-Start with [Getting started](docs/GETTING-STARTED.md), the
-[playground](playground/index.html), or the
-[showcase apps](examples/showcase/).
 
-**Version 1.0.** Upi is a simple programming language by lopan that
-reads like English sentences. Core syntax is frozen: a program that
-runs on 1.0 keeps running on later 1.x releases. See
-[docs/SPEC.md](docs/SPEC.md) for the compatibility contract,
-[CONTRIBUTING.md](CONTRIBUTING.md), and [CHANGELOG.md](CHANGELOG.md).
+Core syntax is frozen: a program that runs on 1.0 keeps running on
+later 1.x releases. See [docs/SPEC.md](docs/SPEC.md) for the
+compatibility contract, [CONTRIBUTING.md](CONTRIBUTING.md), and
+[CHANGELOG.md](CHANGELOG.md).
 
 ## Build and run
 

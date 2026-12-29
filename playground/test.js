@@ -249,6 +249,18 @@ check('index.html inlines the interpreter (single-file playground)', () => {
   eq(sandbox.Upi.run(balance, { input: ['Tight'] }).output,
      'balance 260\nhealthy\n', 'inlined balance output mismatch');
 });
+check('GitHub Pages links stay on github.com (docs are not deployed)', () => {
+  const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+  if (html.includes('href="../'))
+    throw new Error('index.html still has a ../ relative link that 404s on GitHub Pages');
+  const started = 'href="https://github.com/trevorfs/upi-lang/blob/main/docs/GETTING-STARTED.md"';
+  if (!html.includes(started))
+    throw new Error('Getting started must link to the GitHub docs URL');
+  if (!html.includes('href="https://github.com/trevorfs/upi-lang"'))
+    throw new Error('playground header must link to the GitHub repo');
+  if (!/target="_blank" rel="noopener"/.test(html))
+    throw new Error('external playground links must use target=_blank rel=noopener');
+});
 check('chosen logo is inlined (single-file playground)', () => {
   const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
   if (!html.includes('<link rel="icon" href="data:image/svg+xml,'))
