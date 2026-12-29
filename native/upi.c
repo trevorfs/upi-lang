@@ -55,6 +55,7 @@
 #define _GNU_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <string.h>
 #include <strings.h>
 #include <ctype.h>
@@ -88,34 +89,24 @@
 #include <openssl/x509v3.h>
 #endif
 
-/* ---- limits (exceeding any of these is a clear error, never overflow) ---- */
-#define MAX_LINES   8192
-#define MAX_LINE    2048
-#define MAX_VARS    4096
-#define MAX_FUNCS   256
+/* ---- limits ----
+ * Program size, variables, functions, lists, records, and runtime
+ * strings grow with the workload. Exceeding remaining safety caps
+ * (names, HTTP headers, JSON depth, call depth) is a clear error.
+ * Allocation failure is "out of memory". */
 #define MAX_PARAMS  8
 #define MAX_NAME    63
-/* Runtime text is heap-owned, so a string can hold a whole web page
- * or a GitHub search reply. Source literals stay bounded by the line
- * length (MAX_LITERAL), and names, field names, urls and header
- * values keep their own small caps below, so raising MAX_STR does
- * not grow any stack buffer. */
-#define MAX_STR     262144
-#define MAX_LITERAL MAX_LINE
 #define MAX_FIELD_NAME 1024
 #define MAX_URL     8192
 #define MAX_HEADER_VALUE 8192
-#define MAX_TOKENS  512
+#define MAX_HTTP_HEADERS 1024
 #define MAX_DEPTH   512
-#define MAX_LIST    8192
-#define MAX_FIELDS  1024
 #define MAX_JSON_DEPTH 64
-#define MAX_AST_NODES 16384
 #define MAX_PARSE_DEPTH 128
-/* Raw http (headers + body) may be larger than one string, so a
- * 262144-character body still fits next to its headers. */
-#define MAX_HTTP_RAW 1048576
-#define MAX_HTTP_REQUEST_BODY MAX_STR
+/* HTTP still has a safety cap so a hostile peer cannot force an
+ * unbounded allocation. Language strings themselves grow until OOM. */
+#define MAX_HTTP_RAW (64 * 1024 * 1024)
+#define MAX_HTTP_REQUEST_BODY MAX_HTTP_RAW
 #define HTTP_TIMEOUT_SECONDS 10
 #define MAX_HTTP_REDIRECTS 5
 #define MAX_SAFE_INTEGER 9007199254740991.0
@@ -175,30 +166,36 @@ typedef struct {
 } Func;
 
 typedef struct {
-    char text[MAX_LINE + 1];
+    char *text; /* heap-owned source line */
     int indent;
     int lineno;
     int blank; /* empty or comment-only */
     int file_idx;
 } Line;
-#define MAX_SOURCE_FILES 128
-static char source_files[MAX_SOURCE_FILES][1024];
-static int n_source_files = 0;
+static void die(const char *msg);
+static char **source_files = NULL;
+static int n_source_files = 0, cap_source_files = 0;
 static int source_file_idx(const char *path) {
     for (int i = 0; i < n_source_files; i++)
         if (!strcmp(source_files[i], path)) return i;
-    if (n_source_files >= MAX_SOURCE_FILES) return 0;
-    snprintf(source_files[n_source_files], 1024, "%s", path);
+    if (n_source_files == cap_source_files) {
+        int cap = cap_source_files ? cap_source_files * 2 : 16;
+        char **grown = realloc(source_files, sizeof(char *) * (size_t)cap);
+        if (!grown) die("out of memory");
+        source_files = grown;
+        cap_source_files = cap;
+    }
+    source_files[n_source_files] = strdup(path);
+    if (!source_files[n_source_files]) die("out of memory");
     return n_source_files++;
 }
 
-static Var vars[MAX_VARS];
-static int nvars = 0;
-static void die(const char *msg);
+static Var **vars = NULL;
+static int nvars = 0, cap_vars = 0;
 /* Names declared with global name be value: writes inside functions
  * persist instead of being rolled back with the locals. */
-static char global_names[256][MAX_NAME + 1];
-static int n_global_names = 0;
+static char **global_names = NULL;
+static int n_global_names = 0, cap_global_names = 0;
 static int is_global_name(const char *name) {
     for (int i = 0; i < n_global_names; i++)
         if (!strcmp(global_names[i], name)) return 1;
@@ -206,13 +203,48 @@ static int is_global_name(const char *name) {
 }
 static void mark_global_name(const char *name) {
     if (is_global_name(name)) return;
-    if (n_global_names >= 256) die("too many global variables");
-    strcpy(global_names[n_global_names++], name);
+    if (n_global_names == cap_global_names) {
+        int cap = cap_global_names ? cap_global_names * 2 : 16;
+        char **grown = realloc(global_names, sizeof(char *) * (size_t)cap);
+        if (!grown) die("out of memory");
+        global_names = grown;
+        cap_global_names = cap;
+    }
+    global_names[n_global_names] = strdup(name);
+    if (!global_names[n_global_names]) die("out of memory");
+    n_global_names++;
 }
-static Func funcs[MAX_FUNCS];
-static int nfuncs = 0;
-static Line lines[MAX_LINES];
-static int nlines = 0;
+static Func **funcs = NULL;
+static int nfuncs = 0, cap_funcs = 0;
+static Line *lines = NULL;
+static int nlines = 0, cap_lines = 0;
+
+static Func *new_func_slot(void) {
+    if (nfuncs == cap_funcs) {
+        int cap = cap_funcs ? cap_funcs * 2 : 16;
+        Func **grown = realloc(funcs, sizeof(Func *) * (size_t)cap);
+        if (!grown) die("out of memory");
+        funcs = grown;
+        cap_funcs = cap;
+    }
+    Func *f = calloc(1, sizeof(Func));
+    if (!f) die("out of memory");
+    funcs[nfuncs++] = f;
+    return f;
+}
+static int func_index_of(const Func *f) {
+    for (int i = 0; i < nfuncs; i++)
+        if (funcs[i] == f) return i;
+    return -1;
+}
+static void grow_lines(void) {
+    if (nlines < cap_lines) return;
+    int cap = cap_lines ? cap_lines * 2 : 64;
+    Line *grown = realloc(lines, sizeof(Line) * (size_t)cap);
+    if (!grown) die("out of memory");
+    lines = grown;
+    cap_lines = cap;
+}
 
 static int cur_line = 0;
 static int cur_col = 0;
@@ -390,14 +422,12 @@ static DateParts time_parts(double seconds) {
 }
 static Value make_str(const char *s) {
     Value v; memset(&v, 0, sizeof(v)); v.kind = VK_STR;
-    if (strlen(s) > MAX_STR) die("string too long");
     v.str = strdup(s);
     if (!v.str) die("out of memory");
     return v;
 }
 static Value make_str_len(const char *s, size_t len) {
     Value v; memset(&v, 0, sizeof(v)); v.kind = VK_STR;
-    if (len > MAX_STR) die("string too long");
     v.str = malloc(len + 1);
     if (!v.str) die("out of memory");
     memcpy(v.str, s, len);
@@ -445,15 +475,16 @@ static Value make_list(void) {
     v.list->n = 0; v.list->cap = 0; v.list->refs = 1; v.list->items = NULL;
     return v;
 }
+static void list_grow(List *l) {
+    if (l->n < l->cap) return;
+    int cap = l->cap ? l->cap * 2 : 8;
+    if (cap < l->cap) die("out of memory");
+    Value *items = realloc(l->items, sizeof(Value) * (size_t)cap);
+    if (!items) die("out of memory");
+    l->items = items; l->cap = cap;
+}
 static void list_push(List *l, Value item) {
-    if (l->n >= MAX_LIST) die("list too long");
-    if (l->n == l->cap) {
-        int cap = l->cap ? l->cap * 2 : 8;
-        if (cap > MAX_LIST) cap = MAX_LIST;
-        Value *items = realloc(l->items, sizeof(Value) * cap);
-        if (!items) die("out of memory");
-        l->items = items; l->cap = cap;
-    }
+    list_grow(l);
     l->items[l->n++] = clone_value(item);
 }
 static Value make_record(void) {
@@ -509,14 +540,13 @@ static void record_set(Record *r, const char *key, Value item) {
         r->items[at] = clone_value(item);
         return;
     }
-    if (r->n >= MAX_FIELDS) die("record has too many fields");
     if (r->n == r->cap) {
         int cap = r->cap ? r->cap * 2 : 8;
-        if (cap > MAX_FIELDS) cap = MAX_FIELDS;
-        char **keys = realloc(r->keys, sizeof(char *) * cap);
+        if (cap < r->cap) die("out of memory");
+        char **keys = realloc(r->keys, sizeof(char *) * (size_t)cap);
         if (!keys) die("out of memory");
         r->keys = keys;
-        Value *items = realloc(r->items, sizeof(Value) * cap);
+        Value *items = realloc(r->items, sizeof(Value) * (size_t)cap);
         if (!items) die("out of memory");
         r->items = items; r->cap = cap;
     }
@@ -529,14 +559,7 @@ static void record_set(Record *r, const char *key, Value item) {
 /* Append taking ownership of item (no clone). The caller must not use
  * or free item afterwards. */
 static void list_push_owned(List *l, Value item) {
-    if (l->n >= MAX_LIST) die("list too long");
-    if (l->n == l->cap) {
-        int cap = l->cap ? l->cap * 2 : 8;
-        if (cap > MAX_LIST) cap = MAX_LIST;
-        Value *items = realloc(l->items, sizeof(Value) * cap);
-        if (!items) die("out of memory");
-        l->items = items; l->cap = cap;
-    }
+    list_grow(l);
     l->items[l->n++] = item;
 }
 /* record_set taking ownership of item (no clone). */
@@ -548,10 +571,9 @@ static void record_set_owned(Record *r, const char *key, Value item) {
         r->items[at] = item;
         return;
     }
-    if (r->n >= MAX_FIELDS) die("record has too many fields");
     if (r->n == r->cap) {
         int cap = r->cap ? r->cap * 2 : 8;
-        if (cap > MAX_FIELDS) cap = MAX_FIELDS;
+        if (cap < r->cap) die("out of memory");
         char **keys = realloc(r->keys, sizeof(char *) * cap);
         if (!keys) die("out of memory");
         r->keys = keys;
@@ -622,7 +644,7 @@ static void sb_putn(StrBuf *b, const char *s, size_t n) {
     if (b->len + n + 1 > b->cap) {
         size_t cap = b->cap ? b->cap : 128;
         while (cap < b->len + n + 1) {
-            if (cap > (size_t)1 << 24) die("value too long to use as text");
+            if (cap > (SIZE_MAX / 2)) die("out of memory");
             cap *= 2;
         }
         char *grown = realloc(b->buf, cap);
@@ -872,11 +894,64 @@ static Value json_value(JsonParser *j, int depth) {
         }
     }
     if (c == '"') {
-        char *buf = malloc(MAX_STR + 1);
-        if (!buf) die("out of memory");
-        json_string(j, buf, MAX_STR);
-        Value out = make_str(buf);
-        free(buf);
+        if (j->s[j->pos] != '"') json_die(j, "expected a string");
+        j->pos++;
+        StrBuf sb = { NULL, 0, 0 };
+        for (;;) {
+            unsigned char ch = (unsigned char)j->s[j->pos];
+            if (ch == 0) json_die(j, "unterminated string");
+            if (ch == '"') { j->pos++; break; }
+            if (ch < 0x20) json_die(j, "control character in string");
+            j->pos++;
+            if (ch != '\\') {
+                char one = (char)ch;
+                sb_putn(&sb, &one, 1);
+                continue;
+            }
+            char e = j->s[j->pos];
+            if (e == 0) json_die(j, "unterminated string");
+            j->pos++;
+            if (e == '"' || e == '\\' || e == '/') {
+                sb_putn(&sb, &e, 1);
+            } else if (e == 'b') sb_putn(&sb, "\b", 1);
+            else if (e == 'f') sb_putn(&sb, "\f", 1);
+            else if (e == 'n') sb_putn(&sb, "\n", 1);
+            else if (e == 'r') sb_putn(&sb, "\r", 1);
+            else if (e == 't') sb_putn(&sb, "\t", 1);
+            else if (e == 'u') {
+                unsigned cp = json_hex4(j);
+                if (cp >= 0xD800 && cp <= 0xDBFF) {
+                    if (j->s[j->pos] == '\\' && j->s[j->pos + 1] == 'u') {
+                        j->pos += 2;
+                        unsigned low = json_hex4(j);
+                        if (low < 0xDC00 || low > 0xDFFF)
+                            json_die(j, "bad surrogate pair");
+                        cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00);
+                    } else json_die(j, "lone surrogate in string");
+                } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
+                    json_die(j, "lone surrogate in string");
+                }
+                char bytes[4];
+                int n = 0;
+                if (cp < 0x80) { bytes[0] = (char)cp; n = 1; }
+                else if (cp < 0x800) {
+                    bytes[0] = (char)(0xC0 | (cp >> 6));
+                    bytes[1] = (char)(0x80 | (cp & 0x3F)); n = 2;
+                } else if (cp < 0x10000) {
+                    bytes[0] = (char)(0xE0 | (cp >> 12));
+                    bytes[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
+                    bytes[2] = (char)(0x80 | (cp & 0x3F)); n = 3;
+                } else {
+                    bytes[0] = (char)(0xF0 | (cp >> 18));
+                    bytes[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
+                    bytes[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
+                    bytes[3] = (char)(0x80 | (cp & 0x3F)); n = 4;
+                }
+                sb_putn(&sb, bytes, (size_t)n);
+            } else json_die(j, "bad escape in string");
+        }
+        Value out = make_str(sb.buf ? sb.buf : "");
+        free(sb.buf);
         return out;
     }
     if (c == '-' || isdigit((unsigned char)c)) return json_number(j);
@@ -907,7 +982,6 @@ static char *value_to_text(const Value *v) {
     }
     StrBuf b = { NULL, 0, 0 };
     value_repr(v, &b, 1);
-    if (b.len > MAX_STR) { free(b.buf); die("value too long to use as text"); }
     if (!b.buf) {
         b.buf = strdup("");
         if (!b.buf) die("out of memory");
@@ -936,8 +1010,8 @@ static void print_value(const Value *v) {
  * declared global. */
 static Var *find_var_in_scope(const char *name, int scope) {
     for (int i = 0; i < nvars; i++)
-        if (vars[i].scope == scope && !strcmp(vars[i].name, name))
-            return &vars[i];
+        if (vars[i]->scope == scope && !strcmp(vars[i]->name, name))
+            return vars[i];
     return NULL;
 }
 static Var *find_var(const char *name) {
@@ -948,8 +1022,16 @@ static Var *find_var(const char *name) {
     return find_var_in_scope(name, 0);
 }
 static Var *new_var(const char *name, int scope) {
-    if (nvars >= MAX_VARS) die("too many variables");
-    Var *x = &vars[nvars++];
+    if (nvars == cap_vars) {
+        int cap = cap_vars ? cap_vars * 2 : 64;
+        Var **grown = realloc(vars, sizeof(Var *) * (size_t)cap);
+        if (!grown) die("out of memory");
+        vars = grown;
+        cap_vars = cap;
+    }
+    Var *x = calloc(1, sizeof(Var));
+    if (!x) die("out of memory");
+    vars[nvars++] = x;
     strcpy(x->name, name);
     x->value = make_num(0);
     x->scope = scope;
@@ -989,14 +1071,16 @@ static void set_local_var(const char *name, Value v) {
 static void drop_scope_vars(int scope) {
     int kept = 0;
     for (int i = 0; i < nvars; i++) {
-        if (vars[i].scope == scope) free_value(vars[i].value);
-        else vars[kept++] = vars[i];
+        if (vars[i]->scope == scope) {
+            free_value(vars[i]->value);
+            free(vars[i]);
+        } else vars[kept++] = vars[i];
     }
     nvars = kept;
 }
 static Func *find_func(const char *name) {
     for (int i = 0; i < nfuncs; i++)
-        if (!strcmp(funcs[i].name, name)) return &funcs[i];
+        if (!strcmp(funcs[i]->name, name)) return funcs[i];
     return NULL;
 }
 static int is_reserved(const char *s) {
@@ -1018,34 +1102,64 @@ typedef struct {
     TokKind kind;
     double num;
     int col; /* 1-based column in the original source line */
-    char text[MAX_LITERAL + 1]; /* ident, operator, or string contents */
+    char *text; /* heap-owned ident, operator, or string contents */
 } Token;
 
 typedef struct {
-    Token toks[MAX_TOKENS];
-    int ntoks;
+    Token *toks;
+    int ntoks, captoks;
     int pos;
     int ast_nodes;
     int parse_depth;
     int no_of; /* parsing a field key / item index: 'of' ends it */
 } Parser;
 
+static void parser_clear_tokens(Parser *p) {
+    for (int i = 0; i < p->ntoks; i++) free(p->toks[i].text);
+    p->ntoks = 0;
+}
+static void free_parser(Parser *p) {
+    if (!p) return;
+    parser_clear_tokens(p);
+    free(p->toks);
+    free(p);
+}
+static Token *parser_next_slot(Parser *p) {
+    if (p->ntoks == p->captoks) {
+        int cap = p->captoks ? p->captoks * 2 : 32;
+        Token *grown = realloc(p->toks, sizeof(Token) * (size_t)cap);
+        if (!grown) die("out of memory");
+        p->toks = grown;
+        p->captoks = cap;
+    }
+    Token *t = &p->toks[p->ntoks];
+    memset(t, 0, sizeof(*t));
+    return t;
+}
+static void token_set_text(Token *t, const char *s, size_t n) {
+    t->text = malloc(n + 1);
+    if (!t->text) die("out of memory");
+    memcpy(t->text, s, n);
+    t->text[n] = 0;
+}
+
 static void tokenize_at(const char *src, Parser *p, int col_base) {
-    p->ntoks = 0; p->pos = 0; p->ast_nodes = 0; p->parse_depth = 0; p->no_of = 0;
+    parser_clear_tokens(p);
+    p->pos = 0; p->ast_nodes = 0; p->parse_depth = 0; p->no_of = 0;
     const char *s = src;
     const char *origin = src;
     while (*s) {
         if (isspace((unsigned char)*s)) { s++; continue; }
         if (*s == '#') break; /* comment to end of line */
-        if (p->ntoks >= MAX_TOKENS - 1) die("line has too many tokens");
-        Token *t = &p->toks[p->ntoks];
-        t->text[0] = 0; t->num = 0;
+        Token *t = parser_next_slot(p);
+        t->num = 0;
         t->col = col_base + (int)(s - origin);
         if (isdigit((unsigned char)*s) ||
             (*s == '.' && isdigit((unsigned char)s[1]))) {
             char *end;
             errno = 0;
             t->kind = T_NUM;
+            token_set_text(t, "", 0);
             t->num = strtod(s, &end);
             if (errno == ERANGE || !isfinite(t->num))
                 die("number too large");
@@ -1061,39 +1175,49 @@ static void tokenize_at(const char *src, Parser *p, int col_base) {
         } else if (*s == '"') {
             s++;
             t->kind = T_STR;
-            int len = 0;
+            size_t cap = 32, len = 0;
+            char *buf = malloc(cap);
+            if (!buf) die("out of memory");
             while (*s && *s != '"') {
                 char c = *s++;
                 if (c == '\\' && *s) {
                     char e = *s++;
                     c = (e == 'n') ? '\n' : (e == 't') ? '\t' : e;
                 }
-                if (len >= MAX_LITERAL) die("string too long");
-                t->text[len++] = c;
+                if (len + 2 > cap) {
+                    cap *= 2;
+                    char *grown = realloc(buf, cap);
+                    if (!grown) die("out of memory");
+                    buf = grown;
+                }
+                buf[len++] = c;
             }
             if (*s != '"') die("unterminated string");
             s++;
-            t->text[len] = 0;
+            buf[len] = 0;
+            t->text = buf;
         } else if (isalpha((unsigned char)*s) || *s == '_') {
             t->kind = T_IDENT;
+            char name[MAX_NAME + 1];
             int len = 0;
             while (isalnum((unsigned char)*s) || *s == '_') {
                 if (len >= MAX_NAME) die("name too long");
-                t->text[len++] = *s++;
+                name[len++] = *s++;
             }
-            t->text[len] = 0;
-        } else if (*s == '(') { t->kind = T_LPAREN; strcpy(t->text, "("); s++; }
-        else if (*s == ')') { t->kind = T_RPAREN; strcpy(t->text, ")"); s++; }
-        else if (*s == ',') { t->kind = T_COMMA; strcpy(t->text, ","); s++; }
-        else if (*s == ':') { t->kind = T_COLON; strcpy(t->text, ":"); s++; }
+            token_set_text(t, name, (size_t)len);
+        } else if (*s == '(') { t->kind = T_LPAREN; token_set_text(t, "(", 1); s++; }
+        else if (*s == ')') { t->kind = T_RPAREN; token_set_text(t, ")", 1); s++; }
+        else if (*s == ',') { t->kind = T_COMMA; token_set_text(t, ",", 1); s++; }
+        else if (*s == ':') { t->kind = T_COLON; token_set_text(t, ":", 1); s++; }
         else if ((s[0] == '=' && s[1] == '=') || (s[0] == '!' && s[1] == '=') ||
                  (s[0] == '>' && s[1] == '=') || (s[0] == '<' && s[1] == '=')) {
             t->kind = T_OP;
-            t->text[0] = s[0]; t->text[1] = s[1]; t->text[2] = 0;
+            char op[3] = { s[0], s[1], 0 };
+            token_set_text(t, op, 2);
             s += 2;
         } else if (strchr("+-*/%><", *s)) {
             t->kind = T_OP;
-            t->text[0] = *s; t->text[1] = 0;
+            token_set_text(t, s, 1);
             s++;
         } else {
             char buf[64];
@@ -1102,9 +1226,10 @@ static void tokenize_at(const char *src, Parser *p, int col_base) {
         }
         p->ntoks++;
     }
-    p->toks[p->ntoks].kind = T_END;
-    p->toks[p->ntoks].text[0] = 0;
-    p->toks[p->ntoks].col = col_base + (int)(s - origin);
+    Token *end = parser_next_slot(p);
+    end->kind = T_END;
+    token_set_text(end, "", 0);
+    end->col = col_base + (int)(s - origin);
     p->ntoks++;
 }
 
@@ -1194,7 +1319,7 @@ typedef struct Expr Expr;
 struct Expr {
     ExprKind kind;
     double num;                 /* E_NUM */
-    char text[MAX_LITERAL + 1]; /* E_STR contents; name/op for others */
+    char *text;                 /* heap-owned E_STR contents; name/op for others */
     Expr *left;                 /* unary operand / binary left */
     Expr *right;                /* binary right */
     Expr **children;            /* list items, call args, builtin args */
@@ -1213,19 +1338,21 @@ static int starts_value_at_next(Parser *p);
 static void exec_stmts(Stmt **stmts, int nstmts);
 
 static Expr *new_expr(Parser *p, ExprKind kind, const char *text) {
-    if (++p->ast_nodes > MAX_AST_NODES) die("expression too large");
+    p->ast_nodes++;
     Expr *e = calloc(1, sizeof(Expr));
     if (!e) die("out of memory");
     e->kind = kind;
     e->col = cur_col > 0 ? cur_col : 1;
     if (text) {
-        if (strlen(text) > MAX_LITERAL) die("string too long");
-        strcpy(e->text, text);
+        e->text = strdup(text);
+        if (!e->text) die("out of memory");
+    } else {
+        e->text = strdup("");
+        if (!e->text) die("out of memory");
     }
     return e;
 }
 static void expr_add_child(Expr *parent, Expr *child) {
-    if (parent->nchildren >= MAX_LIST) die("too many items or arguments");
     if (parent->nchildren == parent->capchildren) {
         int cap = parent->capchildren ? parent->capchildren * 2 : 4;
         Expr **children = realloc(parent->children, sizeof(Expr *) * cap);
@@ -1241,6 +1368,7 @@ static void free_expr(Expr *e) {
     free_expr(e->right);
     for (int i = 0; i < e->nchildren; i++) free_expr(e->children[i]);
     free(e->children);
+    free(e->text);
     free(e);
 }
 static Expr *binary_expr(Parser *p, const char *op, Expr *left, Expr *right) {
@@ -1916,9 +2044,9 @@ static Value apply_op(const char *op, Value a, Value b) {
             char *sa = value_to_text(&a);
             char *sb = value_to_text(&b);
             size_t la = strlen(sa), lb = strlen(sb);
-            if (la + lb > MAX_STR) {
+            if (la > SIZE_MAX - lb - 1) {
                 free(sa); free(sb);
-                die("string too long");
+                die("out of memory");
             }
             char *out = malloc(la + lb + 1);
             if (!out) die("out of memory");
@@ -2779,9 +2907,9 @@ static HttpResponse http_parse_response(char *buf, size_t len) {
         memcpy(body, raw, raw_len);
         body_len = raw_len;
     }
-    if (body_len > MAX_STR) {
+    if (body_len > MAX_HTTP_RAW) {
         free(body);
-        die("http response body too long (over 262144 characters)");
+        die("http response body too long");
     }
     if (memchr(body, 0, body_len)) {
         free(body);
@@ -3184,7 +3312,7 @@ static void website_handle_connection(int fd, const char *handler_name,
             expect_continue = 1;
         }
         int at = record_find(headers.record, line);
-        if (at < 0 && headers.record->n >= MAX_FIELDS) {
+        if (at < 0 && headers.record->n >= MAX_HTTP_HEADERS) {
             /* Same reason: too many headers is a 400, not a crash. */
             bad_header = 1;
             break;
@@ -3220,7 +3348,7 @@ static void website_handle_connection(int fd, const char *handler_name,
         free(raw);
         return;
     }
-    if (content_length > MAX_STR) {
+    if (content_length > MAX_HTTP_REQUEST_BODY) {
         /* Drain what the client already sent (bounded) so closing
          * the socket does not reset away the 413 response. */
         long buffered = (long)len - header_end;
@@ -3237,7 +3365,7 @@ static void website_handle_connection(int fd, const char *handler_name,
         }
         free_value(headers);
         website_send_simple(fd, 413,
-            "request body too large (over 262144 characters)\n", head_only);
+            "request body too large\n", head_only);
         free(raw);
         return;
     }
@@ -3595,7 +3723,7 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
         StrBuf b = { NULL, 0, 0 };
         value_repr(&v, &b, 0);
         free_value(v);
-        if (b.len > MAX_STR) { free(b.buf); die("string too long"); }
+        if (!b.buf) { b.buf = strdup(""); if (!b.buf) die("out of memory"); }
         Value result = make_str(b.buf);
         free(b.buf);
         return result;
@@ -3713,10 +3841,6 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
         StrBuf out = { NULL, 0, 0 };
         for (int i = 0; i < v.list->n; i++) {
             char *item = value_to_text(&v.list->items[i]);
-            if (out.len + (i ? strlen(sep) : 0) + strlen(item) > MAX_STR) {
-                free(item); free(out.buf);
-                die("string too long");
-            }
             if (i) sb_puts(&out, sep);
             sb_puts(&out, item);
             free(item);
@@ -3748,7 +3872,6 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
                 UpiRxMatch m;
                 if (!upi_rx_search(pat, cursor, 0, &m)) break;
                 if (m.end > m.start) {
-                    if (result.list->n >= MAX_LIST) die("list too long");
                     Value item = make_str_len(m.start, (size_t)(m.end - m.start));
                     list_push(result.list, item);
                     free_value(item);
@@ -3799,7 +3922,7 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
         const char *pat = need_text(&patv, "replace matching needs a regex pattern as text");
         const char *repl = need_text(&replv, "replace matching needs replacement text");
         const char *text = need_text(&textv, "replace matching needs text");
-        char *out = upi_rx_replace(pat, repl, text, MAX_STR);
+        char *out = upi_rx_replace(pat, repl, text, SIZE_MAX);
         Value result = make_str(out);
         free(out);
         (void)upi_rx_dup_range;
@@ -3821,10 +3944,6 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
         for (;;) {
             const char *hit = strstr(cur, old);
             size_t len = hit ? (size_t)(hit - cur) : strlen(cur);
-            if (out.len + len + (hit ? strlen(newt) : 0) > MAX_STR) {
-                free(out.buf);
-                die("string too long");
-            }
             sb_putn(&out, cur, len);
             if (!hit) break;
             sb_puts(&out, newt);
@@ -3845,16 +3964,31 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
         free_value(pathv);
         if (!strcmp(name, "readlines")) {
             Value out = make_list();
-            char *buf = malloc(MAX_STR + 3);
+            size_t cap = 256, len = 0;
+            char *buf = malloc(cap);
             if (!buf) die("out of memory");
-            while (fgets(buf, MAX_STR + 3, f)) {
-                size_t len = strlen(buf);
-                if (len > 0 && buf[len - 1] != '\n' && !feof(f)) {
-                    fclose(f);
-                    die("a line in the file is too long");
+            int c;
+            while ((c = fgetc(f)) != EOF) {
+                if (len + 2 > cap) {
+                    cap *= 2;
+                    char *grown = realloc(buf, cap);
+                    if (!grown) die("out of memory");
+                    buf = grown;
                 }
-                while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r'))
-                    buf[--len] = 0;
+                if (c == '\n') {
+                    if (len > 0 && buf[len - 1] == '\r') len--;
+                    buf[len] = 0;
+                    Value line_value = make_str(buf);
+                    list_push(out.list, line_value);
+                    free_value(line_value);
+                    len = 0;
+                    continue;
+                }
+                buf[len++] = (char)c;
+            }
+            if (len > 0) {
+                if (buf[len - 1] == '\r') len--;
+                buf[len] = 0;
                 Value line_value = make_str(buf);
                 list_push(out.list, line_value);
                 free_value(line_value);
@@ -3863,16 +3997,23 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
             fclose(f);
             return out;
         }
-        char *buf = malloc(MAX_STR + 2);
+        size_t cap = 4096, len = 0;
+        char *buf = malloc(cap);
         if (!buf) die("out of memory");
-        size_t len = fread(buf, 1, MAX_STR + 1, f);
-        fclose(f);
-        if (len > MAX_STR) {
-            free(buf);
-            die("file too long to read as text; use read lines from file");
+        for (;;) {
+            if (len + 4096 + 1 > cap) {
+                cap *= 2;
+                char *grown = realloc(buf, cap);
+                if (!grown) die("out of memory");
+                buf = grown;
+            }
+            size_t n = fread(buf + len, 1, 4096, f);
+            len += n;
+            if (n < 4096) break;
         }
+        fclose(f);
         buf[len] = 0;
-        Value result = make_str(buf);
+        Value result = make_str_len(buf, len);
         free(buf);
         return result;
     }
@@ -4073,7 +4214,6 @@ static Stmt *new_stmt(StmtKind kind, int lineno) {
     return s;
 }
 static void stmt_add(Stmt ***array, int *n, int *cap, Stmt *child) {
-    if (*n >= MAX_LINES) die("program has too many statements");
     if (*n == *cap) {
         int new_cap = *cap ? *cap * 2 : 8;
         Stmt **grown = realloc(*array, sizeof(Stmt *) * new_cap);
@@ -4109,7 +4249,7 @@ static const char *trimmed(int i) {
     return s;
 }
 static Parser *line_parser(int i) {
-    Parser *p = malloc(sizeof(Parser));
+    Parser *p = calloc(1, sizeof(Parser));
     if (!p) die("out of memory");
     cur_line = lines[i].lineno;
     cur_file = source_files[lines[i].file_idx];
@@ -4202,7 +4342,7 @@ static void parse_optional_as_type(Parser *p, char *out) {
  * can call itself and functions defined later in the file. A function
  * only becomes callable when its definition statement executes. */
 static void prescan_functions(void) {
-    Parser *p = malloc(sizeof(Parser));
+    Parser *p = calloc(1, sizeof(Parser));
     if (!p) die("out of memory");
     for (int i = 0; i < nlines; i++) {
         if (lines[i].blank) continue;
@@ -4249,8 +4389,7 @@ static void prescan_functions(void) {
         if (!ok || peek(p)->kind != T_COLON) continue;
         Func *f = find_func(name);
         if (!f) {
-            if (nfuncs >= MAX_FUNCS) die("too many functions");
-            f = &funcs[nfuncs++];
+            f = new_func_slot();
             strcpy(f->name, name);
             f->defined = 0;
             f->body = NULL;
@@ -4264,7 +4403,7 @@ static void prescan_functions(void) {
             strcpy(f->param_types[k], param_types[k]);
         }
     }
-    free(p);
+    free_parser(p);
 }
 
 static void parse_block(int *pos, int end, int parent_indent,
@@ -4430,7 +4569,7 @@ static Stmt *parse_statement(int *pos, int end) {
         }
         expect(p, T_COLON, "':' at end of function header");
         expect_end(p);
-        free(p);
+        free_parser(p);
         *pos = i + 1;
         int saved_loop_depth = parse_loop_depth;
         parse_loop_depth = 0;
@@ -4449,7 +4588,7 @@ static Stmt *parse_statement(int *pos, int end) {
         s->expr = parse_expr(p);
         expect(p, T_COLON, "':' at end of when line");
         expect_end(p);
-        free(p);
+        free_parser(p);
         *pos = i + 1;
         parse_block(pos, end, indent, &s->body, &s->nbody);
         s->capbody = s->nbody;
@@ -4466,7 +4605,7 @@ static Stmt *parse_statement(int *pos, int end) {
                     nested->expr = parse_expr(q);
                     expect(q, T_COLON, "':' at end of otherwise when line");
                     expect_end(q);
-                    free(q);
+                    free_parser(q);
                     *pos = j + 1;
                     parse_block(pos, end, indent, &nested->body, &nested->nbody);
                     nested->capbody = nested->nbody;
@@ -4479,7 +4618,7 @@ static Stmt *parse_statement(int *pos, int end) {
                             next_tok(r);
                             expect(r, T_COLON, "':' after otherwise");
                             expect_end(r);
-                            free(r);
+                            free_parser(r);
                             *pos = k + 1;
                             parse_block(pos, end, indent,
                                         &nested->else_body, &nested->nelse);
@@ -4489,7 +4628,7 @@ static Stmt *parse_statement(int *pos, int end) {
                              * wrapping: parse_statement cannot start
                              * with otherwise, so handle one more level
                              * through a synthetic nested call below. */
-                            free(r);
+                            free_parser(r);
                             /* Fall through: remaining otherwise-when
                              * lines are handled by wrapping them in
                              * another nested when via recursion on a
@@ -4498,7 +4637,7 @@ static Stmt *parse_statement(int *pos, int end) {
                             Stmt *tail = nested;
                             while (k < end && lines[k].indent == indent) {
                                 Parser *r2 = line_parser(k);
-                                if (!peek_is(r2, T_IDENT, "otherwise")) { free(r2); break; }
+                                if (!peek_is(r2, T_IDENT, "otherwise")) { free_parser(r2); break; }
                                 next_tok(r2);
                                 if (peek_is(r2, T_IDENT, "when")) {
                                     Stmt *more = new_stmt(S_WHEN, lines[k].lineno);
@@ -4507,7 +4646,7 @@ static Stmt *parse_statement(int *pos, int end) {
                                     more->expr = parse_expr(r2);
                                     expect(r2, T_COLON, "':' at end of otherwise when line");
                                     expect_end(r2);
-                                    free(r2);
+                                    free_parser(r2);
                                     *pos = k + 1;
                                     parse_block(pos, end, indent, &more->body, &more->nbody);
                                     more->capbody = more->nbody;
@@ -4519,14 +4658,14 @@ static Stmt *parse_statement(int *pos, int end) {
                                 } else {
                                     expect(r2, T_COLON, "':' after otherwise");
                                     expect_end(r2);
-                                    free(r2);
+                                    free_parser(r2);
                                     *pos = k + 1;
                                     parse_block(pos, end, indent, &tail->else_body, &tail->nelse);
                                     tail->capelse = tail->nelse;
                                     break;
                                 }
                             }
-                        } else free(r);
+                        } else free_parser(r);
                     }
                     s->else_body = malloc(sizeof(Stmt *));
                     if (!s->else_body) die("out of memory");
@@ -4537,14 +4676,14 @@ static Stmt *parse_statement(int *pos, int end) {
                 }
                 expect(q, T_COLON, "':' after otherwise");
                 expect_end(q);
-                free(q);
+                free_parser(q);
                 *pos = j + 1;
                 parse_block(pos, end, indent, &s->else_body, &s->nelse);
                 s->capelse = s->nelse;
                 s->file_idx = lines[i].file_idx;
                 return s;
             }
-            free(q);
+            free_parser(q);
         }
         s->file_idx = lines[i].file_idx;
         return s;
@@ -4556,7 +4695,7 @@ static Stmt *parse_statement(int *pos, int end) {
         next_tok(p);
         expect(p, T_COLON, "':' at end of repeat line");
         expect_end(p);
-        free(p);
+        free_parser(p);
         *pos = i + 1;
         parse_loop_depth++;
         parse_block(pos, end, indent, &s->body, &s->nbody);
@@ -4570,7 +4709,7 @@ static Stmt *parse_statement(int *pos, int end) {
         s->expr = parse_expr(p);
         expect(p, T_COLON, "':' at end of while line");
         expect_end(p);
-        free(p);
+        free_parser(p);
         *pos = i + 1;
         parse_loop_depth++;
         parse_block(pos, end, indent, &s->body, &s->nbody);
@@ -4587,7 +4726,7 @@ static Stmt *parse_statement(int *pos, int end) {
         s->expr = parse_expr(p);
         expect(p, T_COLON, "':' at end of for each line");
         expect_end(p);
-        free(p);
+        free_parser(p);
         *pos = i + 1;
         parse_loop_depth++;
         parse_block(pos, end, indent, &s->body, &s->nbody);
@@ -4608,7 +4747,7 @@ static Stmt *parse_statement(int *pos, int end) {
         next_tok(p);
         expect(p, T_COLON, "':' at end of try line");
         expect_end(p);
-        free(p);
+        free_parser(p);
         *pos = i + 1;
         parse_block(pos, end, indent, &s->body, &s->nbody);
         s->capbody = s->nbody;
@@ -4622,7 +4761,7 @@ static Stmt *parse_statement(int *pos, int end) {
         if (peek(q)->kind == T_IDENT) copy_name(s->name, q, "otherwise needs a name");
         expect(q, T_COLON, "':' after otherwise");
         expect_end(q);
-        free(q);
+        free_parser(q);
         *pos = j + 1;
         parse_block(pos, end, indent, &s->else_body, &s->nelse);
         s->capelse = s->nelse;
@@ -4654,7 +4793,7 @@ static Stmt *parse_statement(int *pos, int end) {
     } else {
         dief("cannot understand", kw);
     }
-    free(p);
+    free_parser(p);
     if (s) s->file_idx = lines[i].file_idx;
     return s;
 }
@@ -4680,12 +4819,25 @@ static void parse_block(int *pos, int end, int parent_indent,
  * mutation is the variable's stored Value; callers check the variable
  * exists first, after evaluating the argument expressions. */
 static Value read_ask_value(void) {
-    char *buf = malloc(MAX_STR + 3);
+    size_t cap = 256, len = 0;
+    char *buf = malloc(cap);
     if (!buf) die("out of memory");
-    if (!fgets(buf, MAX_STR + 3, stdin)) die("ask reached end of input");
-    size_t len = strlen(buf);
-    if (len > 0 && buf[len - 1] == '\n') buf[--len] = 0;
-    else if (!feof(stdin)) die("input too long");
+    int c;
+    int saw = 0;
+    while ((c = fgetc(stdin)) != EOF) {
+        saw = 1;
+        if (c == '\n') break;
+        if (len + 2 > cap) {
+            cap *= 2;
+            char *grown = realloc(buf, cap);
+            if (!grown) die("out of memory");
+            buf = grown;
+        }
+        buf[len++] = (char)c;
+    }
+    if (!saw) { free(buf); die("ask reached end of input"); }
+    if (len > 0 && buf[len - 1] == '\r') len--;
+    buf[len] = 0;
     char *end;
     errno = 0;
     double num = strtod(buf, &end);
@@ -4925,8 +5077,7 @@ static void exec_stmt(Stmt *s) {
     case S_FUNC: {
         Func *f = find_func(s->name);
         if (!f) {
-            if (nfuncs >= MAX_FUNCS) die("too many functions");
-            f = &funcs[nfuncs++];
+            f = new_func_slot();
             strcpy(f->name, s->name);
         }
         f->arity = s->arity;
@@ -5174,7 +5325,6 @@ static int slot_for(const char *name) { return slot_for_scoped(name, 0); }
 static void store_slot(int idx, Value v) { /* takes ownership of v */
     Slot *sl = &slots[idx];
     if (!sl->defined) {
-        if (ndefined >= MAX_VARS) die("too many variables");
         sl->defined = 1;
         ndefined++;
     }
@@ -5217,16 +5367,15 @@ static Chunk *new_chunk(void) {
 }
 static int func_index_for(const char *name) {
     Func *f = find_func(name);
-    if (f) return (int)(f - funcs);
-    if (nfuncs >= MAX_FUNCS) die("too many functions");
-    f = &funcs[nfuncs];
+    if (f) return func_index_of(f);
+    f = new_func_slot();
     strcpy(f->name, name);
     f->arity = 0;
     f->defined = 0;
     f->body = NULL;
     f->nbody = 0;
     f->chunk = NULL;
-    return nfuncs++;
+    return nfuncs - 1;
 }
 
 typedef struct {
@@ -5285,7 +5434,6 @@ static int compile_loop_depth = 0;
 
 static int emit(Compiler *c, int op, int arg, int arg2) {
     Chunk *ch = c->chunk;
-    if (ch->ncode >= MAX_CHUNK_CODE) die("program too large");
     if (ch->ncode == ch->capcode) {
         int cap = ch->capcode ? ch->capcode * 2 : 64;
         Instr *grown = realloc(ch->code, sizeof(Instr) * cap);
@@ -5303,7 +5451,6 @@ static int emit(Compiler *c, int op, int arg, int arg2) {
 }
 static int add_const(Compiler *c, Value v) { /* takes ownership */
     Chunk *ch = c->chunk;
-    if (ch->nconsts >= MAX_CHUNK_CONSTS) die("program too large");
     if (ch->nconsts == ch->capconsts) {
         int cap = ch->capconsts ? ch->capconsts * 2 : 32;
         Value *grown = realloc(ch->consts, sizeof(Value) * cap);
@@ -5923,7 +6070,7 @@ static Value vm_run(Chunk *chunk) {
         }
         case OP_DEF_FUNC: {
             FuncDef *def = &func_defs[in->arg];
-            Func *f = &funcs[func_index_for(def->name)];
+            Func *f = funcs[func_index_for(def->name)];
             f->arity = def->arity;
             f->variadic = def->variadic;
             for (int k = 0; k < def->arity; k++)
@@ -5933,11 +6080,11 @@ static Value vm_run(Chunk *chunk) {
             break;
         }
         case OP_CHECK_FUNC:
-            if (!funcs[in->arg].defined)
-                dief("unknown name", funcs[in->arg].name);
+            if (!funcs[in->arg]->defined)
+                dief("unknown name", funcs[in->arg]->name);
             break;
         case OP_CALL: {
-            Func *f = &funcs[in->arg];
+            Func *f = funcs[in->arg];
             int argc = in->arg2;
             Value *args = malloc(sizeof(Value) * (argc > 0 ? argc : 1));
             if (!args) die("out of memory");
@@ -5950,7 +6097,7 @@ static Value vm_run(Chunk *chunk) {
             break;
         }
         case OP_SERVE: {
-            Func *f = &funcs[in->arg];
+            Func *f = funcs[in->arg];
             check_website_handler(f, f->name);
             Value host = vm_pop();
             Value port = vm_pop();
@@ -6841,19 +6988,33 @@ static void load_program_file(const char *path, int depth) {
 static void load_program_stream(FILE *in, const char *path, int depth) {
     char from_dir[1024];
     dir_of(path, from_dir, sizeof(from_dir));
-    char buf[MAX_LINE + 3];
     int lineno = 0;
-    while (fgets(buf, sizeof(buf), in)) {
-        lineno++;
-        size_t len = strlen(buf);
-        if (len > 0 && buf[len - 1] != '\n' && !feof(in)) {
-            fprintf(stderr,
-                    "error line %d: line too long (limit %d characters)\n",
-                    lineno, MAX_LINE);
+    for (;;) {
+        size_t cap = 256, len = 0;
+        char *buf = malloc(cap);
+        if (!buf) {
+            fprintf(stderr, "error: out of memory\n");
             upi_fail(1);
         }
-        while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r'))
-            buf[--len] = 0;
+        int c, saw = 0;
+        while ((c = fgetc(in)) != EOF) {
+            saw = 1;
+            if (c == '\n') break;
+            if (len + 2 > cap) {
+                cap *= 2;
+                char *grown = realloc(buf, cap);
+                if (!grown) {
+                    fprintf(stderr, "error: out of memory\n");
+                    upi_fail(1);
+                }
+                buf = grown;
+            }
+            buf[len++] = (char)c;
+        }
+        if (!saw) { free(buf); break; }
+        lineno++;
+        if (len > 0 && buf[len - 1] == '\r') len--;
+        buf[len] = 0;
         const char *s = buf;
         int indent = 0;
         while (*s == ' ' || *s == '\t') {
@@ -6905,16 +7066,12 @@ static void load_program_stream(FILE *in, const char *path, int depth) {
                 upi_fail(1);
             }
             load_program_file(resolved, depth + 1);
+            free(buf);
             continue;
         }
-        if (nlines >= MAX_LINES) {
-            fprintf(stderr,
-                    "error: program has too many lines (limit %d)\n",
-                    MAX_LINES);
-            upi_fail(1);
-        }
+        grow_lines();
         Line *ln = &lines[nlines];
-        strcpy(ln->text, buf);
+        ln->text = buf;
         ln->lineno = lineno;
         ln->indent = indent;
         ln->blank = (*s == 0 || *s == '#');
@@ -6933,11 +7090,18 @@ static void load_program_stream(FILE *in, const char *path, int depth) {
  * the return value is the program's exit status (0, the `exit with N`
  * code, or 1 on error). */
 static void upi_reset_state(void) {
-    for (int i = 0; i < nvars; i++) free_value(vars[i].value);
+    for (int i = 0; i < nvars; i++) {
+        free_value(vars[i]->value);
+        free(vars[i]);
+    }
     nvars = 0;
+    for (int i = 0; i < n_global_names; i++) free(global_names[i]);
     n_global_names = 0;
+    for (int i = 0; i < nfuncs; i++) free(funcs[i]);
     nfuncs = 0;
+    for (int i = 0; i < nlines; i++) free(lines[i].text);
     nlines = 0;
+    for (int i = 0; i < n_source_files; i++) free(source_files[i]);
     n_source_files = 0;
     cur_line = 0;
     cur_file = NULL;
@@ -6983,13 +7147,12 @@ const char *upi_version(void) { return UPI_VERSION; }
  * Unannotated names are "any" (empty type string) and stay fully
  * dynamic. Annotated bindings, parameters, arguments, and returns
  * are checked statically after parse, including during `upi check`. */
-#define MAX_TENV 8192
 static struct {
     char name[MAX_NAME + 1];
     char type[MAX_TYPE + 1];
     int scope;
-} tenv[MAX_TENV];
-static int ntenv = 0;
+} *tenv = NULL;
+static int ntenv = 0, cap_tenv = 0;
 static int tscope = 0;
 static char current_ret_type[MAX_TYPE + 1];
 static int type_saw_give = 0;
@@ -7011,7 +7174,13 @@ static void tenv_bind(const char *name, const char *type) {
             return;
         }
     }
-    if (ntenv >= MAX_TENV) return;
+    if (ntenv == cap_tenv) {
+        int cap = cap_tenv ? cap_tenv * 2 : 64;
+        void *grown = realloc(tenv, sizeof(*tenv) * (size_t)cap);
+        if (!grown) die("out of memory");
+        tenv = grown;
+        cap_tenv = cap;
+    }
     snprintf(tenv[ntenv].name, MAX_NAME + 1, "%s", name);
     type_set(tenv[ntenv].type, type);
     tenv[ntenv].scope = tscope;
