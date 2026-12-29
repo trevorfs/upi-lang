@@ -495,5 +495,33 @@ EOF
 : > "$tmp/17-old-call-syntax.out"
 run_case 17-old-call-syntax err "parentheses"
 
+cat > "$tmp/18-optional-types.upi" <<'EOF'
+let name as text be "lopan"
+to add a as number and b as number giving number:
+    give a + b
+show name then add(2, 3)
+EOF
+cat > "$tmp/18-optional-types.out" <<'EOF'
+lopan 5
+EOF
+run_case 18-optional-types ok
+
+cat > "$tmp/19-type-mismatch.upi" <<'EOF'
+let n as number be "x"
+show n
+EOF
+: > "$tmp/19-type-mismatch.out"
+run_case 19-type-mismatch err "type mismatch"
+
+cat > "$tmp/20-stack-column.upi" <<'EOF'
+to inner:
+    give 1 / 0
+to outer:
+    give inner
+show outer
+EOF
+: > "$tmp/20-stack-column.out"
+run_case 20-stack-column err "called from inner at line 4 column"
+
 echo "conformance: $pass passed, $fail failed, $skip skipped"
 [ "$fail" -eq 0 ]

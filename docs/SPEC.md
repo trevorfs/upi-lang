@@ -1,7 +1,7 @@
 # Upi language specification
 
 This document describes Upi as implemented on the current tree
-(`VERSION` 0.6). The reference implementation is the native interpreter in
+(`VERSION` 0.7). The reference implementation is the native interpreter in
 [`native/upi.c`](../native/upi.c). The self-hosted compiler in
 [`selfhost/compiler.upi`](../selfhost/compiler.upi) compiles the
 same language to C, with the differences listed at the end.
@@ -399,9 +399,17 @@ One statement per line. Extra words after a complete statement are
 
 ```
 let name be expr
+let name as TYPE be expr
 global name be expr
+global name as TYPE be expr
 ask name
+ask name as TYPE
 ```
+
+Optional type annotations use `as TYPE`. Unannotated names stay
+fully dynamic. Annotated bindings are checked statically after
+parse, including by `upi check`. A mismatch or unknown type is an
+error with file, line, and column.
 
 `let` assigns in the current scope. Inside a function, writes are
 local unless the name was declared `global`. A function reads its
@@ -463,11 +471,15 @@ to name many items:
     ...
 to name a and many rest:
     ...
+to name a as TYPE and b as TYPE giving TYPE:
+    ...
 give expr
 bare_call
 ```
 
 A function header ends with `:`. Parameters are separated by `and`.
+Optional annotations use `as TYPE` on a parameter and `giving TYPE`
+before the colon.
 At most 8 parameters. `many name` must be last and collects extra
 arguments into a list. A function body must be non-empty.
 
@@ -534,11 +546,28 @@ Uncaught errors print:
 
 ```
 error line L column C in file: message
-  called from fn at line L in file
+  called from fn at line L column C in file
 ```
 
-Column is 1-based. Load-time `use` errors may omit the column.
+Column is 1-based. Every stack frame includes file, line, and
+column. Load-time `use` errors may omit the column.
 The process exits with status 1.
+
+### 4.10 Optional types
+
+Types are optional. The type names follow Upi's data model:
+`number`, `text`, `nothing`, `date`, `list`, `list of TYPE`,
+`record`, and `record with FIELD as TYPE { and FIELD as TYPE }`.
+
+```
+let name as text be "lopan"
+to add a as number and b as number giving number:
+    give a + b
+```
+
+`as` and `giving` are contextual: they are keywords only in
+annotation position. Unannotated programs keep the v0.6 dynamic
+behavior. `upi check` reports unknown types and mismatches.
 
 ### 4.7 Exit
 
@@ -666,9 +695,13 @@ upi --version
 upi --help
 ```
 
-`upi check` loads, parses, and compiles, and never runs a
-statement. `upi fmt` is whitespace-only and idempotent: it does
-not rewrite syntax.
+`upi check` loads, parses, compiles, and type-checks annotated
+programs, and never runs a statement. `upi fmt` is whitespace-only
+and idempotent: it does not rewrite syntax.
+
+A lightweight language server for `.upi` files lives in
+[`tools/vscode-upi/`](../tools/vscode-upi/). It provides
+diagnostics, hover, and go-to-definition.
 
 `upi --version` prints `https` in a TLS build and
 `http only, built without TLS` otherwise.
@@ -742,9 +775,9 @@ statement   := let_stmt | global_stmt | ask_stmt | show_stmt
              | break_stmt | continue_stmt | try_stmt
              | func_stmt | serve_stmt
 
-let_stmt    := 'let' name 'be' expr
-global_stmt := 'global' name 'be' expr
-ask_stmt    := 'ask' name
+let_stmt    := 'let' name [ 'as' type ] 'be' expr
+global_stmt := 'global' name [ 'as' type ] 'be' expr
+ask_stmt    := 'ask' name [ 'as' type ]
 show_stmt   := 'show' expr { 'then' expr }
 give_stmt   := 'give' expr
 exit_stmt   := 'exit' [ 'with' expr ]
@@ -755,8 +788,13 @@ while_stmt  := 'while' expr ':' block
 repeat_stmt := 'repeat' expr 'times' ':' block
 for_stmt    := 'for' 'each' name 'in' expr ':' block
 try_stmt    := 'try' ':' block 'otherwise' [ name ] ':' block
-func_stmt   := 'to' name [ params ] ':' block
-params      := [ 'many' ] name { 'and' name } [ 'and' 'many' name ]
+func_stmt   := 'to' name [ params ] [ 'giving' type ] ':' block
+params      := [ 'many' ] param { 'and' param } [ 'and' 'many' param ]
+param       := name [ 'as' type ]
+type        := 'number' | 'text' | 'nothing' | 'date' | 'list'
+             | 'list' 'of' type
+             | 'record'
+             | 'record' 'with' name 'as' type { 'and' name 'as' type }
 serve_stmt  := 'serve' 'website' 'on' 'port' additive
                [ 'at' additive ] 'with' name
 ```

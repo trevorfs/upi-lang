@@ -73,7 +73,7 @@ unless the name is `global`), the `number of`, `text of`, and
 inclusive, out-of-range is an error), regex (`matches`, `find`,
 `find all`, `extract`, `replace matching`), and errors that carry file,
 line, column, and a call stack (`error line N column C in file: message`, then
-`called from <fn> at line N in file` per frame). Compiled output
+`called from <fn> at line N column C in file` per frame). Compiled output
 must print exactly what the interpreter prints.
 
 `tests/conformance.sh` runs the same programs on the native VM,

@@ -43,6 +43,11 @@ global give_counter be 0
 global current_file be ""
 
 global ecol be 1
+global type_vars be empty record
+global type_rets be empty record
+global type_params be empty record
+global type_param_types be empty record
+global current_check_fn be ""
 
 to fail message:
     when current_file != "":
@@ -219,6 +224,82 @@ to expect_word word:
     when peek_is_word word == 0:
         fail "expected " + word
     let ignored be next_tok
+
+to skip_type:
+    when peek_kind != "word":
+        fail "expected a type name"
+    let name be item 2 of next_tok
+    when name == "list":
+        when peek_is_word "of":
+            let ignored be next_tok
+            skip_type
+        give 0
+    when name == "record":
+        when peek_is_word "with":
+            let ignored be next_tok
+            let done be 0
+            while done == 0:
+                when peek_kind != "word":
+                    fail "record type needs a field name"
+                let ignored be next_tok
+                expect_word "as"
+                skip_type
+                when peek_is_word "and":
+                    let ignored be next_tok
+                otherwise:
+                    let done be 1
+        give 0
+    when name == "number" or name == "text" or name == "nothing" or name == "date":
+        give 0
+    fail "unknown type '" + name + "'"
+
+to skip_as_type:
+    when peek_is_word "as":
+        let ignored be next_tok
+        skip_type
+    give 0
+
+to read_type:
+    when peek_kind != "word":
+        fail "expected a type name"
+    let name be item 2 of next_tok
+    when name == "list":
+        when peek_is_word "of":
+            let ignored be next_tok
+            give "list of " + read_type
+        give "list"
+    when name == "record":
+        when peek_is_word "with":
+            let ignored be next_tok
+            let out be "record with"
+            let is_first be 1
+            let done be 0
+            while done == 0:
+                when peek_kind != "word":
+                    fail "record type needs a field name"
+                let fname be item 2 of next_tok
+                expect_word "as"
+                let ft be read_type
+                when is_first == 1:
+                    let out be out + " " + fname + " as " + ft
+                    let is_first be 0
+                otherwise:
+                    let out be out + " and " + fname + " as " + ft
+                when peek_is_word "and":
+                    let ignored be next_tok
+                otherwise:
+                    let done be 1
+            give out
+        give "record"
+    when name == "number" or name == "text" or name == "nothing" or name == "date":
+        give name
+    fail "unknown type '" + name + "'"
+
+to read_as_type:
+    when peek_is_word "as":
+        let ignored be next_tok
+        give read_type
+    give ""
 
 to expect_op op:
     when peek_is_op op == 0:
@@ -651,6 +732,7 @@ to parse_primary:
         let inner be parse_unary
         give "itemv(" + inner + "," + index + ")"
     when funcs contains text:
+        let call_col be peek_col
         let ignored be next_tok
         let encoded be field (text) of funcs
         let fixed be encoded % 100
@@ -681,8 +763,8 @@ to parse_primary:
         when is_many == 0 and length of args > fixed:
             fail "too many arguments for " + text
         when length of args == 0:
-            give "fn_" + text + "(0,NULL)"
-        give "fn_" + text + "(" + length of args + ",(Value[]){" + join args with "," + "})"
+            give "(upi_col=" + call_col + ",fn_" + text + "(0,NULL))"
+        give "(upi_col=" + call_col + ",fn_" + text + "(" + length of args + ",(Value[]){" + join args with "," + "}))"
     let ignored be next_tok
     when current_locals contains text:
         give "(upi__set_" + text + "?upi_" + text + ":dyn_get(\"" + text + "\"))"
@@ -735,7 +817,7 @@ to parse_stmt indent:
     let lpos be lpos + 1
     let word be peek_text
     let escaped_file be escape_c current_file
-    emit "upi_line=" + eline + ";upi_file=\"" + escaped_file + "\";\n"
+    emit "upi_line=" + eline + ";upi_col=" + ecol + ";upi_file=\"" + escaped_file + "\";\n"
     when word == "break" or word == "continue":
         let ignored be next_tok
         when epos <= length of etoks:
@@ -778,7 +860,7 @@ to parse_stmt indent:
         when epos <= length of etoks:
             fail "unexpected extra words after otherwise:"
         let escaped_file be escape_c current_file
-        emit "upi_line=" + eline + ";upi_file=\"" + escaped_file + "\";\n"
+        emit "upi_line=" + eline + ";upi_col=" + ecol + ";upi_file=\"" + escaped_file + "\";\n"
         when error_name != "":
             when in_function == 1 and current_locals contains error_name == 0:
                 add error_name to current_locals
@@ -789,6 +871,7 @@ to parse_stmt indent:
     when word == "let" or word == "global":
         let ignored be next_tok
         let name be item 2 of next_tok
+        skip_as_type
         expect_word "be"
         let value be parse_expr
         activate_local name
@@ -911,6 +994,7 @@ to parse_stmt indent:
                                         when word == "ask":
                                             let ignored be next_tok
                                             let name be item 2 of next_tok
+                                            skip_as_type
                                             activate_local name
                                             emit_assign(name, "ask_value()")
                                         otherwise:
@@ -1048,23 +1132,29 @@ to parse_function indent:
     let name be item 2 of next_tok
     let params be empty list
     let many_name be ""
-    when peek_is_op ":" == 0:
+    when peek_is_op ":" == 0 and peek_is_word "giving" == 0:
         let done be 0
         while done == 0:
             when peek_is_word "many":
                 let ignored be next_tok
                 let many_name be item 2 of next_tok
+                skip_as_type
                 let done be 1
             otherwise:
                 add item 2 of next_tok to params
+                skip_as_type
                 when peek_is_word "and":
                     let ignored be next_tok
                     when peek_is_word "many":
                         let ignored be next_tok
                         let many_name be item 2 of next_tok
+                        skip_as_type
                         let done be 1
                 otherwise:
                     let done be 1
+    when peek_is_word "giving":
+        let ignored be next_tok
+        skip_type
     expect_op ":"
     let locals be collect_locals(lpos, indent)
     let try_depth be 0
@@ -1132,7 +1222,7 @@ to collect_top:
             let name be item 2 of item 2 of toks
             let arity be 0
             let k be 3
-            while k <= length of toks and item 2 of item k of toks != ":":
+            while k <= length of toks and item 2 of item k of toks != ":" and item 2 of item k of toks != "giving":
                 when item 2 of item k of toks == "many":
                     let arity be arity + 100
                     let k be k + 2
@@ -1140,6 +1230,23 @@ to collect_top:
                     when item 2 of item k of toks != "and":
                         let arity be arity + 1
                     let k be k + 1
+                when k <= length of toks and item 2 of item k of toks == "as":
+                    let k be k + 1
+                    let type_depth be 0
+                    let skipping be 1
+                    while skipping == 1 and k <= length of toks:
+                        let tw be item 2 of item k of toks
+                        when tw == ":" or tw == "giving":
+                            let skipping be 0
+                        otherwise:
+                            when tw == "and" and type_depth == 0:
+                                let skipping be 0
+                            otherwise:
+                                when tw == "record" or tw == "list":
+                                    let type_depth be type_depth + 1
+                                when tw == "and":
+                                    let type_depth be type_depth - 1
+                                let k be k + 1
             set field name of funcs to arity
         when line_indent i == 0 and word == "global":
             let name be item 2 of item 2 of toks
@@ -1178,11 +1285,11 @@ to collect_top:
         let i be i + 1
 
 to write_prelude path:
-    write "/* Generated by the Upi compiler written in Upi. */\n#define _GNU_SOURCE\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <math.h>\n#include <ctype.h>\n#include <time.h>\n#include <setjmp.h>\n#pragma GCC diagnostic ignored \"-Wunused-function\"\n#pragma GCC diagnostic ignored \"-Walloc-size-larger-than=\"\n#pragma GCC diagnostic ignored \"-Wunused-parameter\"\n#pragma GCC diagnostic ignored \"-Wunused-but-set-variable\"\ntypedef struct Value Value;\nstruct Value{int kind;double num;char*str;Value*items;char**keys;int len;int cap;};\nstatic int upi_line=0;\nstatic const char*upi_file=\"\";\nstatic int upi_depth=0;\nstatic jmp_buf upi_handlers[64];\nstatic int upi_handler_len=0;\nstatic char upi_error_msg[512];\nstatic const char*upi_call_names[512];\nstatic int upi_call_lines[512];\nstatic const char*upi_call_files[512];\nstatic void die(const char*m){if(upi_handler_len>0){snprintf(upi_error_msg,sizeof upi_error_msg,\"%s\",m);longjmp(upi_handlers[--upi_handler_len],1);}if(upi_line&&upi_file[0])fprintf(stderr,\"error line %d in %s: %s\\n\",upi_line,upi_file,m);else if(upi_line)fprintf(stderr,\"error line %d: %s\\n\",upi_line,m);else fprintf(stderr,\"error: %s\\n\",m);for(int i=upi_depth-1;i>=0;i--)fprintf(stderr,\"  called from %s at line %d in %s\\n\",upi_call_names[i],upi_call_lines[i],upi_call_files[i]);exit(1);}\nstatic void* xmalloc(size_t n){void*p=malloc(n?n:1);if(!p)die(\"out of memory\");return p;}\n" to file path
+    write "/* Generated by the Upi compiler written in Upi. */\n#define _GNU_SOURCE\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <math.h>\n#include <ctype.h>\n#include <time.h>\n#include <setjmp.h>\n#pragma GCC diagnostic ignored \"-Wunused-function\"\n#pragma GCC diagnostic ignored \"-Walloc-size-larger-than=\"\n#pragma GCC diagnostic ignored \"-Wunused-parameter\"\n#pragma GCC diagnostic ignored \"-Wunused-but-set-variable\"\ntypedef struct Value Value;\nstruct Value{int kind;double num;char*str;Value*items;char**keys;int len;int cap;};\nstatic int upi_line=0;\nstatic int upi_col=0;\nstatic const char*upi_file=\"\";\nstatic int upi_depth=0;\nstatic jmp_buf upi_handlers[64];\nstatic int upi_handler_len=0;\nstatic char upi_error_msg[512];\nstatic const char*upi_call_names[512];\nstatic int upi_call_lines[512];\nstatic int upi_call_cols[512];\nstatic const char*upi_call_files[512];\nstatic void die(const char*m){if(upi_handler_len>0){snprintf(upi_error_msg,sizeof upi_error_msg,\"%s\",m);longjmp(upi_handlers[--upi_handler_len],1);}if(upi_line&&upi_file[0])fprintf(stderr,\"error line %d column %d in %s: %s\\n\",upi_line,upi_col?upi_col:1,upi_file,m);else if(upi_line)fprintf(stderr,\"error line %d column %d: %s\\n\",upi_line,upi_col?upi_col:1,m);else fprintf(stderr,\"error: %s\\n\",m);for(int i=upi_depth-1;i>=0;i--)fprintf(stderr,\"  called from %s at line %d column %d in %s\\n\",upi_call_names[i],upi_call_lines[i],upi_call_cols[i]?upi_call_cols[i]:1,upi_call_files[i]);exit(1);}\nstatic void* xmalloc(size_t n){void*p=malloc(n?n:1);if(!p)die(\"out of memory\");return p;}\n" to file path
     append "static char* xstrdup(const char*s){char*p=strdup(s?s:\"\");if(!p)die(\"out of memory\");return p;}\nstatic Value mk(int kind){Value v;v.kind=kind;v.num=0;v.str=NULL;v.items=NULL;v.keys=NULL;v.len=0;v.cap=0;return v;}\nstatic Value num(double n){Value v=mk(0);v.num=n;return v;}\nstatic Value str(const char*s){Value v=mk(1);v.str=xstrdup(s);return v;}\nstatic Value nothingv(void){return mk(4);}\nstatic Value timev(double t){Value v=mk(5);v.num=t;return v;}\n" to file path
     append "static Value copyv(Value v){Value r=v;r.cap=v.len;if(v.kind==2||v.kind==3){r.items=xmalloc(sizeof(Value)*(v.len?v.len:1));for(int i=0;i<v.len;i++)r.items[i]=v.items[i];if(v.kind==3){r.keys=xmalloc(sizeof(char*)*(v.len?v.len:1));for(int i=0;i<v.len;i++)r.keys[i]=xstrdup(v.keys[i]);}}return r;}\nstatic Value listv(int n,Value*items){Value v=mk(2);v.len=n;v.cap=n;v.items=xmalloc(sizeof(Value)*(n?n:1));for(int i=0;i<n;i++)v.items[i]=copyv(items[i]);return v;}\n" to file path
     append "static Value recordv(int n,Value*pairs){Value v=mk(3);v.len=n;v.cap=n;v.items=xmalloc(sizeof(Value)*(n?n:1));v.keys=xmalloc(sizeof(char*)*(n?n:1));for(int i=0;i<n;i++){if(pairs[2*i].kind!=1)die(\"record field name must be text\");v.keys[i]=xstrdup(pairs[2*i].str);v.items[i]=copyv(pairs[2*i+1]);}return v;}\nstatic int truthy(Value v){if(v.kind==0)return v.num!=0;if(v.kind==5)return 1;if(v.kind==1)return v.str&&v.str[0];if(v.kind==4)return 0;return v.len>0;}\nstatic double num_of(Value v){if(v.kind!=0)die(\"expected a number\");return v.num;}\nstatic const char* text_of(Value v){if(v.kind!=1)die(\"expected text\");return v.str;}\n" to file path
-    append "static Value upi_globals;static Value recordv(int,Value*);static void enter_call(const char*name){if(upi_depth>=512)die(\"calls nested too deep\");upi_call_names[upi_depth]=name;upi_call_lines[upi_depth]=upi_line;upi_call_files[upi_depth]=upi_file;upi_depth++;}\nstatic void leave_call(void){if(upi_depth>0)upi_depth--;}\ntypedef struct{char*buf;size_t len,cap;} SB;\nstatic void sb_put(SB*b,const char*s){size_t n=strlen(s);if(b->len+n+1>b->cap){b->cap=(b->len+n+1)*2;b->buf=realloc(b->buf,b->cap);if(!b->buf)die(\"out of memory\");}memcpy(b->buf+b->len,s,n+1);b->len+=n;}\n" to file path
+    append "static Value upi_globals;static Value recordv(int,Value*);static void enter_call(const char*name){if(upi_depth>=512)die(\"calls nested too deep\");upi_call_names[upi_depth]=name;upi_call_lines[upi_depth]=upi_line;upi_call_cols[upi_depth]=upi_col;upi_call_files[upi_depth]=upi_file;upi_depth++;}\nstatic void leave_call(void){if(upi_depth>0)upi_depth--;}\ntypedef struct{char*buf;size_t len,cap;} SB;\nstatic void sb_put(SB*b,const char*s){size_t n=strlen(s);if(b->len+n+1>b->cap){b->cap=(b->len+n+1)*2;b->buf=realloc(b->buf,b->cap);if(!b->buf)die(\"out of memory\");}memcpy(b->buf+b->len,s,n+1);b->len+=n;}\n" to file path
     append "static void sb_json_str(SB*b,const char*s){sb_put(b,\"\\\"\");for(const unsigned char*p=(const unsigned char*)s;*p;p++){char tmp[8];if(*p=='\"')sb_put(b,\"\\\\\\\"\");else if(*p=='\\\\')sb_put(b,\"\\\\\\\\\");else if(*p=='\\n')sb_put(b,\"\\\\n\");else if(*p=='\\r')sb_put(b,\"\\\\r\");else if(*p=='\\t')sb_put(b,\"\\\\t\");else if(*p<0x20){snprintf(tmp,sizeof tmp,\"\\\\u%04x\",*p);sb_put(b,tmp);}else{tmp[0]=*p;tmp[1]=0;sb_put(b,tmp);}}sb_put(b,\"\\\"\");}\n" to file path
     append "static long long days_from_civil(int y,int m,int d){y-=m<=2;long long era=(y>=0?y:y-399)/400;unsigned yoe=(unsigned)(y-era*400);unsigned doy=(153*(m+(m>2?-3:9))+2)/5+d-1;unsigned doe=yoe*365+yoe/4-yoe/100+doy;return era*146097+(long long)doe-719468;}\nstatic void civil_from_days(long long z,int*y,int*m,int*d){z+=719468;long long era=(z>=0?z:z-146096)/146097;unsigned doe=(unsigned)(z-era*146097);unsigned yoe=(doe-doe/1460+doe/36524-doe/146096)/365;long long yy=(long long)yoe+era*400;unsigned doy=doe-(365*yoe+yoe/4-yoe/100);unsigned mp=(5*doy+2)/153;*d=doy-(153*mp+2)/5+1;*m=mp+(mp<10?3:-9);*y=(int)(yy+(*m<=2));}\n" to file path
     append "typedef struct{int year,month,day,hour,minute,second;} Parts;\nstatic Parts time_parts(double t){long long s=(long long)floor(t);long long days=s/86400;long long rem=s%86400;if(rem<0){rem+=86400;days--;}Parts p;civil_from_days(days,&p.year,&p.month,&p.day);p.hour=rem/3600;p.minute=(rem%3600)/60;p.second=rem%60;return p;}\n" to file path
@@ -1341,6 +1448,150 @@ to load_file path:
         let i be i + 1
     give 1
 
+to types_compatible expected and actual:
+    when expected == "" or actual == "":
+        give 1
+    when expected == actual:
+        give 1
+    when expected == "list" and (actual == "list" or actual starts with "list of "):
+        give 1
+    when expected starts with "list of " and actual == "list":
+        give 1
+    when expected starts with "list of " and actual starts with "list of ":
+        give types_compatible(substring of expected from 9 to length of expected, substring of actual from 9 to length of actual)
+    when expected == "record" and (actual == "record" or actual starts with "record with "):
+        give 1
+    when expected starts with "record with " and actual == "record":
+        give 1
+    give 0
+
+to infer_toks toks:
+    when length of toks == 0:
+        give ""
+    let kind be item 1 of item 1 of toks
+    let text be item 2 of item 1 of toks
+    when kind == "num" or text == "true" or text == "false":
+        give "number"
+    when kind == "str":
+        give "text"
+    when text == "nothing":
+        give "nothing"
+    when text == "now" or text == "today":
+        give "date"
+    when text == "empty" and length of toks >= 2 and item 2 of item 2 of toks == "list":
+        give "list"
+    when text == "empty" and length of toks >= 2 and item 2 of item 2 of toks == "record":
+        give "record"
+    when text == "list" and length of toks >= 2 and item 2 of item 2 of toks == "of":
+        give "list"
+    when kind == "word" and type_vars contains text:
+        give field (text) of type_vars
+    when kind == "word" and type_rets contains text:
+        give field (text) of type_rets
+    when length of toks >= 3:
+        let op be item 2 of item 2 of toks
+        when op == "+" or op == "-" or op == "*" or op == "/" or op == "%":
+            when kind == "num" or (item 1 of item 3 of toks == "num"):
+                when kind == "str" or item 1 of item 3 of toks == "str":
+                    give "text"
+                give "number"
+            when kind == "str" or item 1 of item 3 of toks == "str":
+                give "text"
+    give ""
+
+to typecheck_program:
+    let i be 1
+    while i <= length of src_lines:
+        let toks be lex line_text i
+        when length of toks >= 1:
+            let word be item 2 of item 1 of toks
+            when word == "to" and length of toks >= 2:
+                let fname be item 2 of item 2 of toks
+                let k be 3
+                let params be empty list
+                let ptypes be empty list
+                while k <= length of toks and item 2 of item k of toks != ":" and item 2 of item k of toks != "giving":
+                    when item 2 of item k of toks == "many" or item 2 of item k of toks == "and":
+                        let k be k + 1
+                    otherwise:
+                        add item 2 of item k of toks to params
+                        let k be k + 1
+                        let pt be ""
+                        when k <= length of toks and item 2 of item k of toks == "as":
+                            let etoks be empty list
+                            let epos be 1
+                            let k be k + 1
+                            let depth_toks be empty list
+                            while k <= length of toks and item 2 of item k of toks != ":" and item 2 of item k of toks != "giving" and (item 2 of item k of toks != "and" or length of depth_toks > 0):
+                                add item k of toks to depth_toks
+                                when item 2 of item k of toks == "record" or item 2 of item k of toks == "list":
+                                    add "d" to depth_toks
+                                let k be k + 1
+                            let etoks be depth_toks
+                            let epos be 1
+                            let pt be read_type
+                        add pt to ptypes
+                let ret be ""
+                when k <= length of toks and item 2 of item k of toks == "giving":
+                    let etoks be empty list
+                    let n be k + 1
+                    while n <= length of toks and item 2 of item n of toks != ":":
+                        add item n of toks to etoks
+                        let n be n + 1
+                    let epos be 1
+                    let ret be read_type
+                set field fname of type_params to params
+                set field fname of type_param_types to ptypes
+                set field fname of type_rets to ret
+            when (word == "let" or word == "global") and length of toks >= 4:
+                let vname be item 2 of item 2 of toks
+                let ann be ""
+                let be_at be 3
+                when item 2 of item 3 of toks == "as":
+                    let etoks be empty list
+                    let n be 4
+                    while n <= length of toks and item 2 of item n of toks != "be":
+                        add item n of toks to etoks
+                        let n be n + 1
+                    let epos be 1
+                    let ann be read_type
+                    let be_at be n
+                when be_at <= length of toks and item 2 of item be_at of toks == "be":
+                    let rhs be empty list
+                    let n be be_at + 1
+                    while n <= length of toks:
+                        add item n of toks to rhs
+                        let n be n + 1
+                    let got be infer_toks rhs
+                    when ann != "" and types_compatible(ann, got) == 0:
+                        let eline be line_no i
+                        let current_file be line_file i
+                        let ecol be 1
+                        fail "type mismatch: " + vname + " expects " + ann + ", got " + got
+                    when ann != "":
+                        set field vname of type_vars to ann
+                    otherwise:
+                        when got != "":
+                            set field vname of type_vars to got
+            when word == "give" and current_check_fn != "":
+                let rhs be empty list
+                let n be 2
+                while n <= length of toks:
+                    add item n of toks to rhs
+                    let n be n + 1
+                let got be infer_toks rhs
+                let ret be field (current_check_fn) of type_rets
+                when ret != "" and types_compatible(ret, got) == 0:
+                    let eline be line_no i
+                    let current_file be line_file i
+                    let ecol be 1
+                    fail "type mismatch: give expects " + ret + ", got " + got
+        when length of toks >= 1 and item 2 of item 1 of toks == "to":
+            let current_check_fn be item 2 of item 2 of toks
+        when line_indent i == 0 and length of toks >= 1 and item 2 of item 1 of toks != "to":
+            let current_check_fn be ""
+        let i be i + 1
+
 to main:
     when length of arguments < 2:
         show "usage: upi selfhost/compiler.upi program.upi program.c"
@@ -1349,6 +1600,7 @@ to main:
     let output_path be item 2 of arguments
     let ignored be load_file source_path
     collect_top
+    typecheck_program
     let lpos be 1
     when length of src_lines > 0:
         parse_block line_indent 1

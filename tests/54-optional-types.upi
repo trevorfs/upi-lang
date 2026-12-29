@@ -1,0 +1,17 @@
+let name as text be "lopan"
+let age as number be 30
+let scores as list of number be list of 10 and 20
+let user as record with name as text and age as number be record with name "lopan" and age 30
+show name then age
+show scores
+show field "name" of user
+
+to add a as number and b as number giving number:
+    give a + b
+
+show add(2, 3)
+
+to greet name as text giving text:
+    give "hello " + name
+
+show greet "upi"

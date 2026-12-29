@@ -590,6 +590,50 @@ if "$BIN" examples/stdlib-http.upi >"$tmp/out" 2>"$tmp/err" && \
 else
     echo "FAIL stdlib-http-example"; cat "$tmp/out" "$tmp/err"; fail=$((fail+1))
 fi
+# v0.7: upi check reports type errors; stack traces carry columns;
+# the language server answers diagnostics, hover, and definition.
+printf 'let n as number be "x"\n' > "$tmp/check-type.upi"
+if "$BIN" check "$tmp/check-type.upi" >"$tmp/out" 2>"$tmp/err"; then
+    echo "FAIL check-type-mismatch (no error)"; fail=$((fail+1))
+elif grep -q "type mismatch" "$tmp/err" && grep -q "column" "$tmp/err"; then
+    echo "PASS check-type-mismatch"; pass=$((pass+1))
+else
+    echo "FAIL check-type-mismatch"; cat "$tmp/err"; fail=$((fail+1))
+fi
+printf 'let n as integer be 1\n' > "$tmp/check-unk.upi"
+if "$BIN" check "$tmp/check-unk.upi" >"$tmp/out" 2>"$tmp/err"; then
+    echo "FAIL check-unknown-type (no error)"; fail=$((fail+1))
+elif grep -q "unknown type" "$tmp/err"; then
+    echo "PASS check-unknown-type"; pass=$((pass+1))
+else
+    echo "FAIL check-unknown-type"; cat "$tmp/err"; fail=$((fail+1))
+fi
+printf 'to inner:\n    give 1 / 0\nto outer:\n    give inner\nshow outer\n' > "$tmp/stack.upi"
+if "$BIN" "$tmp/stack.upi" >"$tmp/out" 2>"$tmp/err"; then
+    echo "FAIL stack-column-vm (no error)"; fail=$((fail+1))
+elif grep -q "called from inner at line 4 column" "$tmp/err" && \
+     grep -q "called from outer at line 5 column" "$tmp/err"; then
+    echo "PASS stack-column-vm"; pass=$((pass+1))
+else
+    echo "FAIL stack-column-vm"; cat "$tmp/err"; fail=$((fail+1))
+fi
+if "$BIN" --tree "$tmp/stack.upi" >"$tmp/out" 2>"$tmp/err"; then
+    echo "FAIL stack-column-tree (no error)"; fail=$((fail+1))
+elif grep -q "called from inner at line 4 column" "$tmp/err" && \
+     grep -q "called from outer at line 5 column" "$tmp/err"; then
+    echo "PASS stack-column-tree"; pass=$((pass+1))
+else
+    echo "FAIL stack-column-tree"; cat "$tmp/err"; fail=$((fail+1))
+fi
+if command -v node >/dev/null 2>&1; then
+    if node tests/lsp_test.js >"$tmp/lsp.out" 2>"$tmp/lsp.err" && grep -q "0 failed" "$tmp/lsp.out"; then
+        echo "PASS lsp-protocol"; pass=$((pass+1))
+    else
+        echo "FAIL lsp-protocol"; cat "$tmp/lsp.out" "$tmp/lsp.err"; fail=$((fail+1))
+    fi
+else
+    echo "SKIP lsp-protocol (node not found)"
+fi
 rm -rf "$tmp"
 rm -f tests/file-test.txt
 echo "$pass passed, $fail failed"

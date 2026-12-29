@@ -1,8 +1,12 @@
 {
   "name": "upi-lang",
   "displayName": "Upi Language Support",
-  "description": "Syntax highlighting and snippets for Upi (.upi), a programming language that reads like English sentences.",
-  "version": "0.1.0",
+  "description": "Syntax highlighting, snippets, and a lightweight language server for Upi (.upi).",
+  "version": "0.7.0",
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:upi"
+  ],
   "publisher": "trevorfs",
   "license": "MIT",
   "icon": "images/icon.png",
@@ -15,7 +19,8 @@
   },
   "categories": [
     "Programming Languages",
-    "Snippets"
+    "Snippets",
+    "Linters"
   ],
   "keywords": [
     "upi",
@@ -47,6 +52,16 @@
         "language": "upi",
         "path": "./snippets/upi.json"
       }
-    ]
+    ],
+    "configuration": {
+      "title": "Upi",
+      "properties": {
+        "upi.executablePath": {
+          "type": "string",
+          "default": "upi",
+          "description": "Path to the native upi binary used by the language server for diagnostics (upi check)."
+        }
+      }
+    }
   }
 }

@@ -10,9 +10,9 @@ This file is the plan from the current tree to v1.0. Syntax and
 behavior can still change before v1.0; each milestone lists what
 must be true before that version is tagged.
 
-## Where v0.6 already is
+## Where v0.7 already is
 
-The current tree is **v0.6 (experimental)**. See
+The current tree is **v0.7 (experimental)**. See
 [CHANGELOG.md](CHANGELOG.md). It already includes:
 
 - A native C interpreter in [`native/upi.c`](native/upi.c): tokenizer,
@@ -83,15 +83,19 @@ This milestone is implemented on the current tree:
 Goal: larger programs get optional checks and editor help without
 changing the untyped language.
 
+This milestone is implemented on the current tree:
+
 - **Optional type annotations**, one syntax, validated by
   `upi check`. Unannotated programs keep today's dynamic behavior.
+  Annotations use `as TYPE` on variables and parameters, and
+  `giving TYPE` on functions. Types follow Upi's data model:
+  `number`, `text`, `nothing`, `date`, `list` / `list of TYPE`,
+  and `record` / `record with FIELD as TYPE`.
 - **A lightweight LSP** wired into [`tools/vscode-upi/`](tools/vscode-upi/)
   for diagnostics, hover, and go-to-definition on `.upi` files.
 - **Full runtime stack traces**: file, line, column, and call stack
-  on uncaught errors. Current errors already print file, line,
-  column, and a call stack with file and line; v0.7 fills the
-  remaining gaps (column on every frame, same shape on every
-  backend that reports errors).
+  on uncaught errors, with column on every frame and the same
+  shape on every backend that reports errors.
 
 ## v0.8 — Ecosystem and VM reliability
 

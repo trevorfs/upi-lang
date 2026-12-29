@@ -102,9 +102,9 @@ check('otherwise when chains (else-if)', () => {
   runEq('let x be 2\nwhen x > 0:\n    when x == 1:\n        show "one"\n' +
         '    otherwise when x == 2:\n        show "two"\n    otherwise:\n        show "many"\n' +
         'otherwise:\n    show "neg"\n', 'two\n');
-  runErr('otherwise:\n    show 1\n', /line 1: "otherwise" without a matching/);
+  runErr('otherwise:\n    show 1\n', /line 1 column \d+: "otherwise" without a matching/);
   runErr('when 0:\n    show 1\notherwise:\n    show 2\notherwise when 1:\n    show 3\n',
-         /line 5: "otherwise" without a matching/);
+         /line 5 column \d+: "otherwise" without a matching/);
 });
 check('break and continue in while/repeat/for each', () => {
   runEq('let i be 0\nwhile 1:\n    let i be i + 1\n    when i == 3:\n        continue\n' +
@@ -115,11 +115,11 @@ check('break and continue in while/repeat/for each', () => {
   runEq('for each a in list of 1 and 2 and 3:\n    for each b in list of 10 and 20 and 30:\n' +
         '        when b == 20:\n            break\n        show a then b\n',
         '1 10\n2 10\n3 10\n');
-  runErr('break\n', /line 1: "break" outside a loop/);
-  runErr('continue\n', /line 1: "continue" outside a loop/);
+  runErr('break\n', /line 1 column \d+: "break" outside a loop/);
+  runErr('continue\n', /line 1 column \d+: "continue" outside a loop/);
   // a function defined inside a loop still cannot break it
   runErr('repeat 3 times:\n    to f:\n        break\n    show f\n',
-         /line 3: "break" outside a loop/);
+         /line 3 column \d+: "break" outside a loop/);
 });
 check('try catches runtime errors into error (otherwise error: and otherwise:)', () => {
   runEq('try:\n    show 1 / 0\notherwise error:\n    show "caught" then error\nshow "after"\n',
@@ -186,7 +186,7 @@ check('contextual keywords: length/date/item etc. as variables', () => {
 });
 check('number of / text of / substring of ... from ... to ...', () => {
   runEq('show number of "42" + 1\nshow number of " -3.5 "\nshow number of 7\n', '43\n-3.5\n7\n');
-  runErr('show number of "42abc"\n', /line 1: that text is not a number/);
+  runErr('show number of "42abc"\n', /line 1 column \d+: that text is not a number/);
   runErr('show number of ""\n', /that text is not a number/);
   runEq('show text of 42 + "!"\nshow text of "hi"\nshow text of nothing\n' +
         'show text of list of 1 and 2\n', '42!\nhi\nnothing\n[1, 2]\n');
@@ -219,7 +219,7 @@ check('copy-on-write: aliases never see each other\'s edits', () => {
 });
 check('errors carry line and function stack', () => {
   runErr('to inner:\n    give 1 / 0\nto outer:\n    give inner\nshow outer\n',
-         /line 2: division by zero\n {2}in function "inner" called at line 4\n {2}in function "outer" called at line 5/);
+         /error line 2 column \d+: division by zero\n {2}called from inner at line 4 column \d+\n {2}called from outer at line 5 column \d+/);
   // in a handler, error is the bare message text
   runEq('to inner:\n    give 1 / 0\ntry:\n    show inner\notherwise error:\n    show error\n',
         'division by zero\n');
