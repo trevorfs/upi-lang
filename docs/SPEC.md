@@ -1,7 +1,7 @@
 # Upi language specification
 
 This document describes Upi as implemented on the current tree
-(`VERSION` 1.0). The reference implementation is the native interpreter in
+(`VERSION` 1.0.1). The reference implementation is the native interpreter in
 [`native/upi.c`](../native/upi.c). The self-hosted compiler in
 [`selfhost/compiler.upi`](../selfhost/compiler.upi) compiles the
 same language to C, with the differences listed at the end.
@@ -115,7 +115,7 @@ Otherwise they are ordinary names (`let then be 1`, `let length be 7`,
   `starts`, `ends`, `matches`, `find`, `extract`, `parse`, `json`, `http`, `read`, `file`,
   `arguments`, `now`, `today`, `date`, `moment`, `time`, `year`,
   `month`, `day`, `hour`, `minute`, `second`, `weekday`,
-  `timestamp`, `number`, `text`, `substring`, `nothing`
+  `timestamp`, `number`, `text`, `substring`, `byte`, `nothing`
 - Duration units: `second(s)`, `minute(s)`, `hour(s)`, `day(s)`,
   `week(s)`
 
@@ -332,6 +332,7 @@ present, the word is a name.
 - `replace a with b in t`
 - `split t by sep`, `join list with sep`
 - `substring of t from a to b` — 1-based, inclusive
+- `byte i of t` — byte/character code of text `t` at 1-based index `i`
 - `number of t`, `text of v`
 
 **Regex** (same dialect on native, `--tree`, self-host, and playground)
@@ -731,8 +732,12 @@ upi --help
 ```
 
 `upi build` compiles a program to a standalone native binary through
-C, using the system C compiler (`cc`, `gcc`, or `clang`). Typed
-`number` functions and loops emit unboxed `double` code. The compiled
+C, using the system C compiler (`cc`, `gcc`, or `clang`). It finds
+the compiled runtime next to the source tree, next to the `upi`
+executable, or from sources embedded in the `upi` binary, so a
+release tarball works from any working directory. Typed
+`number` functions and loops emit unboxed `double` code, and
+`list of number` indexing uses fast get/set helpers. The compiled
 runtime reference-counts heap values and reclaims remaining objects
 at shutdown.
 

@@ -28,9 +28,11 @@ plus `share/upi/stdlib/` under `~/.local` (override with
 | `upi-<version>-macos-arm64.tar.gz` | macOS, Apple Silicon |
 | `upi-<version>-macos-x86_64.tar.gz` | macOS, Intel |
 
-Each tarball contains `upi`, `stdlib/`, `README.md`, and `LICENSE`
-under a top-level `upi-<version>-<os>-<arch>/` directory, with a
-matching `.tar.gz.sha256` next to it. To install by hand:
+Each tarball contains `upi`, `stdlib/`, `native/` runtime sources
+for `upi build`, `README.md`, and `LICENSE` under a top-level
+`upi-<version>-<os>-<arch>/` directory, with a matching
+`.tar.gz.sha256` next to it. `upi build` also works from the
+embedded runtime if only the binary is copied. To install by hand:
 
 ```sh
 sha256sum -c upi-<version>-linux-x86_64.tar.gz.sha256  # shasum -a 256 -c on macOS

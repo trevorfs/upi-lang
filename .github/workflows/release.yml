@@ -67,9 +67,10 @@ jobs:
           set -euo pipefail
           version="${RELEASE_TAG}"
           name="upi-${version}-${{ matrix.target }}"
-          mkdir -p "dist/${name}/stdlib"
+          mkdir -p "dist/${name}/stdlib" "dist/${name}/native"
           cp upi "dist/${name}/upi"
           cp stdlib/*.upi "dist/${name}/stdlib/"
+          cp native/upi_rt.c native/upi_rt.h native/upi_regex.h "dist/${name}/native/"
           cp README.md LICENSE "dist/${name}/"
           tar -czf "dist/${name}.tar.gz" -C dist "${name}"
           cd dist

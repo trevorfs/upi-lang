@@ -1,0 +1,45 @@
+to fib n as number giving number:
+    when n < 2:
+        give n
+    give fib(n - 1) + fib(n - 2)
+
+to rem a as number and b as number giving number:
+    give a % b
+
+to quot a as number and b as number giving number:
+    give a / b
+
+to helper x:
+    give x + 1
+
+to mixed n as number giving number:
+    give helper(n) + fib(5)
+
+to sum_list xs as list of number giving number:
+    let total as number be 0
+    for each n in xs:
+        let total be total + n
+    give total
+
+to partition n as number giving number:
+    let dp as list of number be empty list
+    let i as number be 0
+    while i <= n:
+        add 0 to dp
+        let i be i + 1
+    set item 1 of dp to 1
+    let k as number be 1
+    while k <= n:
+        let j as number be k
+        while j <= n:
+            set item (j + 1) of dp to (item (j + 1) of dp) + (item (j - k + 1) of dp)
+            let j be j + 1
+        let k be k + 1
+    give item (n + 1) of dp
+
+show fib(10)
+show rem(10, 3)
+show quot(10, 4)
+show mixed(10)
+show sum_list(list of 1 and 2 and 3)
+show partition(10)

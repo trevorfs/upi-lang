@@ -8,6 +8,7 @@ const BUILTINS = {
   first: 'first of list or text',
   last: 'last of list or text',
   item: 'item N of list or text (1-based)',
+  byte: 'byte N of text — byte/character code at a 1-based index',
   list: 'list of a and b and c',
   empty: 'empty list / empty record',
   record: 'record with name "lopan" and age 30',

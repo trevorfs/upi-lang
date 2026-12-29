@@ -32,7 +32,7 @@
 </style>
 </head>
 <body>
-<div class="brand"><img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201024%201024%22%3E%3Crect%20x%3D%2264%22%20y%3D%2264%22%20width%3D%22896%22%20height%3D%22896%22%20rx%3D%22220%22%20fill%3D%22%230a0a0c%22%2F%3E%3Ctext%20x%3D%22512%22%20y%3D%22640%22%20text-anchor%3D%22middle%22%20font-family%3D%22Inter%2C%20Arial%2C%20sans-serif%22%20font-size%3D%22430%22%20font-weight%3D%22800%22%20letter-spacing%3D%22-18%22%20fill%3D%22%23fff%22%3Eup%C4%B1%3C%2Ftext%3E%3Ccircle%20cx%3D%22760%22%20cy%3D%22360%22%20r%3D%2237%22%20fill%3D%22%23a3e635%22%2F%3E%3C%2Fsvg%3E" alt="Upi logo" width="48" height="48"><h1>Upi Playground <span class="badge">1.0</span></h1></div>
+<div class="brand"><img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201024%201024%22%3E%3Crect%20x%3D%2264%22%20y%3D%2264%22%20width%3D%22896%22%20height%3D%22896%22%20rx%3D%22220%22%20fill%3D%22%230a0a0c%22%2F%3E%3Ctext%20x%3D%22512%22%20y%3D%22640%22%20text-anchor%3D%22middle%22%20font-family%3D%22Inter%2C%20Arial%2C%20sans-serif%22%20font-size%3D%22430%22%20font-weight%3D%22800%22%20letter-spacing%3D%22-18%22%20fill%3D%22%23fff%22%3Eup%C4%B1%3C%2Ftext%3E%3Ccircle%20cx%3D%22760%22%20cy%3D%22360%22%20r%3D%2237%22%20fill%3D%22%23a3e635%22%2F%3E%3C%2Fsvg%3E" alt="Upi logo" width="48" height="48"><h1>Upi Playground <span class="badge">1.0.1</span></h1></div>
 <p class="sub">Upi is a simple programming language that reads like English sentences.
 Write code, press <b>Run</b>, see the output. No install needed.
 New here? Choose <b>start: hello</b>, then the other start examples, or follow
@@ -444,6 +444,12 @@ Blocks are indented with 4 spaces. Full syntax is in the
         const index = this.parseUnary();
         this.expectWord('of');
         return { kind: 'itemOf', index, expr: this.parseUnary(), line: this.line };
+      }
+      if (word === 'byte' && this.startsValueAt(1, true) && this.hasTopLevelOf()) {
+        this.next();
+        const index = this.parseUnary();
+        this.expectWord('of');
+        return { kind: 'byteOf', index, expr: this.parseUnary(), line: this.line };
       }
       if (word === 'trim' && this.startsValueAt(1, false) &&
           this.functions.trim === undefined) {
@@ -893,6 +899,7 @@ Blocks are indented with 4 spaces. Full syntax is in the
         return '';
       }
       case 'unary': case 'not': case 'and': case 'or': case 'compare': return 'number';
+      case 'byteOf': case 'lengthOf': case 'numberOf': return 'number';
       case 'binary': {
         if (node.op === '+') {
           const l = inferExpr(node.left, env, functions);
@@ -1746,6 +1753,15 @@ Blocks are indented with 4 spaces. Full syntax is in the
             throw new UpiError(`item ${idx} does not exist`, node.line);
           return markShared(v[idx - 1]);
         }
+        case 'byteOf': {
+          const v = evalExpr(node.expr, env);
+          const idx = needNumber(evalExpr(node.index, env), node.line);
+          if (typeof v !== 'string')
+            throw new UpiError('byte needs text', node.line);
+          if (!Number.isInteger(idx) || idx < 1 || idx > v.length)
+            throw new UpiError(`byte index out of range (1 to ${v.length})`, node.line);
+          return v.charCodeAt(idx - 1);
+        }
         case 'uppercaseOf': return needText(evalExpr(node.expr, env), node.line).toUpperCase();
         case 'lowercaseOf': return needText(evalExpr(node.expr, env), node.line).toLowerCase();
         case 'trim': return needText(evalExpr(node.expr, env), node.line).trim();
@@ -2071,7 +2087,7 @@ Blocks are indented with 4 spaces. Full syntax is in the
     return { output: output.join('\n') + (output.length ? '\n' : ''), files: Object.fromEntries(files) };
   }
 
-  return { run, UpiError, version: '1.0 (playground)' };
+  return { run, UpiError, version: '1.0.1 (playground)' };
 });
 </script>
 <!-- END INLINED UPI INTERPRETER -->

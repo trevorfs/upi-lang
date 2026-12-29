@@ -43,6 +43,7 @@ void uv_show_value(UVal v, int space);
 void uv_show_end(void);
 
 UVal uv_get(const char *name);
+int uv_try_get(const char *name, UVal *out);
 void uv_set(const char *name, UVal v);
 void uv_push_scope(void);
 void uv_pop_scope(void);
@@ -125,5 +126,18 @@ void uv_serve(UVal port, UVal host, UVal (*handler)(UVal request));
 double uv_as_num(UVal v);
 UVal uv_from_num(double n);
 double uv_checked(double result, double a, double b);
+
+double uv_nn_add(double a, double b);
+double uv_nn_sub(double a, double b);
+double uv_nn_mul(double a, double b);
+double uv_nn_div(double a, double b);
+double uv_nn_mod(double a, double b);
+double uv_nn_neg(double a);
+
+double uv_length_num(UVal v);
+double uv_list_get_num(UVal list, double idx);
+void uv_list_set_num(UVal *list, double idx, double v);
+void uv_list_push_num(UVal *list, double v);
+double uv_byte(UVal idx, UVal text);
 
 #endif

@@ -76,7 +76,10 @@ all: native/upi
 
 # FORCE: switching TLS=1/TLS=0 must rebuild even if the binary is newer
 # than the source, otherwise the old flavor would silently stay.
-native/upi: native/upi.c native/upi_regex.h native/upi_emit.inc native/upi_packages.inc native/upi_rt.c native/upi_rt.h FORCE
+native/upi_rt_embed.h: native/upi_rt.c native/upi_rt.h native/upi_regex.h tools/embed_rt.py
+	python3 tools/embed_rt.py > $@
+
+native/upi: native/upi.c native/upi_regex.h native/upi_emit.inc native/upi_packages.inc native/upi_rt.c native/upi_rt.h native/upi_rt_embed.h FORCE
 	$(CC) $(CFLAGS) $(TLS_CFLAGS) -o $@ native/upi.c $(TLS_LDFLAGS) -lm -pthread
 
 # Release workflow copies ./upi into the tarball. Keep this name.

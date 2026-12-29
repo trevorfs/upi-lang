@@ -2,6 +2,20 @@
 
 All notable changes to Upi are recorded here.
 
+## v1.0.1 — 2026-12-29
+
+- `VERSION` is 1.0.1. `upi --version` prints `Upi 1.0.1`.
+- `upi build` works from a downloaded release tarball and from any
+  working directory. The compiled runtime is embedded in the `upi`
+  binary, resolved relative to the executable when present, and
+  packaged as `native/upi_rt.c` in release tarballs.
+- Typed `upi build` functions (`as number` / `giving number`,
+  including mixed calls, recursion, loops, and list indexing) emit
+  valid C. Number arithmetic is unboxed, and `list of number`
+  get/set is a fast path so compiled DP/array programs beat the VM.
+- New builtin `byte i of text` returns the byte/character code at a
+  1-based index.
+
 ## v1.0 — 2026-12-29
 
 - `VERSION` is 1.0. `upi --version` prints `Upi 1.0 (https)` or
