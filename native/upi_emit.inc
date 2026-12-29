@@ -565,6 +565,12 @@ static int find_runtime_sources(char *rt_c, char *rt_h, char *rx_h, size_t cap) 
 
 static int build_command(int argc, char **argv) {
     if (argc < 2 || strcmp(argv[1], "build")) return -1;
+#ifdef UPI_NO_PROCESS
+    fprintf(stderr,
+            "error: upi build is native only "
+            "(not available in the browser playground)\n");
+    return 1;
+#else
     const char *src = NULL, *output = NULL;
     for (int i = 2; i < argc; i++) {
         if (!strcmp(argv[i], "-o") && i + 1 < argc) output = argv[++i];
@@ -638,4 +644,5 @@ static int build_command(int argc, char **argv) {
         return 1;
     }
     return 0;
+#endif
 }

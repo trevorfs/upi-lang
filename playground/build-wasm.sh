@@ -9,7 +9,15 @@
 set -eu
 cd "$(dirname "$0")/.."
 SDK="${WASI_SDK:-/opt/wasi-sdk}"
-CLANG="${CLANG:-clang}"
+# Prefer the SDK clang so the link step finds wasm-ld even when the
+# host clang has no WebAssembly linker (common on developer machines).
+if [ -z "${CLANG:-}" ]; then
+    if [ -x "$SDK/bin/clang" ]; then
+        CLANG="$SDK/bin/clang"
+    else
+        CLANG=clang
+    fi
+fi
 if [ ! -d "$SDK/share/wasi-sysroot" ]; then
     echo "error: WASI SDK not found at $SDK (set WASI_SDK=/path/to/wasi-sdk)" >&2
     echo "download: https://github.com/WebAssembly/wasi-sdk/releases" >&2

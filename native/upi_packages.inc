@@ -276,9 +276,7 @@ static void split_git_url(const char *source, char *url, size_t url_cap,
     }
 }
 
-#if !defined(__wasi__) && !defined(__EMSCRIPTEN__)
-#include <sys/wait.h>
-
+#ifndef UPI_NO_PROCESS
 static int run_argv(char *const argv[]) {
     pid_t pid = fork();
     if (pid < 0) return 0;
@@ -335,7 +333,7 @@ static int run_argv_capture(char *const argv[], char *out, size_t cap) {
 #endif
 
 static int git_available(void) {
-#if defined(__wasi__) || defined(__EMSCRIPTEN__)
+#ifdef UPI_NO_PROCESS
     return 0;
 #else
     char *const argv[] = { "git", "--version", NULL };
@@ -344,7 +342,7 @@ static int git_available(void) {
 }
 
 static int git_clone_url(const char *url, const char *dest) {
-#if defined(__wasi__) || defined(__EMSCRIPTEN__)
+#ifdef UPI_NO_PROCESS
     (void)url; (void)dest;
     return 0;
 #else
@@ -359,7 +357,7 @@ static int git_clone_url(const char *url, const char *dest) {
 }
 
 static int git_checkout(const char *repo, const char *ref) {
-#if defined(__wasi__) || defined(__EMSCRIPTEN__)
+#ifdef UPI_NO_PROCESS
     (void)repo; (void)ref;
     return 0;
 #else
@@ -372,7 +370,7 @@ static int git_checkout(const char *repo, const char *ref) {
 }
 
 static int git_head_commit(const char *repo, char *out, size_t cap) {
-#if defined(__wasi__) || defined(__EMSCRIPTEN__)
+#ifdef UPI_NO_PROCESS
     (void)repo; (void)out; (void)cap;
     return 0;
 #else
@@ -385,11 +383,17 @@ static int git_head_commit(const char *repo, char *out, size_t cap) {
 }
 
 static int make_temp_dir(char *out, size_t cap) {
+#ifdef UPI_NO_PROCESS
+    /* WASI has no mkdtemp / temp directories. */
+    (void)out; (void)cap;
+    return 0;
+#else
     const char *tmpdir = getenv("TMPDIR");
     if (!tmpdir || !tmpdir[0]) tmpdir = "/tmp";
     if (snprintf(out, cap, "%s/upi-git-XXXXXX", tmpdir) >= (int)cap)
         return 0;
     return mkdtemp(out) != NULL;
+#endif
 }
 
 static int json_escape_ok(const char *s) {
@@ -641,6 +645,14 @@ static int install_from_tree(const char *src, const char *source_label,
 }
 
 static int install_git_url(const char *source, int verify_lock) {
+#ifdef UPI_NO_PROCESS
+    (void)verify_lock;
+    fprintf(stderr,
+            "error: Git package install is native only "
+            "(not available in the browser playground): '%s'\n",
+            source);
+    return 1;
+#else
     char url[1024], ref[256];
     split_git_url(source, url, sizeof(url), ref, sizeof(ref));
     if (!valid_git_url(url)) {
@@ -708,6 +720,7 @@ static int install_git_url(const char *source, int verify_lock) {
                                    commit, verify_lock);
     delete_package_dir(tmp, 0);
     return status;
+#endif
 }
 
 static int resolve_local_source(const char *source, char *src, size_t cap) {
