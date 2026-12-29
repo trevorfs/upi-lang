@@ -10,8 +10,8 @@
 # upi-<version>-<os>-<arch>/ and Homebrew strips it, so install
 # below sees upi, stdlib/, README.md, LICENSE at the top. Then:
 #   brew tap trevorfs/upi && brew install upi
-# Release binaries are built without TLS (see release.yml): http://
-# works, https:// is a clear error, never a silent downgrade.
+# Release binaries are built with TLS (see release.yml): http:// and
+# verified https:// both work. OpenSSL is linked statically.
 class Upi < Formula
   desc "Sentence-like programming language (experimental)"
   homepage "https://github.com/trevorfs/upi-lang"

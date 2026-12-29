@@ -41,8 +41,12 @@ cd upi-<version>-linux-x86_64
 
 Run from the extracted directory so `./stdlib` is found, or point
 `UPI_HOME` at the extracted directory. Release binaries are built
-without TLS: `http://` works, `https://` fails with a clear error
-(never a silent downgrade). Need https? Build from source below.
+with TLS: `http://` and verified `https://` both work, and
+`upi --version` prints `https`. OpenSSL is linked statically into
+the binary, so you do not need to install `libssl` to run it. HTTPS
+still verifies the server certificate against the system CA store
+(or the PEM file named by `UPI_CA_FILE`). A source build with
+`make TLS=0` remains http-only.
 (The `make dist` source tarball is a different file:
 `upi-<version>.tar.gz`, no OS/arch suffix.)
 

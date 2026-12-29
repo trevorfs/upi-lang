@@ -1,5 +1,6 @@
 # Built binary
 native/upi
+/upi
 
 # Installed packages (upi install) and demo project manifest
 upi_modules/

@@ -5,6 +5,8 @@ sentences, one per line. Blocks are indented; blank lines and `#`
 comment lines never end a block. The native interpreter tokenizes,
 parses to an AST, compiles to bytecode, and runs a stack VM
 (`--tree` runs the older tree executor with identical results).
+The formal grammar, precedence, and runtime rules are in
+[SPEC.md](SPEC.md).
 
 ## Values
 

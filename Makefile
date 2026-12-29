@@ -3,6 +3,10 @@
 #   make            build native/upi with HTTPS (OpenSSL TLS)
 #   make TLS=0      build http-only, no OpenSSL needed; https:// URLs
 #                   then fail with a clear error, never a downgrade
+#   make upi        build native/upi and copy it to ./upi
+#   make release    TLS build for prebuilt tarballs: link OpenSSL
+#                   statically (needs libssl.a/libcrypto.a) so the
+#                   binary runs without a matching libssl
 #   make test       build (with TLS unless TLS=0) and run all tests
 #   make bootstrap  build the self-hosting compiler from the shipped
 #                   seed (selfhost/bootstrap.c) with only a C compiler;
@@ -20,17 +24,36 @@
 CC ?= cc
 CFLAGS ?= -O2 -Wall -Wextra
 TLS ?= 1
+STATIC_TLS ?= 0
+UNAME_S := $(shell uname -s)
 
 ifeq ($(TLS),1)
   ifdef OPENSSL_PREFIX
+    OPENSSL_LIBDIR := $(OPENSSL_PREFIX)/lib
     TLS_CFLAGS := -DUPI_WITH_TLS -I$(OPENSSL_PREFIX)/include
-    TLS_LDFLAGS := -L$(OPENSSL_PREFIX)/lib -lssl -lcrypto
+    TLS_SHARED_LDFLAGS := -L$(OPENSSL_PREFIX)/lib -lssl -lcrypto
   else ifneq ($(shell command -v pkg-config 2>/dev/null),)
+    OPENSSL_LIBDIR := $(shell pkg-config --variable=libdir openssl 2>/dev/null)
     TLS_CFLAGS := -DUPI_WITH_TLS $(shell pkg-config --cflags openssl 2>/dev/null)
-    TLS_LDFLAGS := $(shell pkg-config --libs openssl 2>/dev/null || echo -lssl -lcrypto)
+    TLS_SHARED_LDFLAGS := $(shell pkg-config --libs openssl 2>/dev/null || echo -lssl -lcrypto)
   else
+    OPENSSL_LIBDIR :=
     TLS_CFLAGS := -DUPI_WITH_TLS
-    TLS_LDFLAGS := -lssl -lcrypto
+    TLS_SHARED_LDFLAGS := -lssl -lcrypto
+  endif
+  ifeq ($(STATIC_TLS),1)
+    ifeq ($(OPENSSL_LIBDIR),)
+      $(error STATIC_TLS=1 needs OPENSSL_PREFIX or pkg-config openssl so libssl.a can be found)
+    endif
+    ifeq ($(wildcard $(OPENSSL_LIBDIR)/libssl.a),)
+      $(error STATIC_TLS=1 needs $(OPENSSL_LIBDIR)/libssl.a and libcrypto.a)
+    endif
+    TLS_LDFLAGS := $(OPENSSL_LIBDIR)/libssl.a $(OPENSSL_LIBDIR)/libcrypto.a
+    ifeq ($(UNAME_S),Linux)
+      TLS_LDFLAGS += -ldl -pthread
+    endif
+  else
+    TLS_LDFLAGS := $(TLS_SHARED_LDFLAGS)
   endif
 else
   TLS_CFLAGS :=
@@ -43,6 +66,15 @@ all: native/upi
 # than the source, otherwise the old flavor would silently stay.
 native/upi: native/upi.c FORCE
 	$(CC) $(CFLAGS) $(TLS_CFLAGS) -o $@ native/upi.c $(TLS_LDFLAGS) -lm
+
+# Release workflow copies ./upi into the tarball. Keep this name.
+upi: native/upi
+	cp native/upi $@
+
+# Prebuilt GitHub release binaries: TLS on, OpenSSL linked statically.
+release: FORCE
+	$(MAKE) TLS=1 STATIC_TLS=1 native/upi
+	cp native/upi upi
 
 FORCE:
 
@@ -61,11 +93,11 @@ wasm:
 	sh playground/build-wasm.sh
 
 clean:
-	rm -f native/upi selfhost/upi-bootstrap
+	rm -f native/upi upi selfhost/upi-bootstrap
 	rm -rf build
 	rm -f playground/upi.wasm
 
-.PHONY: all test clean bootstrap wasm FORCE
+.PHONY: all upi release test clean bootstrap wasm FORCE
 
 # ---- install / embed library / distribution ----
 #   make lib        build/libupi.a + build/libupi.so (embed API, include/upi.h)
@@ -146,7 +178,7 @@ test-embed: lib
 dist:
 	rm -rf build/upi-$(VERSION) build/upi-$(VERSION).tar.gz
 	mkdir -p build/upi-$(VERSION)
-	cp -R README.md CHANGELOG.md CONTRIBUTING.md LICENSE VERSION Makefile \
+	cp -R README.md CHANGELOG.md CONTRIBUTING.md LICENSE VERSION ROADMAP.md Makefile \
 	  CMakeLists.txt package.json index.d.ts install.sh install-release.sh \
 	  native include docs examples stdlib packages playground selfhost \
 	  tests benchmarks assets packaging build/upi-$(VERSION)/

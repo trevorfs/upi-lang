@@ -1,13 +1,14 @@
 #!/bin/sh
-# Install a prebuilt Upi release binary (no C compiler, no OpenSSL).
+# Install a prebuilt Upi release binary (no C compiler needed).
 #
 #   curl -fsSL https://raw.githubusercontent.com/trevorfs/upi-lang/main/install-release.sh | sh
 #
 # Downloads the tarball for this OS/architecture from GitHub Releases,
 # verifies its published SHA-256, and installs into ~/.local
-# (override with UPI_PREFIX). Release binaries are built without TLS:
-# http:// works, https:// fails with a clear error and is never
-# downgraded. For https, build from source instead (./install.sh).
+# (override with UPI_PREFIX). Release binaries are built with TLS:
+# http:// and verified https:// both work. OpenSSL is linked
+# statically; the host still needs its usual CA certificates
+# (or UPI_CA_FILE).
 # Pin a version with UPI_VERSION=0.5 (default: latest release).
 # Asset naming (must match .github/workflows/release.yml exactly):
 #   upi-<version>-<os>-<arch>.tar.gz

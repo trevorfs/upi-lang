@@ -75,10 +75,15 @@ upi check examples/hello.upi        # parse+compile, never runs it
 upi fmt --check examples/hello.upi  # formatting check (fmt --write fixes)
 ```
 
-Release binaries are built without TLS: `http://` works, `https://`
-is a clear error, never a downgrade. Build from source for https.
+Release binaries are built with TLS: `http://` and verified
+`https://` both work. OpenSSL is linked statically, so the tarball
+does not need a matching `libssl` install; the host still needs its
+usual CA certificates (`UPI_CA_FILE` overrides the CA bundle).
+`upi --version` prints `https` for these binaries. Build from source
+with `make TLS=0` only if you want an http-only binary.
 Standard library modules (`use "test"`, `use "cli"`, `use "http"`,
-`use "mathx"`) are documented in [docs/STDLIB.md](docs/STDLIB.md). To run Upi inside your own
+`use "mathx"`) are documented in [docs/STDLIB.md](docs/STDLIB.md).
+The formal language spec is [docs/SPEC.md](docs/SPEC.md). To run Upi inside your own
 program instead of as a separate binary:
 
 ```c
@@ -334,12 +339,19 @@ plus `make test-embed` for the embedding API.
 
 ## Roadmap
 
+The plan from v0.5 to v1.0 is in [ROADMAP.md](ROADMAP.md). Short
+history of what already shipped:
+
 - v0.1 Python prototype, syntax proof
 - v0.2 Native C interpreter, standalone binary
 - v0.3 Correct blocks, functions, expression parser, bounds checks, tests
 - v0.4 Lists, text tools, file read/write, records and JSON, dates/times, HTTP/HTTPS get/post
 - v0.5 Package manager + standard library (local packages, `use`, `stdlib/`), documentation and beginner examples, variadic functions
 - v0.5 Self-hosting: the Upi compiler written in Upi, fixpoint-checked, with a bootstrap seed (`make bootstrap`) — Upi builds Upi with only a C compiler
+
+Next is v0.6: TLS in prebuilt release binaries, this spec kept in
+sync with the implementation, consistent `try` / `otherwise` error
+handling, and HTTP/JSON/regex stdlib polish.
 
 ## License
 
