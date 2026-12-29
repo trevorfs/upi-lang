@@ -165,7 +165,7 @@ fi
 # refused https -> http downgrade redirect, TLS spoken to a plain HTTP
 # server, and a bad UPI_CA_FILE. No external network is touched. In a
 # build without TLS, https must fail clearly instead of downgrading.
-if "$BIN" --version | grep -q ', https)'; then
+if "$BIN" --version | grep -q 'https)'; then
     if command -v python3 >/dev/null 2>&1 && command -v openssl >/dev/null 2>&1; then
         tls="$tmp/tls"; mkdir -p "$tls"
         openssl req -x509 -newkey rsa:2048 -nodes -keyout "$tls/ca.key" \
@@ -365,6 +365,12 @@ elif grep -q "cannot find package 'nosuchpackage'" "$proj/err"; then
 else
     echo "FAIL use-missing-package-error (wrong error)"; cat "$proj/err"; fail=$((fail+1))
 fi
+if sh tests/git_packages.sh "$abs_bin" >"$tmp/gitpkg.out" 2>"$tmp/gitpkg.err" && \
+   grep -q "0 failed" "$tmp/gitpkg.out"; then
+    echo "PASS git-packages"; pass=$((pass+1))
+else
+    echo "FAIL git-packages"; cat "$tmp/gitpkg.out" "$tmp/gitpkg.err"; fail=$((fail+1))
+fi
 printf 'show arguments\nshow item 2 of arguments\n' > "$proj/main.upi"
 if (cd "$proj" && "$abs_bin" main.upi one two >args.out 2>err && \
     "$abs_bin" --tree main.upi one two >args-tree.out 2>>err) && \
@@ -456,7 +462,7 @@ HELLO LOPAN" ]; then
     fi
     # Compiled HTTP program against the local test server. The
     # generated C links OpenSSL, so only run this in an https build.
-    if "$BIN" --version | grep -q ', https)' && command -v python3 >/dev/null 2>&1; then
+    if "$BIN" --version | grep -q 'https)' && command -v python3 >/dev/null 2>&1; then
         python3 tests/http_server.py >"$tmp/self-http-port" 2>"$tmp/err" &
         self_http_pid=$!
         self_port=""; _t=0
@@ -738,6 +744,19 @@ EOF
     else
         echo "FAIL upi-build-asan"; cat "$tmp/asan-build.err" "$tmp/asan.err"; fail=$((fail+1))
     fi
+fi
+# v1.0 compatibility and showcase smoke tests.
+if sh tests/v1_compat.sh "$abs_bin" >"$tmp/v1.out" 2>"$tmp/v1.err" && \
+   grep -q "0 failed" "$tmp/v1.out"; then
+    echo "PASS v1-compat"; pass=$((pass+1))
+else
+    echo "FAIL v1-compat"; cat "$tmp/v1.out" "$tmp/v1.err"; fail=$((fail+1))
+fi
+if sh tests/showcase.sh "$abs_bin" >"$tmp/show.out" 2>"$tmp/show.err" && \
+   grep -q "0 failed" "$tmp/show.out"; then
+    echo "PASS showcase"; pass=$((pass+1))
+else
+    echo "FAIL showcase"; cat "$tmp/show.out" "$tmp/show.err"; fail=$((fail+1))
 fi
 rm -rf "$tmp"
 rm -f tests/file-test.txt

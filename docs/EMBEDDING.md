@@ -48,8 +48,8 @@ A runnable host is in `examples/embed/host.c`; the API test is
 - **`use "..."`** resolves like the CLI: `upi_modules/`, next to the
   program file (for `upi_run_file`), `./stdlib`, the installed
   standard library, then `$UPI_HOME/stdlib`.
-- **Versioning:** Upi is experimental and this API may change
-  between versions; check `upi_version()` and [UPGRADING.md](UPGRADING.md).
+- **Versioning:** Upi 1.0 keeps this API stable; check
+  `upi_version()` and [UPGRADING.md](UPGRADING.md).
 
 Not yet: calling host functions from Upi, passing values in/out
 (other than arguments and exit status), and output capture. Those

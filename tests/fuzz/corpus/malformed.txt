@@ -1,0 +1,4 @@
+"unterminated
+((((
+show 1 +
+\xff\xfe

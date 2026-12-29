@@ -1,0 +1,2 @@
+let user be parse json "{\"name\": \"lopan\", \"age\": 30}"
+show json of user

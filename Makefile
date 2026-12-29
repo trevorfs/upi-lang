@@ -76,7 +76,7 @@ all: native/upi
 
 # FORCE: switching TLS=1/TLS=0 must rebuild even if the binary is newer
 # than the source, otherwise the old flavor would silently stay.
-native/upi: native/upi.c native/upi_regex.h native/upi_emit.inc native/upi_rt.c native/upi_rt.h FORCE
+native/upi: native/upi.c native/upi_regex.h native/upi_emit.inc native/upi_packages.inc native/upi_rt.c native/upi_rt.h FORCE
 	$(CC) $(CFLAGS) $(TLS_CFLAGS) -o $@ native/upi.c $(TLS_LDFLAGS) -lm -pthread
 
 # Release workflow copies ./upi into the tarball. Keep this name.
@@ -105,11 +105,21 @@ wasm:
 	sh playground/build-wasm.sh
 
 clean:
-	rm -f native/upi upi selfhost/upi-bootstrap
+	rm -f native/upi upi selfhost/upi-bootstrap native/fuzz_upi
 	rm -rf build
 	rm -f playground/upi.wasm
 
-.PHONY: all upi release test clean bootstrap wasm FORCE
+# Memory-safety fuzzing: deterministic seeded mutator under ASan+UBSan.
+# Optional libFuzzer binary: make fuzz-libfuzzer (needs clang).
+test-fuzz:
+	sh tests/fuzz.sh
+
+fuzz-libfuzzer:
+	clang -O1 -g -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer \
+	  -DUPI_NO_MAIN -Iinclude -o native/fuzz_upi native/fuzz_upi.c native/upi.c \
+	  $(TLS_CFLAGS) $(TLS_LDFLAGS) -lm -pthread
+
+.PHONY: all upi release test clean bootstrap wasm FORCE test-fuzz fuzz-libfuzzer
 
 # ---- install / embed library / distribution ----
 #   make lib        build/libupi.a + build/libupi.so (embed API, include/upi.h)
@@ -137,7 +147,7 @@ endif
 
 lib: build/libupi.a build/libupi.so
 
-build/upi-lib.o: native/upi.c include/upi.h
+build/upi-lib.o: native/upi.c native/upi_packages.inc include/upi.h
 	mkdir -p build
 	$(CC) $(CFLAGS) $(TLS_CFLAGS) -DUPI_NO_MAIN -fPIC -Iinclude -c native/upi.c -o $@
 

@@ -1,9 +1,33 @@
 # Changelog
 
-All notable changes to Upi are recorded here. Upi is experimental, so
-syntax and behavior may change between versions.
+All notable changes to Upi are recorded here.
 
-## Unreleased — production scale
+## v1.0 — 2026-12-29
+
+- `VERSION` is 1.0. `upi --version` prints `Upi 1.0 (https)` or
+  `Upi 1.0 (http only, built without TLS)`. The experimental label
+  is gone.
+- Core syntax is frozen. The compatibility contract is in
+  `docs/SPEC.md`. `tests/59-v1-frozen.upi` and `tests/v1_compat.sh`
+  check the native VM, `--tree`, `upi build`, the self-hosted
+  compiler, and the playground.
+- Showcase apps in `examples/showcase/`: a notes CLI, a status
+  website, and a package consumer, with `tests/showcase.sh`.
+- Getting-started docs in `docs/GETTING-STARTED.md`, linked from
+  the README, plus playground start examples.
+
+## v0.9 — 2026-12-29
+
+- Git-URL packages: `upi install https://...`, `http://...`, or
+  `file://...` with optional `#ref`. The lockfile `upi-lock.json`
+  records the resolved commit and a content SHA-256. Reinstall
+  verifies those hashes and fails on tamper. Local directory and
+  registry installs still work.
+- CI runs the ASan/UBSan test suite and a bounded
+  parser/tokenizer/VM/JSON/regex fuzz pass
+  (`native/fuzz_upi.c`, `tests/fuzz.sh`).
+
+## v0.8 — 2026-12-29
 
 - Lists, records, strings, variables, functions, and source lines
   grow with the program. The old fixed ceilings are gone; allocation

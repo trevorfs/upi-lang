@@ -1,40 +1,42 @@
 # Getting started with Upi
 
-Upi is a small, experimental programming language that reads like
-English sentences. This guide takes you from zero to a working
-program with packages in about ten minutes.
+This walkthrough takes you from installing Upi to a first script, a
+compiled native binary, and a small website. Each step is meant to
+be typed and run. The same first programs also work in the
+[playground](../playground/index.html): pick **start: hello**, then
+**start: choices**, **start: lists**, and **start: functions**.
 
-## 1. Install it (or just build it)
+Upi 1.0 keeps the core syntax stable. A program that runs on 1.0
+keeps running on later 1.x releases.
+
+## 1. Install Upi
+
+Prebuilt release binaries include HTTPS and need no compiler:
 
 ```sh
-./install.sh        # -> ~/.local/bin/upi, no sudo
+curl -fsSL https://raw.githubusercontent.com/trevorfs/upi-lang/main/install-release.sh | sh
 upi --version
 ```
 
-See [INSTALL.md](INSTALL.md) for prefixes, CMake, JavaScript, and
-embedding Upi in your own program ([EMBEDDING.md](EMBEDDING.md)).
-Prebuilt release binaries include HTTPS. Prefer not to install?
-Build in place.
+You should see `Upi 1.0 (https)`.
 
-You need a C compiler. The default build has HTTPS support and needs
-the OpenSSL development files (`libssl-dev` on Debian/Ubuntu,
-`openssl-devel` on Fedora, `brew install openssl` on macOS):
+From a source checkout:
 
 ```sh
+./install.sh        # -> ~/.local/bin/upi, no sudo
+# or, without installing:
 make
 ./native/upi --version
 ```
 
-No OpenSSL? `make TLS=0` builds everything except `https://` support;
-https URLs then fail with a clear error instead of silently becoming
-http. On macOS with Homebrew OpenSSL:
-`make OPENSSL_PREFIX=$(brew --prefix openssl)`.
+The default source build needs OpenSSL (`libssl-dev` on
+Debian/Ubuntu). `make TLS=0` builds an http-only binary; `https://`
+then fails with a clear error.
 
-Prefer not to build? Open `playground/index.html` in a browser and
-press Run. The playground cannot do HTTP/HTTPS or load packages, and
-says so clearly; everything else in this guide works there.
+No install at all? Open `playground/index.html` and press Run.
+The playground cannot do HTTP or packages, and says so clearly.
 
-## 2. Your first program
+## 2. Your first script
 
 Create `hello.upi`:
 
@@ -46,7 +48,7 @@ show "Hello" then name
 Run it:
 
 ```sh
-./native/upi hello.upi
+upi hello.upi
 ```
 
 Output:
@@ -55,106 +57,86 @@ Output:
 Hello lopan
 ```
 
-Things to notice:
-
 - `let name be "lopan"` creates a variable.
 - `show ... then ...` prints values separated by spaces.
-- There are no semicolons. One sentence per line.
-- Lines starting with `#` are comments.
+- One sentence per line. `#` starts a comment.
+- Blocks are indented with 4 spaces.
 
-## 3. Numbers, choices, and loops
+Check it without running: `upi check hello.upi`.
+
+## 3. Choices, lists, and functions
 
 ```
-let balance be 100
-let balance be balance + 250 - 90
-show "balance" then balance
-
-when balance > 200:
-    show "healthy"
+when 5 > 3:
+    show "five wins"
 otherwise:
-    show "tight"
+    show "no"
 
-repeat 3 times:
-    show "Upi lives"
-```
-
-Blocks are indented (4 spaces). Blank lines and comment lines never
-end a block.
-
-## 4. Lists and functions
-
-```
 let scores be list of 10 and 20 and 30
 add 40 to scores
-show "count" then length of scores
+show length of scores
 
-to add a and b:
+to sum a and b:
     give a + b
 
-show add(2, 3)
+show sum(2, 3)
 ```
 
-Functions are defined with `to`, return with `give`, and a call with
-two or more arguments uses parentheses: `add(2, 3)`. A one-argument
-call can still read like a sentence: `greet "lopan"`. Parameters and
-local variables never leak into the caller. Recursion works.
+Work through `examples/beginner/` in order. Each file prints its
+matching `.out` file.
 
-Work through `examples/beginner/` in order (01 to 10); each file is
-short, runnable, and prints exactly its matching `.out` file.
+## 4. Compile a fast native binary
 
-## 5. Text, JSON, and dates
-
-```
-let name be "lopan"
-show uppercase of name
-
-let user be parse json "{\"name\": \"lopan\", \"age\": 30}"
-show field "name" of user then field "age" of user
-show json of user
-
-let start be date "2026-12-28"
-let deadline be start + 7 days
-show date of deadline
-```
-
-Dates are always UTC, so results are the same on every machine.
-
-## 6. Files and arguments
-
-```
-write "hello\n" to file "note.txt"
-let text be read file "note.txt"
-show text
-show arguments
-```
-
-Arguments after the program file are the `arguments` list:
-`./native/upi main.upi one two` makes `item 2 of arguments` be
-`"two"`. Ask the user for input with `ask guess`.
-
-## 7. HTTP and HTTPS
-
-Native only:
-
-```
-let reply be http get "https://api.github.com/zen"
-show field "status" of reply then field "body" of reply
-```
-
-The result is a record with `status`, `ok`, `body`, and `headers`.
-HTTPS always verifies the server certificate; there is no insecure
-mode. For a private CA, set `UPI_CA_FILE` to its PEM file. See
-`examples/http.upi` (local test server) and `examples/https.upi`.
-
-## 8. Packages
-
-Start a project and install a package from this repo:
+`upi build` compiles a program through C. You need a C compiler
+(`cc`, `gcc`, or `clang`):
 
 ```sh
-mkdir myapp && cd myapp
-/path/to/upi init myapp
-/path/to/upi install /path/to/upi-lang/packages/greet
-/path/to/upi packages
+upi build hello.upi -o hello
+./hello
+```
+
+The binary prints the same output as `upi hello.upi`. Typed
+`number` functions can run close to C speed; see
+`examples/typed.upi`.
+
+## 5. Serve a small website
+
+Create `site.upi`:
+
+```
+to handle request:
+    give "<h1>Hello from Upi</h1>"
+
+serve website on port 8080 with handle
+```
+
+```sh
+upi site.upi
+```
+
+Open http://127.0.0.1:8080/ and stop the server with Ctrl+C.
+A fuller site with HTML routes and a JSON API is
+`examples/showcase/status-site/`.
+
+## 6. JSON, HTTPS, and packages
+
+```
+let user be parse json "{\"name\": \"lopan\", \"age\": 30}"
+show field "name" of user
+
+let reply be http get "https://example.com"
+show field "status" of reply
+```
+
+HTTPS always verifies the server certificate.
+
+Install a package from a local folder or a Git URL:
+
+```sh
+upi init myapp
+upi install ./packages/greet
+upi install https://github.com/example/greet.git#v1
+upi install          # reinstall from upi-lock.json and verify hashes
 ```
 
 Then in `main.upi`:
@@ -164,24 +146,18 @@ use "greet"
 show greet "lopan"
 ```
 
-`use "name"` looks in `upi_modules/name`, next to your program, and
-in `stdlib/`. Installing by name (`upi install greet`) works from a
-local registry directory (`$UPI_REGISTRY`, default `./registry`);
-there is no central registry yet and nothing is downloaded. Writing
-your own package is covered in [PACKAGES.md](PACKAGES.md). A complete
-demo is in `examples/package-demo`.
+Details: [PACKAGES.md](PACKAGES.md).
 
-## 9. When something goes wrong
+## 7. When something goes wrong
 
-Errors name the line and say what is wrong, for example
-`error line 2: unknown name "balanc"`. Exceeding a limit (string
-length, list size, call depth, and so on) is always a clear error,
-never a crash or a silently wrong result. The full language
-reference, including every limit, is in [LANGUAGE.md](LANGUAGE.md).
+Errors name the file, line, and column, and uncaught errors print a
+call stack. `upi check` reports type mistakes in annotated programs
+without running them. The formal language rules are in
+[SPEC.md](SPEC.md); the shorter reference is [LANGUAGE.md](LANGUAGE.md).
 
 ## Next steps
 
-- `examples/expense-tracker.upi` — a small real program.
-- `docs/LANGUAGE.md` — the whole language on a few pages.
-- `docs/PACKAGES.md` — publish a package other people can install.
-- `CONTRIBUTING.md` — build, test, and send a change.
+- [Showcase apps](../examples/showcase/) — CLI, website, packages
+- [STDLIB.md](STDLIB.md) — `cli`, `http`, `test`, `mathx`
+- [INSTALL.md](INSTALL.md) — prefixes, embedding, CMake
+- [CONTRIBUTING.md](../CONTRIBUTING.md) — build and test

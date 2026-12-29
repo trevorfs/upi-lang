@@ -1,0 +1,4 @@
+try:
+    show 1 / 0
+otherwise problem:
+    show problem

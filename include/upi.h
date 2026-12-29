@@ -21,8 +21,8 @@
  *   inside the Upi program never terminates your process.
  * - argc/argv become the program's `arguments` list (argv[0] is
  *   `item 1 of arguments`). Pass 0/NULL for no arguments.
- * - Upi is experimental (see VERSION); this API may change between
- *   versions. Check upi_version() if you depend on a behavior.
+ * - Upi 1.0 keeps this API stable. Check upi_version() if you depend
+ *   on a behavior.
  */
 #ifndef UPI_H
 #define UPI_H
@@ -31,7 +31,7 @@
 extern "C" {
 #endif
 
-/* Version string of the linked interpreter, e.g. "0.7". */
+/* Version string of the linked interpreter, e.g. "1.0". */
 const char *upi_version(void);
 
 /* Run Upi source text. `use "..."` packages resolve relative to the

@@ -14,19 +14,32 @@ show greet "lopan"
 upi init myapp                 # create upi.json and main.upi
 upi install ./path/to/greet    # install from a local directory
 upi install greet              # install by name from a local registry
+upi install https://github.com/example/greet.git
+upi install file:///path/to/greet.git#v1
+upi install                    # reinstall from upi-lock.json
 upi packages                   # list installed packages
 upi remove greet               # remove one
 ```
 
-Installing copies the package into `./upi_modules/<name>/` and
-records it under `dependencies` in `./upi.json`. Commit `upi.json`;
-`upi_modules/` can be recreated by installing again.
+Installing copies the package into `./upi_modules/<name>/`,
+records it under `dependencies` in `./upi.json`, and writes
+`./upi-lock.json` with the source, optional Git ref, resolved
+commit SHA, and a content SHA-256. Commit `upi.json` and
+`upi-lock.json`; `upi_modules/` can be recreated by installing
+again.
+
+`upi install` with no arguments reinstalls every locked package
+and **fails** if the clone, the lockfile hash, or the installed
+tree does not match. That is the tamper check.
 
 Installing by name looks in `$UPI_REGISTRY` (default `./registry`):
 a directory whose subfolders are packages. There is no central
-registry yet, so nothing is ever downloaded; share packages as
-folders (for example in a git repository) and point `UPI_REGISTRY`
-at a checkout of it.
+registry.
+
+Git URLs may be `https://...`, `http://...`, or `file://...` (the
+last is for offline and hermetic installs). Append `#ref` for a
+tag, branch, or commit. The installer shells out to the system
+`git` binary and never follows package-internal symlinks.
 
 `use "name"` resolves in this order:
 
@@ -38,6 +51,30 @@ at a checkout of it.
 loaded once per program, so cycles and repeated `use` lines are
 harmless. `use` must be a top-level line. Packages are native only;
 the playground reports a clear error.
+
+## Lockfile
+
+`upi-lock.json` looks like:
+
+```json
+{
+  "lockfileVersion": 1,
+  "packages": {
+    "greet": {
+      "version": "0.1.0",
+      "source": "file:///path/to/greet.git",
+      "ref": "v1",
+      "commit": "0123456789abcdef0123456789abcdef01234567",
+      "sha256": "…64 hex digits…"
+    }
+  }
+}
+```
+
+The SHA-256 covers every regular file in the package (sorted
+relative paths and bytes), skipping `.git/` and `upi_modules/`.
+A later `upi install` of a Git package checks out the locked
+commit, not a moving branch tip.
 
 ## Writing a package
 
@@ -67,4 +104,5 @@ greet/
   inside a package are not copied.
 
 Working samples are in `packages/greet` and `packages/mathx`; a
-complete consumer project is in `examples/package-demo`.
+complete consumer project is in `examples/package-demo`. Offline
+Git install tests live in `tests/git_packages.sh`.

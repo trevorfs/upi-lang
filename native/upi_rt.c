@@ -1005,7 +1005,7 @@ static UVal http_do(const char *method, const char *url, const char *body, size_
     int fd = rt_connect(host, port);
     SB req = {0};
     char line[1024];
-    snprintf(line, sizeof(line), "%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: Upi/0.7\r\nAccept: */*\r\nConnection: close\r\n",
+    snprintf(line, sizeof(line), "%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: Upi/1.0\r\nAccept: */*\r\nConnection: close\r\n",
              method, path, host);
     sb_puts(&req, line);
     if (body) {

@@ -1,7 +1,7 @@
 # Upgrading Upi
 
-Upi is experimental: syntax and behavior may still change between
-versions. This page is the promise that makes upgrading boring.
+Upi 1.0 keeps core syntax stable. This page is the promise that
+makes upgrading boring.
 
 ## How to upgrade
 

@@ -1,0 +1,3 @@
+use "greet"
+show greet "lopan"
+show shout "upi"

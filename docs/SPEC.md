@@ -1,17 +1,34 @@
 # Upi language specification
 
 This document describes Upi as implemented on the current tree
-(`VERSION` 0.7, with the production-scale runtime work in progress). The reference implementation is the native interpreter in
+(`VERSION` 1.0). The reference implementation is the native interpreter in
 [`native/upi.c`](../native/upi.c). The self-hosted compiler in
 [`selfhost/compiler.upi`](../selfhost/compiler.upi) compiles the
 same language to C, with the differences listed at the end.
 [`docs/LANGUAGE.md`](LANGUAGE.md) is the shorter tutorial-style
 reference; this file is the formal one.
 
-Upi is experimental. Before v1.0, syntax and behavior may change
-between versions. When the implementation and this spec disagree,
-the implementation and the test suite win, and the spec must be
-updated in the same change.
+## Compatibility contract (v1.0)
+
+Upi 1.0 freezes the core syntax and the observable behavior of
+unannotated programs. After 1.0:
+
+- A program that ran on 1.0 keeps running on later 1.x releases.
+- Core sentence forms (`let`, `show`, `to` / `give`, `when`,
+  loops, lists, records, JSON, files, `try` / `otherwise`, `use`)
+  keep their meaning.
+- Optional type annotations stay optional. Unannotated programs
+  keep dynamic behavior.
+- New standard-library helpers may be added. Existing documented
+  forms are not removed in 1.x.
+- Backends may gain speed or diagnostics. They may not change the
+  printed result of a conforming 1.0 program.
+
+When the implementation and this spec disagree, the implementation
+and the test suite win, and the spec must be updated in the same
+change. `tests/59-v1-frozen.upi` and `tests/v1_compat.sh` lock the
+core results across the native VM, `--tree`, `upi build`, the
+self-hosted compiler, and the playground.
 
 A conforming native program is a sequence of source lines accepted
 by the loader, tokenizer, and parser in `native/upi.c`, then
@@ -661,8 +678,10 @@ can use it too. Details are in §3.
 
 Package commands (`upi init`, `upi install`, `upi packages`,
 `upi remove`) are documented in [`docs/PACKAGES.md`](PACKAGES.md).
-Install today copies a local directory or a name from a local
-registry; nothing is downloaded.
+`upi install` accepts a local directory, a registry name, or a Git
+URL (`https://`, `http://`, `file://`, optional `#ref`). The
+lockfile `upi-lock.json` records the resolved commit and a content
+SHA-256; reinstall verifies those hashes.
 
 ### 4.11 Concurrent I/O
 

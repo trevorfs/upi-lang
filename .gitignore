@@ -1,5 +1,7 @@
 # Built binary
 native/upi
+native/upi-asan
+native/fuzz_upi
 /upi
 
 # Installed packages (upi install) and demo project manifest

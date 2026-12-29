@@ -1,0 +1,50 @@
+# Notes CLI: add and list short notes in a text file.
+use "cli"
+use "mathx"
+
+let valued be list of "--file"
+let path as text be cli_flag_value(arguments, "--file", "notes.txt")
+let rest be cli_positionals(arguments, valued)
+
+when length of rest == 0:
+    show "usage: notes [--file path] add <text> | list | count"
+    exit with 1
+
+let command as text be item 1 of rest
+
+when command == "add":
+    when length of rest < 2:
+        show "add needs a note"
+        exit with 1
+    let note as text be item 2 of rest
+    when length of rest > 2:
+        let i be 3
+        while i <= length of rest:
+            let note be note + " " + item i of rest
+            let i be i + 1
+    when file path exists:
+        append note + "\n" to file path
+    otherwise:
+        write note + "\n" to file path
+    show "saved" then note
+    exit with 0
+
+when command == "list":
+    when not file path exists:
+        show "no notes yet"
+        exit with 0
+    let lines be read lines from file path
+    for each line in lines:
+        show line
+    exit with 0
+
+when command == "count":
+    when not file path exists:
+        show 0
+        exit with 0
+    let lines be read lines from file path
+    show clamp(length of lines, 0, 1000000)
+    exit with 0
+
+show "unknown command" then command
+exit with 1
