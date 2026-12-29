@@ -1,4 +1,4 @@
-# Upi Playground (experimental)
+# Upi Playground
 
 Try Upi in the browser: an editor, a Run button, and output.
 Open `index.html` in any browser (it works from `file://`, no server and
