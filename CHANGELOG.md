@@ -90,6 +90,11 @@ All notable changes to Upi are recorded here.
 
 ## Unreleased
 
+- Playground WebAssembly build compiles again with wasi-sdk-25.
+  POSIX-only headers and features (`sys/wait.h`, `fork`/`waitpid`/
+  `exec`, `mkdtemp`, Git package clone, `upi build`) are guarded
+  for WASI and report a clear native-only error. CI builds
+  `playground/upi.wasm` on every pull request.
 - v0.6 kickoff docs: [ROADMAP.md](ROADMAP.md) (v0.5 → v1.0) and
   [docs/SPEC.md](docs/SPEC.md) (formal language spec derived from
   `native/upi.c`, `selfhost/compiler.upi`, and the test suite).

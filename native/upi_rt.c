@@ -22,6 +22,9 @@ static void die(const char *msg);
 #include <fcntl.h>
 #include <setjmp.h>
 #include <stdint.h>
+#if defined(__wasi__) || defined(__EMSCRIPTEN__)
+#define UPI_RT_NO_NET 1
+#endif
 #ifndef UPI_RT_NO_NET
 #include <netdb.h>
 #include <arpa/inet.h>

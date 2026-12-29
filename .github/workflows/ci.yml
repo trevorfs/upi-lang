@@ -51,3 +51,22 @@ jobs:
         run: |
           chmod +x tests/fuzz.sh
           make test-fuzz
+
+  wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install wasi-sdk
+        run: |
+          curl -fsSL -o /tmp/wasi-sdk.tar.gz https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-25/wasi-sdk-25.0-x86_64-linux.tar.gz
+          mkdir -p /tmp/wasi-sdk
+          tar -xzf /tmp/wasi-sdk.tar.gz -C /tmp/wasi-sdk --strip-components=1
+      - name: Build playground wasm
+        env:
+          WASI_SDK: /tmp/wasi-sdk
+        run: bash playground/build-wasm.sh
+      - name: WASM playground tests
+        run: node playground/test-wasm.js

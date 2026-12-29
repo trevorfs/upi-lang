@@ -61,15 +61,18 @@
 #include <ctype.h>
 #include <math.h>
 #include <unistd.h>
-#include <sys/wait.h>
 #include <errno.h>
 #include <time.h>
 #include <fcntl.h>
 #if defined(__wasi__) || defined(__EMSCRIPTEN__)
-/* Browser/WASI build (playground WebAssembly): no sockets. http
- * get/post and serve website stay parseable but fail with a clear
- * native-only error, exactly like the JS playground did. */
+/* Browser/WASI build (playground WebAssembly): no sockets, no
+ * subprocesses. http get/post, serve website, Git package clone,
+ * and upi build stay parseable but fail with a clear native-only
+ * error, exactly like the JS playground did. */
 #define UPI_NO_NETWORK 1
+#define UPI_NO_PROCESS 1
+#else
+#include <sys/wait.h>
 #endif
 #ifndef UPI_NO_NETWORK
 #include <netdb.h>
