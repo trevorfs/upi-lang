@@ -3,6 +3,35 @@
 All notable changes to Upi are recorded here. Upi is experimental, so
 syntax and behavior may change between versions.
 
+## v0.6 — 2026-12-29
+
+- `try:` / `otherwise` is consistent across the native VM, `--tree`,
+  the self-hosted compiler, and the playground. Any non-reserved
+  handler name works (`otherwise problem:`); plain `otherwise:`
+  binds nothing. Nested handlers, function-local handler names, and
+  catchable JSON/regex errors are covered by tests.
+- HTTP client polish: query strings with or without a path are
+  sent, a caller `Accept` or `User-Agent` replaces the default, and
+  non-2xx stays a normal result. The self-hosted HTTP client now
+  keeps query strings and turns POST into GET on 301/302/303, matching
+  the interpreter.
+- JSON polish: invalid JSON stays a clear, catchable error with a
+  character position. The self-hosted parser now uses the same
+  strict number, escape, surrogate, and control-character rules as
+  the interpreter. Nested arrays/records, unicode, nulls, and
+  escaping round-trip through `parse json` / `json of`.
+- Regex builtins: `text matches pattern`, `find pattern in text`,
+  `find all pattern in text`, `extract pattern from text`, and
+  `replace matching pattern with replacement in text`. Invalid
+  patterns are clear errors. The same dialect runs on every backend.
+- Self-hosted `give` inside `try:` now evaluates the return value
+  before popping the handler, so a runtime error in that expression
+  is caught.
+- Playground `build.js` inlines the interpreter with a function
+  replacement so `$` sequences in the engine are not treated as
+  `String.replace` patterns.
+- `VERSION` is 0.6.
+
 ## Unreleased
 
 - v0.6 kickoff docs: [ROADMAP.md](ROADMAP.md) (v0.5 → v1.0) and

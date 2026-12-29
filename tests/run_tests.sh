@@ -81,6 +81,10 @@ let missing be http get "http://127.0.0.1:$port/nope"
 show field "status" of missing then field "ok" of missing then field "body" of missing
 let headed be http get "http://127.0.0.1:$port/headers" with headers (record with "X-From-Upi" "yes")
 show field "body" of headed
+let queried be http get "http://127.0.0.1:$port/query?name=lopan&n=2"
+show field "status" of queried then field "ok" of queried then field "body" of queried
+let accept be http get "http://127.0.0.1:$port/hello" with headers (record with Accept "application/json")
+show field "status" of accept then field "ok" of accept
 EOF
         cat > "$tmp/http-local.out" <<'EOF'
 200 1 hello from http
@@ -92,6 +96,8 @@ hello from http
 chunked body
 404 0 not here
 yes
+200 1 name=lopan&n=2
+200 1
 EOF
         if "$BIN" "$tmp/http-local.upi" >"$tmp/http-vm.out" 2>"$tmp/err" && cmp -s "$tmp/http-vm.out" "$tmp/http-local.out"; then
             echo "PASS http-local"; pass=$((pass+1))
@@ -416,7 +422,9 @@ if command -v cc >/dev/null 2>&1; then
                examples/beginner/09-dates.upi \
                examples/beginner/10-packages.upi \
                tests/12-lists.upi tests/21-json.upi \
-               tests/24-date-time.upi tests/31-variadic.upi; do
+               tests/24-date-time.upi tests/31-variadic.upi \
+               tests/39-try-otherwise.upi tests/50-try-consistency.upi \
+               tests/51-json-edges.upi tests/52-regex.upi; do
         name=$(basename "$src" .upi)
         if "$BIN" selfhost/compiler.upi "$src" "$tmp/self.c" >"$tmp/self-compile.out" 2>"$tmp/err" && \
            cc -O2 -o "$tmp/self" "$tmp/self.c" -lm 2>>"$tmp/err" && \

@@ -1,0 +1,29 @@
+try:
+    show 1 / 0
+otherwise problem:
+    show "caught" then problem
+try:
+    show number of "abc"
+otherwise:
+    show "plain handler"
+    try:
+        show 1 / 0
+    otherwise problem:
+        show "inner still works" then problem
+to risky n:
+    try:
+        give 10 / n
+    otherwise problem:
+        show problem
+        give -1
+show risky 2
+show risky 0
+try:
+    try:
+        show 1 / 0
+    otherwise inner:
+        show "inner" then inner
+        show number of "nope"
+otherwise outer:
+    show "outer" then outer
+show "survived"

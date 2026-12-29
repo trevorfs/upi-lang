@@ -1,0 +1,15 @@
+let data be parse json "{\"city\":\"Medan\",\"tags\":[\"a\",\"b\"],\"ok\":true,\"note\":null,\"n\":-2.5,\"u\":\"caf\\u00e9\",\"esc\":\"a\\nb\"}"
+show field "city" of data
+show item 2 of field "tags" of data
+show field "ok" of data then field "note" of data then field "n" of data then field "u" of data
+show field "esc" of data
+show json of data
+show json of list of empty list and empty record and nothing and "quote\"slash\\"
+try:
+    show parse json "[1,]"
+otherwise error:
+    show "caught" then error
+try:
+    show parse json "01"
+otherwise problem:
+    show "bad number" then problem

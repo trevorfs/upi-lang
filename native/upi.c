@@ -1,5 +1,5 @@
 /*
- * Upi native interpreter v0.5 (experimental)
+ * Upi native interpreter v0.6 (experimental)
  *
  * A small sentence-like language. This interpreter is written in C and
  * compiled to a standalone binary; it does not need Python at runtime.
@@ -257,7 +257,7 @@ static int call_depth = 0;
 static int returning = 0;
 static Value return_value;
 
-#define UPI_VERSION "0.5"
+#define UPI_VERSION "0.6"
 
 /* Embedding (see include/upi.h): when a host program runs Upi through
  * upi_run_source()/upi_run_file(), errors and the `exit` statement
@@ -304,6 +304,7 @@ static void die(const char *msg) {
                 call_stack[i].file ? call_stack[i].file : "");
     upi_fail(1);
 }
+#include "upi_regex.h"
 static void dief(const char *what, const char *name) {
     char buf[512];
     snprintf(buf, sizeof(buf), "%s '%s'", what, name);
@@ -1397,6 +1398,35 @@ static Expr *parse_primary(Parser *p) {
         expr_add_child(e, parse_unary(p));
         return e;
     }
+    if (!strcmp(name, "find") && !next_is_value_end(p)) {
+        next_tok(p);
+        int all = 0;
+        if (peek_is(p, T_IDENT, "all")) { next_tok(p); all = 1; }
+        Expr *e = builtin_expr(p, all ? "findall" : "find");
+        expr_add_child(e, parse_unary(p));
+        expect_word(p, "in");
+        expr_add_child(e, parse_unary(p));
+        return e;
+    }
+    if (!strcmp(name, "extract") && !next_is_value_end(p)) {
+        next_tok(p);
+        Expr *e = builtin_expr(p, "extract");
+        expr_add_child(e, parse_unary(p));
+        expect_word(p, "from");
+        expr_add_child(e, parse_unary(p));
+        return e;
+    }
+    if (!strcmp(name, "replace") && peek_at_is(p, 1, "matching")) {
+        next_tok(p);
+        next_tok(p);
+        Expr *e = builtin_expr(p, "replacematching");
+        expr_add_child(e, parse_unary(p));
+        expect_word(p, "with");
+        expr_add_child(e, parse_unary(p));
+        expect_word(p, "in");
+        expr_add_child(e, parse_unary(p));
+        return e;
+    }
     if (!strcmp(name, "field") && !next_is_value_end(p) && !peek_at_is(p, 1, "of")) {
         next_tok(p);
         Expr *e = builtin_expr(p, name);
@@ -1780,6 +1810,11 @@ static Expr *parse_comparison(Parser *p) {
         if (peek_is(p, T_IDENT, "contains")) {
             next_tok(p);
             e = binary_expr(p, "contains", e, parse_additive(p));
+            continue;
+        }
+        if (peek_is(p, T_IDENT, "matches")) {
+            next_tok(p);
+            e = binary_expr(p, "matches", e, parse_additive(p));
             continue;
         }
         if (peek_is(p, T_IDENT, "starts") || peek_is(p, T_IDENT, "ends")) {
@@ -2776,8 +2811,17 @@ static Value http_request(const char *method, const char *url_text,
             snprintf(line, sizeof(line), "Host: %s:%d\r\n",
                      url.host_header, url.port);
         sb_puts(&request, line);
-        sb_puts(&request, "User-Agent: Upi/0.5\r\n");
-        sb_puts(&request, "Accept: */*\r\n");
+        int has_user_agent = 0, has_accept = 0;
+        if (current_headers.kind == VK_RECORD) {
+            for (int hi = 0; hi < current_headers.record->n; hi++) {
+                if (http_name_is(current_headers.record->keys[hi], "user-agent"))
+                    has_user_agent = 1;
+                if (http_name_is(current_headers.record->keys[hi], "accept"))
+                    has_accept = 1;
+            }
+        }
+        if (!has_user_agent) sb_puts(&request, "User-Agent: Upi/0.6\r\n");
+        if (!has_accept) sb_puts(&request, "Accept: */*\r\n");
         sb_puts(&request, "Accept-Encoding: identity\r\n");
         sb_puts(&request, "Connection: close\r\n");
         if (!strcmp(current_method, "POST")) {
@@ -3674,6 +3718,87 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
         free_value(sepv);
         return result;
     }
+    if (!strcmp(name, "find") || !strcmp(name, "findall")) {
+        Value patv = args[0];
+        Value textv = args[1];
+        const char *pat = need_text(&patv, "find needs a regex pattern as text");
+        const char *text = need_text(&textv, "find needs text");
+        Value result;
+        if (!strcmp(name, "find")) {
+            UpiRxMatch m;
+            if (upi_rx_search(pat, text, 0, &m))
+                result = make_str_len(m.start, (size_t)(m.end - m.start));
+            else
+                result = make_null();
+        } else {
+            result = make_list();
+            const char *cursor = text;
+            int guard = 0;
+            for (;;) {
+                if (++guard > 100000) die("regex took too long");
+                UpiRxMatch m;
+                if (!upi_rx_search(pat, cursor, 0, &m)) break;
+                if (m.end > m.start) {
+                    if (result.list->n >= MAX_LIST) die("list too long");
+                    Value item = make_str_len(m.start, (size_t)(m.end - m.start));
+                    list_push(result.list, item);
+                    free_value(item);
+                    cursor = m.end;
+                } else if (m.end < text + strlen(text)) {
+                    cursor = m.end + 1;
+                } else break;
+            }
+        }
+        free_value(patv);
+        free_value(textv);
+        return result;
+    }
+    if (!strcmp(name, "extract")) {
+        Value patv = args[0];
+        Value textv = args[1];
+        const char *pat = need_text(&patv, "extract needs a regex pattern as text");
+        const char *text = need_text(&textv, "extract needs text");
+        UpiRxMatch m;
+        Value result;
+        if (!upi_rx_search(pat, text, 0, &m)) {
+            result = make_null();
+        } else {
+            result = make_record();
+            Value match = make_str_len(m.start, (size_t)(m.end - m.start));
+            record_set(result.record, "match", match);
+            free_value(match);
+            Value groups = make_list();
+            for (int i = 1; i <= m.ncaps; i++) {
+                Value g;
+                if (m.cap_s[i] && m.cap_e[i])
+                    g = make_str_len(m.cap_s[i], (size_t)(m.cap_e[i] - m.cap_s[i]));
+                else
+                    g = make_null();
+                list_push(groups.list, g);
+                free_value(g);
+            }
+            record_set_owned(result.record, "groups", groups);
+        }
+        free_value(patv);
+        free_value(textv);
+        return result;
+    }
+    if (!strcmp(name, "replacematching")) {
+        Value patv = args[0];
+        Value replv = args[1];
+        Value textv = args[2];
+        const char *pat = need_text(&patv, "replace matching needs a regex pattern as text");
+        const char *repl = need_text(&replv, "replace matching needs replacement text");
+        const char *text = need_text(&textv, "replace matching needs text");
+        char *out = upi_rx_replace(pat, repl, text, MAX_STR);
+        Value result = make_str(out);
+        free(out);
+        (void)upi_rx_dup_range;
+        free_value(patv);
+        free_value(replv);
+        free_value(textv);
+        return result;
+    }
     if (!strcmp(name, "replace")) {
         Value oldv = args[0];
         Value newv = args[1];
@@ -3774,6 +3899,12 @@ static Value eval_builtin(Expr *e) {
 /* contains / starts with / ends with, shared by tree executor and VM.
  * Does not consume a or b. */
 static Value binary_special(const char *op, Value a, Value b) {
+    if (!strcmp(op, "matches")) {
+        const char *text = need_text((Value *)&a, "matches needs text on the left");
+        const char *pat = need_text((Value *)&b, "matches needs a regex pattern as text");
+        UpiRxMatch m;
+        return make_num(upi_rx_search(pat, text, 1, &m) ? 1 : 0);
+    }
     if (!strcmp(op, "contains")) {
         int found = 0;
         if ((a.kind == VK_LIST)) {
@@ -3870,7 +4001,7 @@ static Value eval_expr(Expr *e) {
         Value b = eval_expr(e->right);
         Value result;
         if (!strcmp(e->text, "contains") || !strcmp(e->text, "starts") ||
-            !strcmp(e->text, "ends"))
+            !strcmp(e->text, "ends") || !strcmp(e->text, "matches"))
             result = binary_special(e->text, a, b);
         else
             result = apply_op(e->text, a, b);
@@ -4833,7 +4964,7 @@ typedef enum {
     OP_NEG, OP_NOT, OP_PLUS,
     OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_MOD,
     OP_EQ, OP_NE, OP_GT, OP_LT, OP_GE, OP_LE,
-    OP_CONTAINS, OP_STARTS, OP_ENDS, OP_AND, OP_OR,
+    OP_CONTAINS, OP_STARTS, OP_ENDS, OP_MATCHES, OP_AND, OP_OR,
     OP_TRUTHY, OP_JUMP_IF_TRUE, OP_TRY_PUSH, OP_TRY_POP, OP_FOR_END
 } OpCode;
 
@@ -5102,7 +5233,8 @@ static int read_slot(Compiler *c, const char *name) {
 static const char *const builtin_names[] = {
     "parsejson", "json", "field", "length", "first", "last",
     "uppercase", "lowercase", "fields", "item", "trim", "split",
-    "join", "replace", "read", "readlines", "fileexists",
+    "join", "replace", "replacematching", "find", "findall", "extract",
+    "read", "readlines", "fileexists",
     "now", "today", "date", "datetext", "moment", "momenttimestamp",
     "timetext", "year", "month", "day", "hour", "minute", "second",
     "weekday", "monthname", "timestamp", "between",
@@ -5208,6 +5340,7 @@ static void compile_expr(Compiler *c, Expr *e) {
         else if (!strcmp(e->text, "contains")) op = OP_CONTAINS;
         else if (!strcmp(e->text, "starts")) op = OP_STARTS;
         else if (!strcmp(e->text, "ends")) op = OP_ENDS;
+        else if (!strcmp(e->text, "matches")) op = OP_MATCHES;
         else if (!strcmp(e->text, "and")) op = OP_AND;
         else op = OP_OR;
         emit(c, op, 0, 0);
@@ -5946,11 +6079,12 @@ static Value vm_run(Chunk *chunk) {
             vm_push(r);
             break;
         }
-        case OP_CONTAINS: case OP_STARTS: case OP_ENDS: {
+        case OP_CONTAINS: case OP_STARTS: case OP_ENDS: case OP_MATCHES: {
             Value b = vm_pop();
             Value a = vm_pop();
             Value r = binary_special(in->op == OP_CONTAINS ? "contains" :
-                                     in->op == OP_STARTS ? "starts" : "ends",
+                                     in->op == OP_STARTS ? "starts" :
+                                     in->op == OP_ENDS ? "ends" : "matches",
                                      a, b);
             free_value(a);
             free_value(b);

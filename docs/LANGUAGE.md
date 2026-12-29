@@ -104,9 +104,10 @@ otherwise error:
 ```
 
 `try:` runs its block; a runtime error inside it (including inside
-functions it calls) jumps to the `otherwise` block with the error
-message in the named variable (`otherwise:` without a name also
-works). `exit` is not caught. Uncaught errors print the file, line,
+functions it calls) jumps to the `otherwise` block. If the handler
+names a variable (`otherwise error:` or `otherwise problem:`), that
+name holds the error message text. Plain `otherwise:` binds
+nothing. `exit` is not caught. Uncaught errors print the file, line,
 column, message, and a call stack.
 
 ## Functions
@@ -195,7 +196,18 @@ show first of name then last of name then item 2 of name
 show substring of name from 2 to 4
 show number of "42" + 8
 show text of 42 + "!"
+when email matches "^[^@]+@[^@]+$":
+    show "looks like an email"
+show find "\\d+" in "ab12"
+show find all "\\d+" in "a1b2"
+show extract "(\\w+)@(\\w+)" from "lopan@upi"
+show replace matching "\\s+" with " " in "a   b"
 ```
+
+`matches` tests the whole text. `find` gives the first match or
+`nothing`. `extract` gives a record with `match` and `groups`.
+An invalid pattern is a clear error. See [SPEC.md](SPEC.md) for
+the regex dialect.
 
 ## Records and JSON
 

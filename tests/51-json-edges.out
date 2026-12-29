@@ -1,0 +1,9 @@
+Medan
+b
+1 nothing -2.5 café
+a
+b
+{"city":"Medan","tags":["a","b"],"ok":1,"note":null,"n":-2.5,"u":"café","esc":"a\nb"}
+[[],{},null,"quote\"slash\\"]
+caught invalid json at character 4: unexpected character
+bad number invalid json at character 2: extra characters after the json value

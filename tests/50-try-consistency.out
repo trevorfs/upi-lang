@@ -1,0 +1,9 @@
+caught division by zero
+plain handler
+inner still works division by zero
+5
+division by zero
+-1
+inner division by zero
+outer that text is not a number
+survived

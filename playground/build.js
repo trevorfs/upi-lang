@@ -24,7 +24,7 @@ let html = fs.readFileSync(htmlPath, 'utf8');
    block (older regens could duplicate the loader); stopping at the
    first END marker would leave a stale loader copy behind. */
 const marked = /<!-- BEGIN INLINED UPI INTERPRETER[\s\S]*?<!-- END INLINED UPI INTERPRETER -->(?:\s*<!-- BEGIN INLINED UPI WASM LOADER[\s\S]*?<!-- END INLINED UPI WASM LOADER -->)*/;
-if (marked.test(html)) html = html.replace(marked, block);
+if (marked.test(html)) html = html.replace(marked, () => block);
 else if (html.includes('<script src="upi.js"></script>'))
   html = html.replace('<script src="upi.js"></script>', block);
 else throw new Error('index.html has no inlined-interpreter markers or upi.js script tag');

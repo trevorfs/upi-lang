@@ -199,7 +199,7 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
       if (!t) return false;
       if (t.type === 'number' || t.type === 'string') return true;
       if (t.type === 'op') return t.value === '(' || (allowMinus && t.value === '-');
-      return !['then', 'and', 'or', 'contains', 'starts', 'ends',
+      return !['then', 'and', 'or', 'contains', 'starts', 'ends', 'matches',
                'with', 'of', 'to', 'from', 'by', 'in'].includes(t.value);
     }
     // Is there a top-level "of" ahead (before then/and/or)? Decides
@@ -274,6 +274,9 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
           const which = this.next().value;
           this.expectWord('with');
           left = { kind: which + 'With', left, right: this.parseAdditive(), line: this.line };
+        } else if (this.isWord('matches')) {
+          this.next();
+          left = { kind: 'matches', left, right: this.parseAdditive(), line: this.line };
         } else return left;
       }
     }
@@ -367,6 +370,28 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
         // Native only: the browser interpreter is synchronous and has
         // no sockets; fetch would also be blocked by CORS from file://.
         throw new UpiError('http get/post is native only; the playground cannot make http requests', this.line);
+      }
+      if (word === 'find' && this.startsValueAt(1, false)) {
+        this.next();
+        const all = this.isWord('all');
+        if (all) this.next();
+        const pattern = this.parseArg();
+        this.expectWord('in');
+        return { kind: all ? 'findAll' : 'find', pattern, expr: this.parseUnary(), line: this.line };
+      }
+      if (word === 'extract' && this.startsValueAt(1, false)) {
+        this.next();
+        const pattern = this.parseArg();
+        this.expectWord('from');
+        return { kind: 'extract', pattern, expr: this.parseUnary(), line: this.line };
+      }
+      if (word === 'replace' && this.peekAtIs(1, 'matching')) {
+        this.next(); this.next();
+        const pattern = this.parseArg();
+        this.expectWord('with');
+        const to = this.parseArg();
+        this.expectWord('in');
+        return { kind: 'replaceMatching', pattern, to, expr: this.parseUnary(), line: this.line };
       }
       if (word === 'parse' && this.peekAtIs(1, 'json')) {
         this.next(); this.expectWord('json');
@@ -678,16 +703,21 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
         return { kind: 'when', branches, otherwise, line };
       }
       if (text === 'try:') {
-        // try: ... otherwise error: ...   (or plain otherwise:)
-        // The handler catches runtime errors; `error` holds the
-        // message text (uncaught errors also show line and stack).
+        // try: ... otherwise name: ...   (or plain otherwise:)
+        // A named handler binds the error message text. Plain
+        // otherwise: binds nothing. exit/give/break/continue pass through.
         const body = parseBody(indent, ctx);
         const next = lines[pos];
-        if (!next || next.indent !== indent ||
-            (next.text !== 'otherwise error:' && next.text !== 'otherwise:'))
-          throw new UpiError('"try" needs "otherwise error:" or "otherwise:" after its block', line);
+        const hm = next && next.indent === indent
+          ? next.text.match(/^otherwise(?:\s+([A-Za-z_]\w*))?:$/)
+          : null;
+        if (!hm)
+          throw new UpiError('"try" needs an "otherwise" block after it', line);
+        const errorName = hm[1] || null;
+        if (errorName && /^(let|show|ask|when|otherwise|repeat|while|to|give|true|false|for|exit|global|try|break|continue|use|serve)$/.test(errorName))
+          throw new UpiError(`reserved word cannot be a name: '${errorName}'`, next.line);
         pos++;
-        return { kind: 'try', body, handler: parseBody(indent, ctx), line };
+        return { kind: 'try', body, handler: parseBody(indent, ctx), errorName, line };
       }
       if ((m = text.match(/^while\s+(.+):$/)))
         return { kind: 'while', cond: exprFrom(m[1], line),
@@ -849,6 +879,284 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
     }
     return String(v);
   }
+  // Byte-oriented regex matching native/upi_regex.h. Same dialect on
+  // every backend: literals, . ^ $ * + ? {n,m} | () [] and the
+  // escapes \n \t \r \d \D \w \W \s \S plus escaped punctuation.
+  function upiRegexFail(what, line) {
+    throw new UpiError('invalid regex: ' + what, line);
+  }
+  function upiRegexSearch(pattern, text, whole, line) {
+    if (typeof pattern !== 'string' || typeof text !== 'string')
+      throw new UpiError('regex needs text', line);
+    if (!pattern) upiRegexFail('pattern cannot be empty', line);
+    if (pattern.length > 2048) upiRegexFail('pattern too long', line);
+    const MAX_CAP = 9, MAX_STEPS = 1000000;
+    const isDigit = c => c >= '0' && c <= '9';
+    const isWord = c => isDigit(c) || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c === '_';
+    const isSpace = c => c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f' || c === '\v';
+    function skipClass(p) {
+      if (pattern[p] !== '[') upiRegexFail("expected '['", line);
+      p++;
+      if (pattern[p] === '^') p++;
+      if (pattern[p] === ']') p++;
+      while (p < pattern.length && pattern[p] !== ']') {
+        if (pattern[p] === '\\') { p++; if (p >= pattern.length) upiRegexFail('unterminated escape in class', line); }
+        p++;
+      }
+      if (pattern[p] !== ']') upiRegexFail('unterminated character class', line);
+      return p + 1;
+    }
+    function skipQuant(p) {
+      const c = pattern[p];
+      if (c === '*' || c === '+' || c === '?') return p + 1;
+      if (c === '{') {
+        let q = p + 1;
+        if (!isDigit(pattern[q] || '')) upiRegexFail('expected a number in {n,m}', line);
+        while (isDigit(pattern[q] || '')) q++;
+        if (pattern[q] === ',') { q++; while (isDigit(pattern[q] || '')) q++; }
+        if (pattern[q] !== '}') upiRegexFail('unterminated {n,m}', line);
+        return q + 1;
+      }
+      return p;
+    }
+    function skipAtom(p, countCaps) {
+      if (p >= pattern.length) upiRegexFail('unexpected end of pattern', line);
+      if (pattern[p] === '(') {
+        p++;
+        if (countCaps) {
+          countCaps.n++;
+          if (countCaps.n > MAX_CAP) upiRegexFail('too many capturing groups (max 9)', line);
+        }
+        while (p < pattern.length && pattern[p] !== ')') {
+          if (pattern[p] === '|') { p++; continue; }
+          p = skipAtom(p, countCaps);
+          p = skipQuant(p);
+        }
+        if (pattern[p] !== ')') upiRegexFail('unterminated group', line);
+        return p + 1;
+      }
+      if (pattern[p] === '[') return skipClass(p);
+      if (pattern[p] === '\\') {
+        if (p + 1 >= pattern.length) upiRegexFail('unterminated escape', line);
+        return p + 2;
+      }
+      if (')|*+?{'.includes(pattern[p])) upiRegexFail('unexpected operator', line);
+      return p + 1;
+    }
+    (function validate() {
+      let p = 0, prev = 0, caps = { n: 0 };
+      while (p < pattern.length) {
+        const c = pattern[p];
+        if (c === '^' || c === '$') { p++; prev = 0; continue; }
+        if (c === '|') {
+          if (!prev) upiRegexFail('empty alternative', line);
+          p++; prev = 0;
+          if (p >= pattern.length || pattern[p] === '|' || pattern[p] === ')')
+            upiRegexFail('empty alternative', line);
+          continue;
+        }
+        if (c === ')') upiRegexFail("unmatched ')'", line);
+        p = skipAtom(p, caps);
+        const after = skipQuant(p);
+        if (after !== p && skipQuant(after) !== after) upiRegexFail('stacked quantifiers', line);
+        p = after; prev = 1;
+      }
+    })();
+    function classHas(from, to, ch) {
+      let p = from, neg = 0, found = 0, first = 1;
+      if (pattern[p] === '^') { neg = 1; p++; }
+      while (p < to) {
+        let a;
+        if (pattern[p] === '\\' && p + 1 < to) {
+          p++;
+          const e = pattern[p++];
+          if (e === 'd') { if (isDigit(ch)) found = 1; first = 0; continue; }
+          if (e === 'D') { if (!isDigit(ch)) found = 1; first = 0; continue; }
+          if (e === 'w') { if (isWord(ch)) found = 1; first = 0; continue; }
+          if (e === 'W') { if (!isWord(ch)) found = 1; first = 0; continue; }
+          if (e === 's') { if (isSpace(ch)) found = 1; first = 0; continue; }
+          if (e === 'S') { if (!isSpace(ch)) found = 1; first = 0; continue; }
+          a = e === 'n' ? '\n' : e === 't' ? '\t' : e === 'r' ? '\r' : e;
+        } else a = pattern[p++];
+        if (!first && a === '-' && p < to) {
+          let b;
+          if (pattern[p] === '\\' && p + 1 < to) {
+            p++;
+            const e = pattern[p++];
+            b = e === 'n' ? '\n' : e === 't' ? '\t' : e === 'r' ? '\r' : e;
+          } else b = pattern[p++];
+          if (ch >= a && ch <= b) found = 1;
+        } else if (ch === a) found = 1;
+        first = 0;
+      }
+      return neg ? !found : found;
+    }
+    function parseBraces(p) {
+      let q = p + 1, n = 0;
+      while (isDigit(pattern[q] || '')) { n = n * 10 + (pattern[q] - '0'); if (n > 1000) upiRegexFail('{n,m} is too large', line); q++; }
+      let min = n, max = n;
+      if (pattern[q] === ',') {
+        q++;
+        if (pattern[q] === '}') max = 1000;
+        else {
+          n = 0;
+          if (!isDigit(pattern[q] || '')) upiRegexFail('expected a number in {n,m}', line);
+          while (isDigit(pattern[q] || '')) { n = n * 10 + (pattern[q] - '0'); if (n > 1000) upiRegexFail('{n,m} is too large', line); q++; }
+          max = n;
+        }
+      }
+      if (max < min) upiRegexFail('{n,m} has max smaller than min', line);
+      return { min, max, after: q + 1 };
+    }
+    function matchEscape(e, ch) {
+      if (e === 'n') return ch === '\n';
+      if (e === 't') return ch === '\t';
+      if (e === 'r') return ch === '\r';
+      if (e === 'd') return isDigit(ch);
+      if (e === 'D') return !isDigit(ch);
+      if (e === 'w') return isWord(ch);
+      if (e === 'W') return !isWord(ch);
+      if (e === 's') return isSpace(ch);
+      if (e === 'S') return !isSpace(ch);
+      return ch === e;
+    }
+    function searchFrom(start) {
+      const rx = { steps: 0, caps: Array(MAX_CAP + 1).fill(null), cape: Array(MAX_CAP + 1).fill(null) };
+      function step() { if (++rx.steps > MAX_STEPS) throw new UpiError('regex took too long', line); }
+      function matchAtom(p, s) {
+        step();
+        if (p >= pattern.length) return null;
+        if (pattern[p] === '(') {
+          let idx = 0;
+          for (let q = 0; q < p; q++) {
+            if (pattern[q] === '\\') { q++; continue; }
+            if (pattern[q] === '[') { q = skipClass(q) - 1; continue; }
+            if (pattern[q] === '(') idx++;
+          }
+          idx++;
+          const cap = idx <= MAX_CAP ? idx : 0;
+          const saveS = cap ? rx.caps[cap] : null, saveE = cap ? rx.cape[cap] : null;
+          if (cap) { rx.caps[cap] = s; rx.cape[cap] = null; }
+          const inner = matchAlt(p + 1, s);
+          if (!inner || pattern[inner.p] !== ')') {
+            if (cap) { rx.caps[cap] = saveS; rx.cape[cap] = saveE; }
+            return null;
+          }
+          if (cap) rx.cape[cap] = inner.s;
+          return { p: inner.p + 1, s: inner.s };
+        }
+        if (pattern[p] === '.') {
+          if (s >= text.length || text[s] === '\n') return null;
+          return { p: p + 1, s: s + 1 };
+        }
+        if (pattern[p] === '[') {
+          const close = skipClass(p);
+          if (s >= text.length || !classHas(p + 1, close - 1, text[s])) return null;
+          return { p: close, s: s + 1 };
+        }
+        if (pattern[p] === '\\') {
+          if (s >= text.length || !matchEscape(pattern[p + 1], text[s])) return null;
+          return { p: p + 2, s: s + 1 };
+        }
+        if ('^$)|'.includes(pattern[p])) return null;
+        if (s >= text.length || text[s] !== pattern[p]) return null;
+        return { p: p + 1, s: s + 1 };
+      }
+      function matchConcat(p, s) {
+        step();
+        if (p >= pattern.length || pattern[p] === '|' || pattern[p] === ')') return { p, s };
+        if (pattern[p] === '^') return s === 0 ? matchConcat(p + 1, s) : null;
+        if (pattern[p] === '$') return s === text.length ? matchConcat(p + 1, s) : null;
+        return matchQuant(p, s);
+      }
+      function matchQuant(p, s) {
+        const afterAtom = skipAtom(p, null);
+        let afterQ = skipQuant(afterAtom);
+        let min = 1, max = 1;
+        if (afterQ !== afterAtom) {
+          if (pattern[afterAtom] === '*') { min = 0; max = 1000000; }
+          else if (pattern[afterAtom] === '+') { min = 1; max = 1000000; }
+          else if (pattern[afterAtom] === '?') { min = 0; max = 1; }
+          else { const b = parseBraces(afterAtom); min = b.min; max = b.max; afterQ = b.after; }
+        }
+        const positions = [s];
+        const capS = [rx.caps.slice()], capE = [rx.cape.slice()];
+        let cur = s;
+        while (positions.length - 1 < max && positions.length < 1024) {
+          const m = matchAtom(p, cur);
+          if (!m) break;
+          if (m.s === cur) {
+            positions.push(m.s); capS.push(rx.caps.slice()); capE.push(rx.cape.slice());
+            break;
+          }
+          cur = m.s;
+          positions.push(cur); capS.push(rx.caps.slice()); capE.push(rx.cape.slice());
+        }
+        for (let taken = positions.length - 1; taken >= min; taken--) {
+          rx.caps = capS[taken].slice(); rx.cape = capE[taken].slice();
+          const rest = matchConcat(afterQ, positions[taken]);
+          if (rest) return rest;
+        }
+        return null;
+      }
+      function matchAlt(p, s) {
+        const startS = s;
+        for (;;) {
+          const saveS = rx.caps.slice(), saveE = rx.cape.slice();
+          const m = matchConcat(p, startS);
+          if (m) return m;
+          rx.caps = saveS; rx.cape = saveE;
+          let depth = 0, advanced = 0, q = p;
+          while (q < pattern.length) {
+            if (pattern[q] === '\\') { q += 2; continue; }
+            if (pattern[q] === '[') { q = skipClass(q); continue; }
+            if (pattern[q] === '(') { depth++; q++; continue; }
+            if (pattern[q] === ')') { if (depth === 0) return null; depth--; q++; continue; }
+            if (pattern[q] === '|' && depth === 0) { q++; advanced = 1; break; }
+            q++;
+          }
+          if (!advanced) return null;
+          p = q;
+        }
+      }
+      const m = matchAlt(0, start);
+      if (!m || m.p < pattern.length) return null;
+      if (whole && (start !== 0 || m.s !== text.length)) return null;
+      return { start, end: m.s, caps: rx.caps, cape: rx.cape };
+    }
+    for (let i = 0; i <= text.length; i++) {
+      const hit = searchFrom(i);
+      if (hit) return hit;
+      if (whole) return null;
+    }
+    return null;
+  }
+  function upiRegexReplace(pattern, repl, text, line) {
+    let out = '', cursor = 0, guard = 0;
+    while (cursor <= text.length) {
+      if (++guard > 100000) throw new UpiError('regex took too long', line);
+      const m = upiRegexSearch(pattern, text.slice(cursor), false, line);
+      if (!m) { out += text.slice(cursor); break; }
+      const absStart = cursor + m.start, absEnd = cursor + m.end;
+      out += text.slice(cursor, absStart);
+      out += repl.replace(/\$(\$|[0-9])/g, (_, g) => {
+        if (g === '$') return '$';
+        const n = +g;
+        if (n === 0) return text.slice(absStart, absEnd);
+        const cs = m.caps[n], ce = m.cape[n];
+        return cs != null && ce != null ? text.slice(cursor + cs, cursor + ce) : '';
+      });
+      if (absEnd === absStart) {
+        if (absEnd >= text.length) break;
+        out += text[absEnd];
+        cursor = absEnd + 1;
+      } else cursor = absEnd;
+      if (out.length > 262144) throw new UpiError('string too long', line);
+    }
+    if (out.length > 262144) throw new UpiError('string too long', line);
+    return out;
+  }
+
   // Compact JSON text for `json of x` (nothing writes as null).
   function jsonText(v) {
     if (v === null) return 'null';
@@ -1153,6 +1461,72 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
           if (l instanceof Map && typeof r === 'string') return l.has(r) ? 1 : 0;
           throw new UpiError('contains needs text, a list, or a record and a field name', node.line);
         }
+        case 'matches': {
+          const text = needText(evalExpr(node.left, env), node.line);
+          const pat = needText(evalExpr(node.right, env), node.line);
+          return upiRegexSearch(pat, text, true, node.line) ? 1 : 0;
+        }
+        case 'find': case 'findAll': {
+          const pat = needText(evalExpr(node.pattern, env), node.line);
+          const text = needText(evalExpr(node.expr, env), node.line);
+          if (node.kind === 'find') {
+            const m = upiRegexSearch(pat, text, false, node.line);
+            return m ? text.slice(m.start, m.end) : null;
+          }
+          const out = [];
+          let cursor = 0, guard = 0;
+          while (cursor <= text.length) {
+            if (++guard > 100000) throw new UpiError('regex took too long', node.line);
+            const m = upiRegexSearch(pat, text.slice(cursor), false, node.line);
+            if (!m) break;
+            if (m.end > m.start) {
+              if (out.length >= 8192) throw new UpiError('list too long', node.line);
+              out.push(text.slice(cursor + m.start, cursor + m.end));
+              cursor += m.end;
+            } else if (cursor + m.end < text.length) cursor += m.end + 1;
+            else break;
+          }
+          return out;
+        }
+        case 'extract': {
+          const pat = needText(evalExpr(node.pattern, env), node.line);
+          const text = needText(evalExpr(node.expr, env), node.line);
+          const m = upiRegexSearch(pat, text, false, node.line);
+          if (!m) return null;
+          const groups = [];
+          for (let i = 1; i < m.caps.length; i++) {
+            if (m.caps[i] == null && m.cape[i] == null) {
+              if (i === 1 || groups.length) {
+                /* keep going until the last used group */
+              }
+            }
+            if (m.caps[i] != null || i <= m.caps.reduce((n, v, idx) => v != null ? idx : n, 0))
+              groups.push(m.caps[i] != null && m.cape[i] != null ? text.slice(m.caps[i], m.cape[i]) : null);
+          }
+          // groups: every capturing group in the pattern, unmatched as nothing
+          const used = [];
+          let last = 0;
+          for (let i = 1; i <= 9; i++) if (m.caps[i] != null) last = i;
+          // Count groups from the pattern so unmatched trailing groups still appear.
+          let n = 0;
+          for (let i = 0; i < pat.length; i++) {
+            if (pat[i] === '\\') { i++; continue; }
+            if (pat[i] === '[') { while (i < pat.length && pat[i] !== ']') { if (pat[i] === '\\') i++; i++; } continue; }
+            if (pat[i] === '(') n++;
+          }
+          for (let i = 1; i <= n; i++)
+            used.push(m.caps[i] != null && m.cape[i] != null ? text.slice(m.caps[i], m.cape[i]) : null);
+          const rec = new Map();
+          rec.set('match', text.slice(m.start, m.end));
+          rec.set('groups', used);
+          return rec;
+        }
+        case 'replaceMatching': {
+          const pat = needText(evalExpr(node.pattern, env), node.line);
+          const to = needText(evalExpr(node.to, env), node.line);
+          const text = needText(evalExpr(node.expr, env), node.line);
+          return upiRegexReplace(pat, to, text, node.line);
+        }
         case 'startsWith': case 'endsWith': {
           const l = needText(evalExpr(node.left, env), node.line);
           const r = needText(evalExpr(node.right, env), node.line);
@@ -1393,7 +1767,7 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
             // Only runtime errors are caught: give/break/continue/
             // exit pass through, and so does the safety cap.
             if (!(e instanceof UpiError) || e.fatal) throw e;
-            setVar(env, 'error', e.baseMessage);
+            if (stmt.errorName) setVar(env, stmt.errorName, e.baseMessage);
             execBlock(stmt.handler, env);
           }
           break;
@@ -1506,7 +1880,7 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
     return { output: output.join('\n') + (output.length ? '\n' : ''), files: Object.fromEntries(files) };
   }
 
-  return { run, UpiError, version: '0.5 (experimental, playground)' };
+  return { run, UpiError, version: '0.6 (experimental, playground)' };
 });
 </script>
 <!-- END INLINED UPI INTERPRETER -->

@@ -1,0 +1,11 @@
+1
+0
+1
+12
+nothing
+["1", "22"]
+{"match": "lopan@upi", "groups": ["lopan", "upi"]}
+a b c
+1:a 2:b
+["CD", "GH"]
+bad pattern invalid regex: unterminated group
