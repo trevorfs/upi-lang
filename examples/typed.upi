@@ -1,0 +1,12 @@
+# Optional types (v0.7). Unannotated programs stay fully dynamic.
+let name as text be "lopan"
+let scores as list of number be list of 10 and 20 and 30
+
+to total many numbers as list of number giving number:
+    let sum as number be 0
+    for each n in numbers:
+        let sum be sum + n
+    give sum
+
+show "hello" then name
+show total(10, 20, 30)

@@ -3,6 +3,23 @@
 All notable changes to Upi are recorded here. Upi is experimental, so
 syntax and behavior may change between versions.
 
+## v0.7 — 2026-12-29
+
+- Optional type annotations: `let name as text be "lopan"`,
+  `to add a as number and b as number giving number:`. Types cover
+  `number`, `text`, `nothing`, `date`, lists, and records.
+  Unannotated programs keep the v0.6 dynamic behavior. `upi check`
+  reports unknown types and mismatches with file, line, and column.
+  Native VM, `--tree`, the self-hosted compiler, and the playground
+  accept the same syntax.
+- Lightweight Language Server Protocol server wired into
+  `tools/vscode-upi/` for diagnostics, hover, and go-to-definition.
+- Uncaught runtime errors print file, line, column, and a call
+  stack with file, line, and column on every frame. Native VM,
+  `--tree`, self-hosted C output, and the playground share that
+  shape.
+- `VERSION` is 0.7.
+
 ## v0.6 — 2026-12-29
 
 - `try:` / `otherwise` is consistent across the native VM, `--tree`,

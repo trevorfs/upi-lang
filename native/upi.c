@@ -1,5 +1,5 @@
 /*
- * Upi native interpreter v0.6 (experimental)
+ * Upi native interpreter v0.7 (experimental)
  *
  * A small sentence-like language. This interpreter is written in C and
  * compiled to a standalone binary; it does not need Python at runtime.
@@ -119,6 +119,7 @@
 #define HTTP_TIMEOUT_SECONDS 10
 #define MAX_HTTP_REDIRECTS 5
 #define MAX_SAFE_INTEGER 9007199254740991.0
+#define MAX_TYPE    255
 
 /* ---- values ---- */
 typedef struct Value Value;
@@ -163,6 +164,8 @@ typedef struct Chunk Chunk;
 typedef struct {
     char name[MAX_NAME + 1];
     char params[MAX_PARAMS][MAX_NAME + 1];
+    char param_types[MAX_PARAMS][MAX_TYPE + 1]; /* optional annotations */
+    char ret_type[MAX_TYPE + 1];               /* optional giving TYPE */
     int arity;
     int variadic;  /* last parameter collects the rest into a list */
     int defined;   /* definition statement has executed */
@@ -220,14 +223,15 @@ static int next_scope = 1;
 static int loop_break = 0;
 static int loop_continue = 0;
 static int parse_loop_depth = 0;
-/* Call stack for error traces: caller name/line/file per frame. */
+/* Call stack for error traces: caller name/line/column/file per frame. */
 #define MAX_CALL_STACK 512
-static struct { char name[MAX_NAME + 1]; int line; const char *file; } call_stack[MAX_CALL_STACK];
+static struct { char name[MAX_NAME + 1]; int line; int col; const char *file; } call_stack[MAX_CALL_STACK];
 static int call_stack_depth = 0;
 static void push_call_frame(const char *name) {
     if (call_stack_depth >= MAX_CALL_STACK) return;
     snprintf(call_stack[call_stack_depth].name, MAX_NAME + 1, "%s", name);
     call_stack[call_stack_depth].line = cur_line;
+    call_stack[call_stack_depth].col = cur_col > 0 ? cur_col : 1;
     call_stack[call_stack_depth].file = cur_file;
     call_stack_depth++;
 }
@@ -257,7 +261,7 @@ static int call_depth = 0;
 static int returning = 0;
 static Value return_value;
 
-#define UPI_VERSION "0.6"
+#define UPI_VERSION "0.7"
 
 /* Embedding (see include/upi.h): when a host program runs Upi through
  * upi_run_source()/upi_run_file(), errors and the `exit` statement
@@ -298,8 +302,9 @@ static void die(const char *msg) {
     else if (cur_line > 0) fprintf(stderr, "error line %d: %s\n", cur_line, msg);
     else fprintf(stderr, "error: %s\n", msg);
     for (int i = call_stack_depth - 1; i >= 0; i--)
-        fprintf(stderr, "  called from %s at line %d%s%s\n",
+        fprintf(stderr, "  called from %s at line %d column %d%s%s\n",
                 call_stack[i].name, call_stack[i].line,
+                call_stack[i].col > 0 ? call_stack[i].col : 1,
                 call_stack[i].file ? " in " : "",
                 call_stack[i].file ? call_stack[i].file : "");
     upi_fail(1);
@@ -1195,6 +1200,7 @@ struct Expr {
     Expr **children;            /* list items, call args, builtin args */
     int nchildren;
     int capchildren;
+    int col;                    /* 1-based source column */
 };
 
 static Expr *parse_expr(Parser *p);
@@ -1211,6 +1217,7 @@ static Expr *new_expr(Parser *p, ExprKind kind, const char *text) {
     Expr *e = calloc(1, sizeof(Expr));
     if (!e) die("out of memory");
     e->kind = kind;
+    e->col = cur_col > 0 ? cur_col : 1;
     if (text) {
         if (strlen(text) > MAX_LITERAL) die("string too long");
         strcpy(e->text, text);
@@ -1266,6 +1273,7 @@ static Value call_function(Func *f, Value *args, int nargs) {
     }
     if (call_depth >= MAX_DEPTH) die("function calls nested too deeply");
     int saved_line = cur_line;
+    int saved_col = cur_col;
     const char *saved_file = cur_file;
     int saved_scope = cur_scope;
     int saved_break = loop_break, saved_continue = loop_continue;
@@ -1290,6 +1298,7 @@ static Value call_function(Func *f, Value *args, int nargs) {
     drop_scope_vars(cur_scope);
     cur_scope = saved_scope;
     cur_line = saved_line;
+    cur_col = saved_col;
     cur_file = saved_file;
     pop_call_frame();
     return result;
@@ -2820,7 +2829,7 @@ static Value http_request(const char *method, const char *url_text,
                     has_accept = 1;
             }
         }
-        if (!has_user_agent) sb_puts(&request, "User-Agent: Upi/0.6\r\n");
+        if (!has_user_agent) sb_puts(&request, "User-Agent: Upi/0.7\r\n");
         if (!has_accept) sb_puts(&request, "Accept: */*\r\n");
         sb_puts(&request, "Accept-Encoding: identity\r\n");
         sb_puts(&request, "Connection: close\r\n");
@@ -3926,6 +3935,7 @@ static Value binary_special(const char *op, Value a, Value b) {
 }
 
 static Value eval_expr(Expr *e) {
+    if (e->col > 0) cur_col = e->col;
     switch (e->kind) {
     case E_NUM:
         return make_num(e->num);
@@ -4035,8 +4045,12 @@ struct Stmt {
     int file_idx;
     char name[MAX_NAME + 1];
     char params[MAX_PARAMS][MAX_NAME + 1]; /* S_FUNC */
+    char param_types[MAX_PARAMS][MAX_TYPE + 1]; /* S_FUNC optional */
+    char type_ann[MAX_TYPE + 1];           /* S_LET / S_GLOBAL / S_ASK */
+    char ret_type[MAX_TYPE + 1];           /* S_FUNC optional giving TYPE */
     int arity;                             /* S_FUNC */
     int variadic;                          /* S_FUNC */
+    int col;                               /* 1-based column of the statement */
     int flag;        /* S_WRITE: append; S_REMOVE: -1 first, -2 last, 0 item */
     Expr *expr;      /* value / condition / count / list / index */
     Expr *expr2;     /* S_SET value, S_WRITE path */
@@ -4055,6 +4069,7 @@ static Stmt *new_stmt(StmtKind kind, int lineno) {
     if (!s) die("out of memory");
     s->kind = kind;
     s->lineno = lineno;
+    s->col = cur_col > 0 ? cur_col : 1;
     return s;
 }
 static void stmt_add(Stmt ***array, int *n, int *cap, Stmt *child) {
@@ -4110,6 +4125,79 @@ static void copy_name(char *dst, Parser *p, const char *what) {
     if (is_reserved(dst)) dief("reserved word cannot be a name:", dst);
 }
 
+/* Optional type annotations (v0.7). Types are sentence-like:
+ *   number | text | nothing | date | list | list of TYPE
+ *   record | record with NAME as TYPE { and NAME as TYPE }
+ * `as` and `giving` are contextual: they are keywords only in
+ * annotation position, so they remain usable as names. */
+static int is_simple_type_name(const char *s) {
+    return !strcmp(s, "number") || !strcmp(s, "text") ||
+           !strcmp(s, "nothing") || !strcmp(s, "date") ||
+           !strcmp(s, "list") || !strcmp(s, "record");
+}
+static void type_append(char *dst, const char *src) {
+    size_t n = strlen(dst), m = strlen(src);
+    if (n + m > MAX_TYPE) die("type annotation too long");
+    memcpy(dst + n, src, m + 1);
+}
+static void parse_type(Parser *p, char *out);
+static void parse_type(Parser *p, char *out) {
+    out[0] = 0;
+    if (peek(p)->kind != T_IDENT) die("expected a type name");
+    char name[MAX_NAME + 1];
+    strcpy(name, next_tok(p)->text);
+    if (!strcmp(name, "list")) {
+        strcpy(out, "list");
+        if (peek_is(p, T_IDENT, "of")) {
+            next_tok(p);
+            char inner[MAX_TYPE + 1];
+            parse_type(p, inner);
+            strcpy(out, "list of ");
+            type_append(out, inner);
+        }
+        return;
+    }
+    if (!strcmp(name, "record")) {
+        strcpy(out, "record");
+        if (peek_is(p, T_IDENT, "with")) {
+            next_tok(p);
+            strcpy(out, "record with");
+            for (;;) {
+                if (peek(p)->kind != T_IDENT) die("record type needs a field name");
+                char field[MAX_NAME + 1];
+                strcpy(field, next_tok(p)->text);
+                if (!peek_is(p, T_IDENT, "as"))
+                    die("record type fields need 'as TYPE'");
+                next_tok(p);
+                char inner[MAX_TYPE + 1];
+                parse_type(p, inner);
+                type_append(out, " ");
+                type_append(out, field);
+                type_append(out, " as ");
+                type_append(out, inner);
+                if (peek_is(p, T_IDENT, "and")) {
+                    next_tok(p);
+                    type_append(out, " and");
+                    continue;
+                }
+                break;
+            }
+        }
+        return;
+    }
+    if (!is_simple_type_name(name)) {
+        char buf[160];
+        snprintf(buf, sizeof(buf), "unknown type '%s'", name);
+        die(buf);
+    }
+    strcpy(out, name);
+}
+static void parse_optional_as_type(Parser *p, char *out) {
+    out[0] = 0;
+    if (!peek_is(p, T_IDENT, "as")) return;
+    next_tok(p);
+    parse_type(p, out);
+}
 /* Register every function header before parsing bodies, so a function
  * can call itself and functions defined later in the file. A function
  * only becomes callable when its definition statement executes. */
@@ -4129,10 +4217,13 @@ static void prescan_functions(void) {
         strcpy(name, next_tok(p)->text);
         if (is_reserved(name)) continue;
         char params[MAX_PARAMS][MAX_NAME + 1];
+        char param_types[MAX_PARAMS][MAX_TYPE + 1];
+        char ret_type[MAX_TYPE + 1];
         int arity = 0;
         int variadic = 0;
         int ok = 1;
-        if (peek(p)->kind != T_COLON) {
+        ret_type[0] = 0;
+        if (peek(p)->kind != T_COLON && !peek_is(p, T_IDENT, "giving")) {
             for (;;) {
                 if (peek_is(p, T_IDENT, "many")) {
                     next_tok(p);
@@ -4143,11 +4234,17 @@ static void prescan_functions(void) {
                     ok = 0;
                     break;
                 }
-                strcpy(params[arity++], next_tok(p)->text);
+                strcpy(params[arity], next_tok(p)->text);
+                parse_optional_as_type(p, param_types[arity]);
+                arity++;
                 if (variadic) break; /* many ... must be last */
                 if (peek_is(p, T_IDENT, "and")) { next_tok(p); continue; }
                 break;
             }
+        }
+        if (ok && peek_is(p, T_IDENT, "giving")) {
+            next_tok(p);
+            parse_type(p, ret_type);
         }
         if (!ok || peek(p)->kind != T_COLON) continue;
         Func *f = find_func(name);
@@ -4161,7 +4258,11 @@ static void prescan_functions(void) {
         }
         f->arity = arity;
         f->variadic = variadic;
-        for (int k = 0; k < arity; k++) strcpy(f->params[k], params[k]);
+        strcpy(f->ret_type, ret_type);
+        for (int k = 0; k < arity; k++) {
+            strcpy(f->params[k], params[k]);
+            strcpy(f->param_types[k], param_types[k]);
+        }
     }
     free(p);
 }
@@ -4181,6 +4282,7 @@ static Stmt *parse_statement(int *pos, int end) {
         s = new_stmt(S_LET, lines[i].lineno);
         next_tok(p);
         copy_name(s->name, p, "let needs a name");
+        parse_optional_as_type(p, s->type_ann);
         if (!peek_is(p, T_IDENT, "be")) die("expected 'be' after the name");
         next_tok(p);
         s->expr = parse_expr(p);
@@ -4190,6 +4292,7 @@ static Stmt *parse_statement(int *pos, int end) {
         s = new_stmt(S_ASK, lines[i].lineno);
         next_tok(p);
         copy_name(s->name, p, "ask needs a name");
+        parse_optional_as_type(p, s->type_ann);
         expect_end(p);
         *pos = i + 1;
     } else if (!strcmp(kw, "show")) {
@@ -4272,6 +4375,7 @@ static Stmt *parse_statement(int *pos, int end) {
         s = new_stmt(S_GLOBAL, lines[i].lineno);
         next_tok(p);
         copy_name(s->name, p, "global needs a name");
+        parse_optional_as_type(p, s->type_ann);
         expect_word(p, "be");
         s->expr = parse_expr(p);
         expect_end(p);
@@ -4295,7 +4399,7 @@ static Stmt *parse_statement(int *pos, int end) {
         s = new_stmt(S_FUNC, lines[i].lineno);
         next_tok(p);
         copy_name(s->name, p, "to needs a function name");
-        if (peek(p)->kind != T_COLON) {
+        if (peek(p)->kind != T_COLON && !peek_is(p, T_IDENT, "giving")) {
             for (;;) {
                 if (peek_is(p, T_IDENT, "many")) {
                     next_tok(p);
@@ -4308,15 +4412,21 @@ static Stmt *parse_statement(int *pos, int end) {
                 strcpy(s->params[s->arity], next_tok(p)->text);
                 if (is_reserved(s->params[s->arity]))
                     die("reserved word cannot be a parameter");
+                parse_optional_as_type(p, s->param_types[s->arity]);
                 s->arity++;
                 if (s->variadic) {
-                    if (peek(p)->kind != T_COLON)
+                    if (peek(p)->kind != T_COLON &&
+                        !peek_is(p, T_IDENT, "giving"))
                         die("many ... must be the last parameter");
                     break;
                 }
                 if (peek_is(p, T_IDENT, "and")) { next_tok(p); continue; }
                 break;
             }
+        }
+        if (peek_is(p, T_IDENT, "giving")) {
+            next_tok(p);
+            parse_type(p, s->ret_type);
         }
         expect(p, T_COLON, "':' at end of function header");
         expect_end(p);
@@ -4723,6 +4833,7 @@ static void check_website_handler(Func *f, const char *name) {
 }
 static void exec_stmt(Stmt *s) {
     cur_line = s->lineno;
+    cur_col = s->col > 0 ? s->col : 1;
     cur_file = source_files[s->file_idx];
     switch (s->kind) {
     case S_LET: {
@@ -4820,7 +4931,11 @@ static void exec_stmt(Stmt *s) {
         }
         f->arity = s->arity;
         f->variadic = s->variadic;
-        for (int k = 0; k < s->arity; k++) strcpy(f->params[k], s->params[k]);
+        strcpy(f->ret_type, s->ret_type);
+        for (int k = 0; k < s->arity; k++) {
+            strcpy(f->params[k], s->params[k]);
+            strcpy(f->param_types[k], s->param_types[k]);
+        }
         f->body = s->body;
         f->nbody = s->nbody;
         f->defined = 1;
@@ -4973,6 +5088,7 @@ typedef struct {
     int arg;
     int arg2;
     int line;
+    int col;
     int file_idx;
 } Instr;
 
@@ -5117,6 +5233,7 @@ typedef struct {
     Chunk *chunk;
     int in_function;
     int line;
+    int col;
     int file_idx;
     int scope_id;
     int try_depth;
@@ -5180,6 +5297,7 @@ static int emit(Compiler *c, int op, int arg, int arg2) {
     ch->code[ch->ncode].arg = arg;
     ch->code[ch->ncode].arg2 = arg2;
     ch->code[ch->ncode].line = c->line;
+    ch->code[ch->ncode].col = c->col > 0 ? c->col : 1;
     ch->code[ch->ncode].file_idx = c->file_idx;
     return ch->ncode++;
 }
@@ -5252,6 +5370,7 @@ static void compile_expr(Compiler *c, Expr *e);
 static void compile_stmts(Compiler *c, Stmt **stmts, int nstmts);
 
 static void compile_expr(Compiler *c, Expr *e) {
+    if (e->col > 0) c->col = e->col;
     switch (e->kind) {
     case E_NUM:
         emit(c, OP_CONST, add_const(c, make_num(e->num)), 0);
@@ -5351,6 +5470,7 @@ static void compile_expr(Compiler *c, Expr *e) {
 
 static void compile_stmt(Compiler *c, Stmt *s) {
     c->line = s->lineno;
+    c->col = s->col > 0 ? s->col : 1;
     c->file_idx = s->file_idx;
     switch (s->kind) {
     case S_LET:
@@ -5722,6 +5842,7 @@ static Value vm_run(Chunk *chunk) {
     for (;;) {
         Instr *in = &code[ip++];
         cur_line = in->line;
+        cur_col = in->col > 0 ? in->col : 1;
         cur_file = source_files[in->file_idx];
         switch (in->op) {
         case OP_CONST: {
@@ -6858,6 +6979,378 @@ static void upi_reset_state(void) {
 
 const char *upi_version(void) { return UPI_VERSION; }
 
+/* ---- optional gradual types (v0.7) ----
+ * Unannotated names are "any" (empty type string) and stay fully
+ * dynamic. Annotated bindings, parameters, arguments, and returns
+ * are checked statically after parse, including during `upi check`. */
+#define MAX_TENV 8192
+static struct {
+    char name[MAX_NAME + 1];
+    char type[MAX_TYPE + 1];
+    int scope;
+} tenv[MAX_TENV];
+static int ntenv = 0;
+static int tscope = 0;
+static char current_ret_type[MAX_TYPE + 1];
+static int type_saw_give = 0;
+
+static int type_is_any(const char *t) { return !t || !t[0] || !strcmp(t, "any"); }
+static void type_set(char *dst, const char *src) {
+    if (!src) src = "";
+    snprintf(dst, MAX_TYPE + 1, "%s", src);
+}
+static void tenv_push_scope(void) { tscope++; }
+static void tenv_pop_scope(void) {
+    while (ntenv > 0 && tenv[ntenv - 1].scope == tscope) ntenv--;
+    if (tscope > 0) tscope--;
+}
+static void tenv_bind(const char *name, const char *type) {
+    for (int i = ntenv - 1; i >= 0; i--) {
+        if (tenv[i].scope == tscope && !strcmp(tenv[i].name, name)) {
+            type_set(tenv[i].type, type);
+            return;
+        }
+    }
+    if (ntenv >= MAX_TENV) return;
+    snprintf(tenv[ntenv].name, MAX_NAME + 1, "%s", name);
+    type_set(tenv[ntenv].type, type);
+    tenv[ntenv].scope = tscope;
+    ntenv++;
+}
+static const char *tenv_lookup(const char *name) {
+    for (int i = ntenv - 1; i >= 0; i--)
+        if (!strcmp(tenv[i].name, name) &&
+            (tenv[i].scope == tscope || tenv[i].scope == 0))
+            return tenv[i].type;
+    return "";
+}
+static int type_starts(const char *t, const char *prefix) {
+    return t && !strncmp(t, prefix, strlen(prefix));
+}
+static const char *list_elem_type(const char *t) {
+    if (type_starts(t, "list of ")) return t + 8;
+    return "";
+}
+static int types_compatible(const char *expected, const char *actual);
+static int record_fields_compatible(const char *expected, const char *actual) {
+    /* Walk "record with a as T and b as U" and compare overlapping fields. */
+    const char *p = expected + strlen("record with ");
+    while (*p) {
+        char field[MAX_NAME + 1];
+        char ftype[MAX_TYPE + 1];
+        int n = 0;
+        while (*p == ' ') p++;
+        while (*p && *p != ' ' && n < MAX_NAME) field[n++] = *p++;
+        field[n] = 0;
+        while (*p == ' ') p++;
+        if (!strncmp(p, "as ", 3)) p += 3;
+        n = 0;
+        int depth_and = 0;
+        while (*p && n < MAX_TYPE) {
+            if (!strncmp(p, " and ", 5) && depth_and == 0) break;
+            if (!strncmp(p, "record with ", 12) || !strncmp(p, "list of ", 8))
+                depth_and++;
+            ftype[n++] = *p++;
+        }
+        ftype[n] = 0;
+        while (n > 0 && ftype[n - 1] == ' ') ftype[--n] = 0;
+        if (type_starts(actual, "record with ")) {
+            const char *q = actual + strlen("record with ");
+            int found = 0;
+            while (*q) {
+                char af[MAX_NAME + 1];
+                char at[MAX_TYPE + 1];
+                int m = 0;
+                while (*q == ' ') q++;
+                while (*q && *q != ' ' && m < MAX_NAME) af[m++] = *q++;
+                af[m] = 0;
+                while (*q == ' ') q++;
+                if (!strncmp(q, "as ", 3)) q += 3;
+                m = 0;
+                while (*q && m < MAX_TYPE) {
+                    if (!strncmp(q, " and ", 5)) break;
+                    at[m++] = *q++;
+                }
+                at[m] = 0;
+                if (!strcmp(af, field)) {
+                    found = 1;
+                    if (!types_compatible(ftype, at)) return 0;
+                    break;
+                }
+                if (!strncmp(q, " and ", 5)) q += 5;
+            }
+            (void)found;
+        }
+        if (!strncmp(p, " and ", 5)) p += 5;
+        else break;
+    }
+    return 1;
+}
+static int types_compatible(const char *expected, const char *actual) {
+    if (type_is_any(expected) || type_is_any(actual)) return 1;
+    if (!strcmp(expected, actual)) return 1;
+    if (!strcmp(expected, "list") && type_starts(actual, "list")) return 1;
+    if (type_starts(expected, "list of ") && !strcmp(actual, "list")) return 1;
+    if (type_starts(expected, "list of ") && type_starts(actual, "list of "))
+        return types_compatible(list_elem_type(expected), list_elem_type(actual));
+    if (!strcmp(expected, "record") && type_starts(actual, "record")) return 1;
+    if (type_starts(expected, "record with ") && !strcmp(actual, "record")) return 1;
+    if (type_starts(expected, "record with ") && type_starts(actual, "record with "))
+        return record_fields_compatible(expected, actual);
+    return 0;
+}
+static void type_mismatch(const char *where, const char *expected, const char *actual) {
+    char buf[512];
+    snprintf(buf, sizeof(buf), "type mismatch: %s expects %s, got %s",
+             where, expected, type_is_any(actual) ? "any" : actual);
+    die(buf);
+}
+static void infer_expr(Expr *e, char *out);
+static void infer_builtin(Expr *e, char *out) {
+    const char *n = e->text;
+    if (!strcmp(n, "length") || !strcmp(n, "numberof") || !strcmp(n, "fileexists") ||
+        !strcmp(n, "year") || !strcmp(n, "month") || !strcmp(n, "day") ||
+        !strcmp(n, "hour") || !strcmp(n, "minute") || !strcmp(n, "second") ||
+        !strcmp(n, "weekday") || !strcmp(n, "timestamp") || !strcmp(n, "between") ||
+        !strcmp(n, "contains") || !strcmp(n, "matches")) {
+        strcpy(out, "number");
+        return;
+    }
+    if (!strcmp(n, "uppercase") || !strcmp(n, "lowercase") || !strcmp(n, "trim") ||
+        !strcmp(n, "join") || !strcmp(n, "replace") || !strcmp(n, "replacematching") ||
+        !strcmp(n, "json") || !strcmp(n, "read") || !strcmp(n, "textof") ||
+        !strcmp(n, "substring") || !strcmp(n, "datetext") || !strcmp(n, "timetext") ||
+        !strcmp(n, "monthname")) {
+        strcpy(out, "text");
+        return;
+    }
+    if (!strcmp(n, "split") || !strcmp(n, "readlines") || !strcmp(n, "findall") ||
+        !strcmp(n, "fields") || !strcmp(n, "arguments")) {
+        strcpy(out, "list");
+        return;
+    }
+    if (!strcmp(n, "now") || !strcmp(n, "today") || !strcmp(n, "date") ||
+        !strcmp(n, "moment") || !strcmp(n, "momenttimestamp")) {
+        strcpy(out, "date");
+        return;
+    }
+    if (!strcmp(n, "httpget") || !strcmp(n, "httppost") || !strcmp(n, "httppostjson") ||
+        !strcmp(n, "extract")) {
+        strcpy(out, "record");
+        return;
+    }
+    if (!strcmp(n, "first") || !strcmp(n, "last") || !strcmp(n, "item") ||
+        !strcmp(n, "field") || !strcmp(n, "find") || !strcmp(n, "parsejson")) {
+        if (!strcmp(n, "item") && e->nchildren >= 2) {
+            char src[MAX_TYPE + 1];
+            infer_expr(e->children[1], src);
+            if (type_starts(src, "list of ")) {
+                type_set(out, list_elem_type(src));
+                return;
+            }
+        }
+        out[0] = 0;
+        return;
+    }
+    out[0] = 0;
+}
+static void infer_expr(Expr *e, char *out) {
+    out[0] = 0;
+    if (!e) return;
+    switch (e->kind) {
+    case E_NUM: strcpy(out, "number"); break;
+    case E_STR: strcpy(out, "text"); break;
+    case E_NULL: strcpy(out, "nothing"); break;
+    case E_VAR: type_set(out, tenv_lookup(e->text)); break;
+    case E_LIST: {
+        if (e->nchildren == 0) { strcpy(out, "list"); break; }
+        char first[MAX_TYPE + 1];
+        infer_expr(e->children[0], first);
+        int same = !type_is_any(first);
+        for (int i = 1; i < e->nchildren && same; i++) {
+            char t[MAX_TYPE + 1];
+            infer_expr(e->children[i], t);
+            if (strcmp(t, first)) same = 0;
+        }
+        if (same) {
+            strcpy(out, "list of ");
+            type_append(out, first);
+        } else strcpy(out, "list");
+        break;
+    }
+    case E_RECORD: {
+        if (e->nchildren == 0) { strcpy(out, "record"); break; }
+        strcpy(out, "record with");
+        for (int i = 0; i + 1 < e->nchildren; i += 2) {
+            char ft[MAX_TYPE + 1];
+            infer_expr(e->children[i + 1], ft);
+            if (type_is_any(ft)) { strcpy(out, "record"); return; }
+            type_append(out, i ? " and " : " ");
+            type_append(out, e->children[i]->text);
+            type_append(out, " as ");
+            type_append(out, ft);
+        }
+        break;
+    }
+    case E_CALL: {
+        Func *f = find_func(e->text);
+        if (f) {
+            int fixed = f->variadic ? f->arity - 1 : f->arity;
+            for (int i = 0; i < e->nchildren; i++) {
+                char at[MAX_TYPE + 1];
+                infer_expr(e->children[i], at);
+                const char *pt = "";
+                if (f->variadic && i >= fixed) {
+                    /* Extra args are collected into the variadic list.
+                     * `many xs as list of T` means each extra arg is T. */
+                    pt = list_elem_type(f->param_types[fixed]);
+                    if (!pt[0]) pt = f->param_types[fixed];
+                } else if (i < f->arity) pt = f->param_types[i];
+                if (!type_is_any(pt) && !types_compatible(pt, at)) {
+                    char where[128];
+                    snprintf(where, sizeof(where), "argument %d of '%s'", i + 1, f->name);
+                    if (e->col > 0) cur_col = e->col;
+                    type_mismatch(where, pt, at);
+                }
+            }
+            type_set(out, f->ret_type);
+        }
+        break;
+    }
+    case E_BUILTIN: infer_builtin(e, out); break;
+    case E_UNARY:
+        strcpy(out, "number");
+        break;
+    case E_BINARY: {
+        if (!strcmp(e->text, "+")) {
+            char l[MAX_TYPE + 1], r[MAX_TYPE + 1];
+            infer_expr(e->left, l);
+            infer_expr(e->right, r);
+            if (!strcmp(l, "text") || !strcmp(r, "text")) strcpy(out, "text");
+            else if (!strcmp(l, "list") || type_starts(l, "list of "))
+                type_set(out, !strcmp(l, r) ? l : "list");
+            else if (!strcmp(l, "record") || type_starts(l, "record"))
+                strcpy(out, "record");
+            else if (!strcmp(l, "date") || !strcmp(r, "date")) strcpy(out, "date");
+            else if (!strcmp(l, "number") && !strcmp(r, "number")) strcpy(out, "number");
+            else out[0] = 0;
+        } else if (!strcmp(e->text, "-") && e->left) {
+            char l[MAX_TYPE + 1], r[MAX_TYPE + 1];
+            infer_expr(e->left, l);
+            infer_expr(e->right, r);
+            if (!strcmp(l, "date") && !strcmp(r, "date")) strcpy(out, "number");
+            else if (!strcmp(l, "date")) strcpy(out, "date");
+            else strcpy(out, "number");
+        } else {
+            strcpy(out, "number");
+        }
+        break;
+    }
+    }
+}
+static void typecheck_stmts(Stmt **stmts, int nstmts);
+static void typecheck_stmt(Stmt *s) {
+    cur_line = s->lineno;
+    cur_col = s->col > 0 ? s->col : 1;
+    cur_file = source_files[s->file_idx];
+    char got[MAX_TYPE + 1];
+    switch (s->kind) {
+    case S_LET:
+    case S_GLOBAL:
+        infer_expr(s->expr, got);
+        if (!type_is_any(s->type_ann) && !types_compatible(s->type_ann, got))
+            type_mismatch(s->name, s->type_ann, got);
+        tenv_bind(s->name, !type_is_any(s->type_ann) ? s->type_ann : got);
+        break;
+    case S_ASK:
+        tenv_bind(s->name, s->type_ann[0] ? s->type_ann : "");
+        break;
+    case S_SHOW:
+        for (int i = 0; i < s->nexprs; i++) infer_expr(s->exprs[i], got);
+        break;
+    case S_GIVE:
+        infer_expr(s->expr, got);
+        type_saw_give = 1;
+        if (!type_is_any(current_ret_type) && !types_compatible(current_ret_type, got))
+            type_mismatch("give", current_ret_type, got);
+        break;
+    case S_FUNC: {
+        Func *f = find_func(s->name);
+        if (f) {
+            strcpy(f->ret_type, s->ret_type);
+            for (int k = 0; k < s->arity; k++)
+                strcpy(f->param_types[k], s->param_types[k]);
+        }
+        char saved_ret[MAX_TYPE + 1];
+        int saved_give = type_saw_give;
+        strcpy(saved_ret, current_ret_type);
+        strcpy(current_ret_type, s->ret_type);
+        type_saw_give = 0;
+        tenv_push_scope();
+        for (int k = 0; k < s->arity; k++)
+            tenv_bind(s->params[k], s->param_types[k]);
+        typecheck_stmts(s->body, s->nbody);
+        if (!type_is_any(s->ret_type) && !type_saw_give &&
+            strcmp(s->ret_type, "number"))
+            type_mismatch(s->name, s->ret_type, "number");
+        tenv_pop_scope();
+        strcpy(current_ret_type, saved_ret);
+        type_saw_give = saved_give;
+        break;
+    }
+    case S_WHEN:
+        infer_expr(s->expr, got);
+        typecheck_stmts(s->body, s->nbody);
+        typecheck_stmts(s->else_body, s->nelse);
+        break;
+    case S_WHILE:
+    case S_REPEAT:
+        infer_expr(s->expr, got);
+        typecheck_stmts(s->body, s->nbody);
+        break;
+    case S_FOR: {
+        infer_expr(s->expr, got);
+        const char *elem = "";
+        if (type_starts(got, "list of ")) elem = list_elem_type(got);
+        else if (!strcmp(got, "record") || type_starts(got, "record")) elem = "text";
+        tenv_bind(s->name, elem);
+        typecheck_stmts(s->body, s->nbody);
+        break;
+    }
+    case S_TRY:
+        typecheck_stmts(s->body, s->nbody);
+        if (s->name[0]) tenv_bind(s->name, "text");
+        typecheck_stmts(s->else_body, s->nelse);
+        break;
+    case S_EXPR:
+        infer_expr(s->expr, got);
+        break;
+    case S_ADD:
+    case S_SET:
+    case S_SET_FIELD:
+    case S_REMOVE:
+    case S_REMOVE_FIELD:
+    case S_WRITE:
+    case S_EXIT:
+    case S_SERVE:
+        if (s->expr) infer_expr(s->expr, got);
+        if (s->expr2) infer_expr(s->expr2, got);
+        break;
+    default:
+        break;
+    }
+}
+static void typecheck_stmts(Stmt **stmts, int nstmts) {
+    for (int i = 0; i < nstmts; i++) typecheck_stmt(stmts[i]);
+}
+static void typecheck_program(Stmt **program, int nprogram) {
+    ntenv = 0;
+    tscope = 0;
+    current_ret_type[0] = 0;
+    type_saw_give = 0;
+    typecheck_stmts(program, nprogram);
+}
+
 static int upi_run_loaded(int check_only) {
     upi_check_mode = check_only;
     prescan_functions();
@@ -6865,6 +7358,7 @@ static int upi_run_loaded(int check_only) {
     int nprogram = 0;
     int pos = 0;
     parse_block(&pos, nlines, -1, &program, &nprogram);
+    typecheck_program(program, nprogram);
     Chunk *chunk = compile_program(program, nprogram);
     if (!check_only) {
         Value result = vm_run(chunk);
@@ -7168,7 +7662,7 @@ int main(int argc, char **argv) {
                "       upi install <package-or-path>\n"
                "       upi packages\n"
                "       upi remove <name>\n"
-               "       upi check <file.upi>... (parse+compile, never runs)\n"
+               "       upi check <file.upi>... (parse+compile+types, never runs)\n"
                "       upi fmt [--write|--check] <file.upi>...\n"
                "  default: compile the AST to bytecode and run the VM\n"
                "  --tree:  run the old tree-walking executor\n"
@@ -7221,6 +7715,7 @@ int main(int argc, char **argv) {
     int nprogram = 0;
     int pos = 0;
     parse_block(&pos, nlines, -1, &program, &nprogram);
+    typecheck_program(program, nprogram);
     if (tree_mode) {
         exec_stmts(program, nprogram);
     } else {

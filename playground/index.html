@@ -101,21 +101,20 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
 
   class UpiError extends Error {
     constructor(message, line, col) {
-      super(line ? (col ? `line ${line} column ${col}: ${message}` : `line ${line}: ${message}`) : message);
+      const c = col || (line ? 1 : 0);
+      super(line ? `error line ${line} column ${c}: ${message}` : `error: ${message}`);
       this.baseMessage = message; // what `error` holds in a try handler
       this.line = line;
-      this.col = col;
-      this.frames = []; // {name, line} per function call, innermost first
+      this.col = c;
+      this.frames = []; // {name, line, col} per function call, innermost first
       this.fatal = false; // playground safety cap: try must not catch it
     }
   }
-  // Full text of an error: line, message, then the function call stack.
+  // Full text of an error: line, column, message, then the function call stack.
   function errorText(e) {
     if (!(e instanceof UpiError) || !e.frames.length) return e.message;
-    const shown = e.frames.slice(0, 10)
-      .map(f => `  in function "${f.name}" called at line ${f.line}`);
-    if (e.frames.length > 10)
-      shown.push(`  ... and ${e.frames.length - 10} more function calls`);
+    const shown = e.frames.map(f =>
+      `  called from ${f.name} at line ${f.line} column ${f.col || 1}`);
     return e.message + '\n' + shown.join('\n');
   }
   class GiveSignal { constructor(value, line) { this.value = value; this.line = line; } }
@@ -531,7 +530,7 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
           while (this.isOp(',')) { this.next(); args.push(this.parseOr()); }
         }
         this.expectOp(')');
-        return { kind: 'call', name: word, args, line: this.line };
+        return { kind: 'call', name: word, args, line: this.line, col: t.col || this.col() };
       }
       // Call syntax is unambiguous: 0 args = name / name(); 1 arg =
       // name arg / name(arg); 2+ args always need parentheses.
@@ -564,7 +563,7 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
           this.err(`function "${word}" needs ${info.arity} argument(s), got ${args.length}`);
         if (info.variadic && args.length < needed)
           this.err(`function "${word}" needs at least ${needed} argument(s), got ${args.length}`);
-        return { kind: 'call', name: word, args, line: this.line };
+        return { kind: 'call', name: word, args, line: this.line, col: t.col || this.col() };
       }
       return { kind: 'variable', name: word, line: this.line };
     }
@@ -583,15 +582,101 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
     return out;
   }
 
+  const SIMPLE_TYPES = new Set(['number', 'text', 'nothing', 'date', 'list', 'record']);
+
+  function parseTypeTokens(tokens, i, line) {
+    if (i >= tokens.length || tokens[i].type !== 'word')
+      throw new UpiError('expected a type name', line, tokens[i] ? tokens[i].col : 1);
+    const name = tokens[i].value; i++;
+    if (name === 'list') {
+      if (i < tokens.length && tokens[i].type === 'word' && tokens[i].value === 'of') {
+        i++;
+        const inner = parseTypeTokens(tokens, i, line);
+        return { type: 'list of ' + inner.type, next: inner.next };
+      }
+      return { type: 'list', next: i };
+    }
+    if (name === 'record') {
+      if (i < tokens.length && tokens[i].type === 'word' && tokens[i].value === 'with') {
+        i++;
+        const fields = [];
+        for (;;) {
+          if (i >= tokens.length || tokens[i].type !== 'word')
+            throw new UpiError('record type needs a field name', line);
+          const field = tokens[i].value; i++;
+          if (!(i < tokens.length && tokens[i].value === 'as'))
+            throw new UpiError("record type fields need 'as TYPE'", line);
+          i++;
+          const inner = parseTypeTokens(tokens, i, line);
+          i = inner.next;
+          fields.push(field + ' as ' + inner.type);
+          if (i < tokens.length && tokens[i].value === 'and') { i++; continue; }
+          break;
+        }
+        return { type: 'record with ' + fields.join(' and '), next: i };
+      }
+      return { type: 'record', next: i };
+    }
+    if (!SIMPLE_TYPES.has(name))
+      throw new UpiError(`unknown type '${name}'`, line, tokens[i - 1].col);
+    return { type: name, next: i };
+  }
+
+  function parseOptionalAs(tokens, i, line) {
+    if (i < tokens.length && tokens[i].type === 'word' && tokens[i].value === 'as') {
+      const parsed = parseTypeTokens(tokens, i + 1, line);
+      return { type: parsed.type, next: parsed.next };
+    }
+    return { type: '', next: i };
+  }
+
+  function parseFunctionHeader(text, line) {
+    const tokens = tokenize(text, line);
+    if (!(tokens[0] && tokens[0].value === 'to')) return null;
+    if (!(tokens[1] && tokens[1].type === 'word'))
+      throw new UpiError('to needs a function name', line);
+    const name = tokens[1].value;
+    let i = 2;
+    const params = [];
+    const paramTypes = [];
+    let variadic = false;
+    if (!(tokens[i] && tokens[i].value === ':') && !(tokens[i] && tokens[i].value === 'giving')) {
+      for (;;) {
+        if (tokens[i] && tokens[i].value === 'many') {
+          variadic = true; i++;
+        }
+        if (!(tokens[i] && tokens[i].type === 'word'))
+          throw new UpiError('expected a parameter name', line);
+        params.push(tokens[i].value); i++;
+        const ann = parseOptionalAs(tokens, i, line);
+        paramTypes.push(ann.type); i = ann.next;
+        if (variadic) break;
+        if (tokens[i] && tokens[i].value === 'and') { i++; continue; }
+        break;
+      }
+    }
+    let retType = '';
+    if (tokens[i] && tokens[i].value === 'giving') {
+      const parsed = parseTypeTokens(tokens, i + 1, line);
+      retType = parsed.type; i = parsed.next;
+    }
+    if (!(tokens[i] && tokens[i].value === ':'))
+      throw new UpiError('expected ":" at the end', line);
+    return { name, params, paramTypes, variadic, retType };
+  }
+
   function collectFunctions(lines) {
     const functions = {};
     for (const l of lines) {
-      const m = l.text.match(/^to\s+([A-Za-z_]\w*)\s*(.*?):$/);
-      if (m) {
-        const params = m[2].trim() ? m[2].split(/\s+and\s+/).map(s => s.trim()) : [];
-        functions[m[1]] = {
-          arity: params.length,
-          variadic: params.length > 0 && /^many\s+/.test(params[params.length - 1]),
+      if (!/^to\s+/.test(l.text)) continue;
+      const header = parseFunctionHeader(l.text, l.line);
+      if (header) {
+        functions[header.name] = {
+          arity: header.params.length,
+          variadic: header.variadic,
+          params: header.params,
+          paramTypes: header.paramTypes,
+          retType: header.retType,
         };
       }
     }
@@ -641,10 +726,16 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
         throw new UpiError('use is native only; the playground cannot load packages', line);
       if (/^serve\s+website\b/.test(text))
         throw new UpiError('serve website is native only; the playground cannot listen on a port', line);
-      if ((m = text.match(/^global\s+([A-Za-z_]\w*)\s+be\s+(.+)$/)))
-        return { kind: 'global', name: m[1], expr: exprFrom(m[2], line), line };
-      if ((m = text.match(/^let\s+([A-Za-z_]\w*)\s+be\s+(.+)$/)))
-        return { kind: 'let', name: m[1], expr: exprFrom(m[2], line), line };
+      if ((m = text.match(/^global\s+([A-Za-z_]\w*)(?:\s+as\s+(.+))?\s+be\s+(.+)$/))) {
+        let typeAnn = '';
+        if (m[2]) typeAnn = parseTypeTokens(tokenize(m[2], line), 0, line).type;
+        return { kind: 'global', name: m[1], typeAnn, expr: exprFrom(m[3], line), line };
+      }
+      if ((m = text.match(/^let\s+([A-Za-z_]\w*)(?:\s+as\s+(.+))?\s+be\s+(.+)$/))) {
+        let typeAnn = '';
+        if (m[2]) typeAnn = parseTypeTokens(tokenize(m[2], line), 0, line).type;
+        return { kind: 'let', name: m[1], typeAnn, expr: exprFrom(m[3], line), line };
+      }
       if ((m = text.match(/^show\s+(.+)$/))) {
         // Parse values separated by `then`. A variable named `then` is
         // a value, so only a `then` that follows a complete expression
@@ -663,24 +754,16 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
         return { kind: 'exit', expr: m[1] ? exprFrom(m[1], line) : null, line };
       if ((m = text.match(/^give\s+(.+)$/)))
         return { kind: 'give', expr: exprFrom(m[1], line), line };
-      if ((m = text.match(/^ask\s+([A-Za-z_]\w*)$/)))
-        return { kind: 'ask', name: m[1], line };
-      if ((m = text.match(/^to\s+([A-Za-z_]\w*)\s*(.*?):$/))) {
-        const raw = m[2].trim() ? m[2].split(/\s+and\s+/).map(s => s.trim()) : [];
-        let variadic = false;
-        const params = raw.map((param, i) => {
-          const many = param.match(/^many\s+([A-Za-z_]\w*)$/);
-          if (many) {
-            if (i !== raw.length - 1)
-              throw new UpiError('many ... must be the last parameter', line);
-            variadic = true;
-            return many[1];
-          }
-          if (param === 'many')
-            throw new UpiError('many needs a name, like: to total many numbers:', line);
-          return param;
-        });
-        return { kind: 'function', name: m[1], params, variadic,
+      if ((m = text.match(/^ask\s+([A-Za-z_]\w*)(?:\s+as\s+(.+))?$/))) {
+        let typeAnn = '';
+        if (m[2]) typeAnn = parseTypeTokens(tokenize(m[2], line), 0, line).type;
+        return { kind: 'ask', name: m[1], typeAnn, line };
+      }
+      if (/^to\s+/.test(text)) {
+        const header = parseFunctionHeader(text, line);
+        return { kind: 'function', name: header.name, params: header.params,
+                 paramTypes: header.paramTypes, variadic: header.variadic,
+                 retType: header.retType,
                  body: parseBody(indent, { loopDepth: 0 }), line };
       }
       if ((m = text.match(/^when\s+(.+):$/))) {
@@ -748,7 +831,103 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
 
     const program = lines.length ? parseBlock(lines[0].indent, { loopDepth: 0 }) : [];
     if (pos < lines.length) throw new UpiError('unexpected indentation', lines[pos].line);
+    typecheckProgram(program, functions);
     return program;
+  }
+
+  function typeIsAny(t) { return !t; }
+  function typesCompatible(expected, actual) {
+    if (typeIsAny(expected) || typeIsAny(actual)) return true;
+    if (expected === actual) return true;
+    if (expected === 'list' && (actual === 'list' || actual.startsWith('list of '))) return true;
+    if (expected.startsWith('list of ') && actual === 'list') return true;
+    if (expected.startsWith('list of ') && actual.startsWith('list of '))
+      return typesCompatible(expected.slice(8), actual.slice(8));
+    if (expected === 'record' && (actual === 'record' || actual.startsWith('record with '))) return true;
+    if (expected.startsWith('record with ') && actual === 'record') return true;
+    return false;
+  }
+  function inferExpr(node, env, functions) {
+    if (!node) return '';
+    switch (node.kind) {
+      case 'number': case 'bool': return 'number';
+      case 'string': return 'text';
+      case 'nothing': return 'nothing';
+      case 'variable': case 'contextual': return env.get(node.name) || '';
+      case 'list': {
+        if (!node.items || !node.items.length) return 'list';
+        const first = inferExpr(node.items[0], env, functions);
+        if (first && node.items.every(it => inferExpr(it, env, functions) === first))
+          return 'list of ' + first;
+        return 'list';
+      }
+      case 'record': return 'record';
+      case 'call': {
+        const fn = functions[node.name];
+        if (fn) {
+          const fixed = fn.variadic ? fn.params.length - 1 : fn.params.length;
+          node.args.forEach((arg, i) => {
+            const got = inferExpr(arg, env, functions);
+            let pt = (fn.paramTypes && fn.paramTypes[i]) || '';
+          if (fn.variadic && i >= (fn.params.length - 1)) {
+            const collected = (fn.paramTypes && fn.paramTypes[fn.params.length - 1]) || '';
+            pt = collected.startsWith('list of ') ? collected.slice(8) : collected;
+          }
+            if (pt && !typesCompatible(pt, got))
+              throw new UpiError(`type mismatch: argument ${i + 1} of '${node.name}' expects ${pt}, got ${got || 'any'}`, node.line, node.col);
+          });
+          return fn.retType || '';
+        }
+        return '';
+      }
+      case 'unary': case 'not': case 'and': case 'or': case 'compare': return 'number';
+      case 'binary': {
+        if (node.op === '+') {
+          const l = inferExpr(node.left, env, functions);
+          const r = inferExpr(node.right, env, functions);
+          if (l === 'text' || r === 'text') return 'text';
+          if (l === 'number' && r === 'number') return 'number';
+        }
+        return 'number';
+      }
+      default: return '';
+    }
+  }
+  function typecheckProgram(stmts, functions) {
+    const env = new Map();
+    function walk(list, retType) {
+      for (const s of list || []) {
+        if (s.kind === 'let' || s.kind === 'global') {
+          const got = inferExpr(s.expr, env, functions);
+          if (s.typeAnn && !typesCompatible(s.typeAnn, got))
+            throw new UpiError(`type mismatch: ${s.name} expects ${s.typeAnn}, got ${got || 'any'}`, s.line);
+          env.set(s.name, s.typeAnn || got);
+        } else if (s.kind === 'ask') {
+          env.set(s.name, s.typeAnn || '');
+        } else if (s.kind === 'function') {
+          const saved = new Map(env);
+          (s.params || []).forEach((p, i) => env.set(p, (s.paramTypes && s.paramTypes[i]) || ''));
+          walk(s.body, s.retType || '');
+          env.clear();
+          for (const [k, v] of saved) env.set(k, v);
+        } else if (s.kind === 'give') {
+          const got = inferExpr(s.expr, env, functions);
+          if (retType && !typesCompatible(retType, got))
+            throw new UpiError(`type mismatch: give expects ${retType}, got ${got || 'any'}`, s.line);
+        } else if (s.kind === 'when') {
+          for (const b of s.branches) walk(b.body, retType);
+          walk(s.otherwise, retType);
+        } else if (s.body) {
+          walk(s.body, retType);
+          if (s.handler) walk(s.handler, retType);
+        } else if (s.kind === 'show') {
+          (s.exprs || []).forEach(e => inferExpr(e, env, functions));
+        } else if (s.expr) {
+          inferExpr(s.expr, env, functions);
+        }
+      }
+    }
+    walk(stmts, '');
   }
 
   // ---------- executor ----------
@@ -1711,7 +1890,7 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
           if (e instanceof GiveSignal) return e.value;
           if (e instanceof BreakSignal || e instanceof ContinueSignal)
             throw new UpiError(`"${e instanceof BreakSignal ? 'break' : 'continue'}" outside a loop`, e.line);
-          if (e instanceof UpiError) e.frames.push({ name: node.name, line: node.line });
+          if (e instanceof UpiError) e.frames.push({ name: node.name, line: node.line, col: node.col || 1 });
           throw e;
         }
         return 0;
@@ -1880,7 +2059,7 @@ Blocks are indented with 4 spaces. Full syntax is in the project README.</p>
     return { output: output.join('\n') + (output.length ? '\n' : ''), files: Object.fromEntries(files) };
   }
 
-  return { run, UpiError, version: '0.6 (experimental, playground)' };
+  return { run, UpiError, version: '0.7 (experimental, playground)' };
 });
 </script>
 <!-- END INLINED UPI INTERPRETER -->

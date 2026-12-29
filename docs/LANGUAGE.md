@@ -20,12 +20,19 @@ changing one variable never changes another.
 
 ```
 let name be "lopan"
+let age as number be 30
 let balance be 100
 let balance be balance + 50
 show "balance" then balance
 ask guess
 show arguments
 ```
+
+Types are optional. Write `as TYPE` after a name when you want
+`upi check` to validate it: `number`, `text`, `nothing`, `date`,
+`list`, `list of number`, `record`, or
+`record with name as text and age as number`. Unannotated programs
+keep the usual dynamic behavior.
 
 `arguments` is the list of text arguments after the program file
 (empty in the playground). Builtin words are contextual: `length`,
@@ -108,12 +115,16 @@ functions it calls) jumps to the `otherwise` block. If the handler
 names a variable (`otherwise error:` or `otherwise problem:`), that
 name holds the error message text. Plain `otherwise:` binds
 nothing. `exit` is not caught. Uncaught errors print the file, line,
-column, message, and a call stack.
+column, message, and a call stack with file, line, and column on
+every frame.
 
 ## Functions
 
 ```
 to add a and b:
+    give a + b
+
+to add_typed a as number and b as number giving number:
     give a + b
 
 show add(2, 3)
@@ -368,12 +379,14 @@ upi --help
 
 With no file, the program is read from standard input.
 
-`upi check` loads a program with its `use "..."` files, parses and
-compiles it, and never runs a statement: no file writes, no http, no
-website, no program exit code. Syntax and compile errors fail with
-the usual line number; tab indentation, trailing spaces, and indent
-that is not a multiple of 4 are warnings. Unknown variable names are
-still a run-time error, so check does not catch those yet.
+`upi check` loads a program with its `use "..."` files, parses,
+compiles, and type-checks it, and never runs a statement: no file
+writes, no http, no website, no program exit code. Syntax, compile,
+and type errors fail with the usual line and column; tab
+indentation, trailing spaces, and indent that is not a multiple of
+4 are warnings. Unknown variable names are still a run-time error,
+so check does not catch those yet. The VS Code extension starts a
+language server for diagnostics, hover, and go-to-definition.
 
 `upi fmt` prints a formatted program; `--write` rewrites in place
 and `--check` exits 1 listing files that would change. Formatting

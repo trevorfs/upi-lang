@@ -1,0 +1,6 @@
+let name be "lopan"
+let age be 30
+show name then age
+to add a and b:
+    give a + b
+show add(2, 3)

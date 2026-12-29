@@ -1,0 +1,5 @@
+to inner:
+    give 1 / 0
+to outer:
+    give inner
+show outer
