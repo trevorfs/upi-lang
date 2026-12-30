@@ -52,7 +52,12 @@ static inline double uv_num_val(UVal v) {
     if (uv_kind(v) == UV_TIME) return ((Obj *)uv_ptr(v))->secs;
     return uv_raw_num(v);
 }
+void uv_die(const char *msg);
 static inline UVal uv_box_ptr(uint64_t tag, void *p) {
+    /* Compare against the mask rather than shifting by 48: a 32-bit
+     * uintptr_t (wasm32) cannot be shifted by 48 without undefined behavior. */
+    if (((uint64_t)(uintptr_t)p & ~UV_PTR_MSK) != 0)
+        uv_die("pointer exceeds 48-bit NaN-boxing range");
     UVal v;
     v.bits = tag | ((uint64_t)(uintptr_t)p & UV_PTR_MSK);
     return v;

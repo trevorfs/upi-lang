@@ -1,0 +1,12 @@
+# Regression: add a duration to a date variable in a loop.
+# Each add used to leak the previous TimeBox after NaN-boxing.
+let start be date "2026-12-28"
+show start
+let i be 1
+while i <= 10:
+    add 2 days to start
+    let i be i + 1
+show start
+show days between date "2026-12-28" and start
+add 1 weeks to start
+show start

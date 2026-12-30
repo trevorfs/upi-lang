@@ -151,6 +151,7 @@ typedef struct { int refs; double secs; } TimeBox;
 struct Value {
     uint64_t bits;
 };
+_Static_assert(sizeof(void *) <= 8, "NaN-boxing requires <=64-bit pointers");
 #define V_QNAN     0xFFF8000000000000ULL
 #define V_TAG_MSK  0xFFFF000000000000ULL
 #define V_PTR_MSK  0x0000FFFFFFFFFFFFULL
@@ -180,7 +181,12 @@ static inline double v_num(Value v) {
     memcpy(&d, &v.bits, sizeof(d));
     return d;
 }
+static void die(const char *msg);
 static inline Value v_box_ptr(uint64_t tag, void *p) {
+    /* Compare against the mask rather than shifting by 48: a 32-bit
+     * uintptr_t (wasm32) cannot be shifted by 48 without undefined behavior. */
+    if (((uint64_t)(uintptr_t)p & ~V_PTR_MSK) != 0)
+        die("pointer exceeds 48-bit NaN-boxing range");
     Value v;
     v.bits = tag | ((uint64_t)(uintptr_t)p & V_PTR_MSK);
     return v;
@@ -5276,7 +5282,9 @@ static void op_add(Value *target, const char *name, Value v) {
     if ((v_kind(*target) == VK_TIME)) {
         if ((v_kind(v) == VK_STR) || (v_kind(v) == VK_LIST) || (v_kind(v) == VK_RECORD) || (v_kind(v) == VK_NULL) || (v_kind(v) == VK_TIME))
             die("adding to a date/time needs a duration like 7 days");
+        Value old = *target;
         *target = make_time(v_num(*target) + v_num(v));
+        free_value(old);
         free_value(v);
         return;
     }

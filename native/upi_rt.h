@@ -16,6 +16,7 @@ enum { UV_NUM = 0, UV_STR, UV_LIST, UV_REC, UV_NULL, UV_TIME };
 struct UVal {
     uint64_t bits;
 };
+_Static_assert(sizeof(void *) <= 8, "NaN-boxing requires <=64-bit pointers");
 
 #define UV_QNAN     0xFFF8000000000000ULL
 #define UV_TAG_MSK  0xFFFF000000000000ULL
