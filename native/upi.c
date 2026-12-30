@@ -147,11 +147,16 @@ typedef struct {
  * copying a Value on the VM stack cheap. */
 typedef enum { VK_NUM, VK_STR, VK_LIST, VK_RECORD, VK_NULL, VK_TIME } ValueKind;
 typedef struct { int refs; double secs; } TimeBox;
-/* IEEE-754 NaN-boxed 8-byte Value (down from 24 bytes: 3x smaller). */
+/* IEEE-754 NaN-boxed 8-byte Value (down from 24 bytes: 3x smaller).
+ * Heap pointers must fit in 48 bits. Supported targets: x86-64 and
+ * ARM64 with <=48-bit virtual addresses, and 32-bit targets including
+ * wasm32. Virtual-address width is a runtime property, so compile-time
+ * checks only cover pointer width and the 48-bit mask. v_box_ptr is
+ * the enforcer: a pointer outside that range dies with
+ * "pointer exceeds 48-bit NaN-boxing range" instead of truncating. */
 struct Value {
     uint64_t bits;
 };
-_Static_assert(sizeof(void *) <= 8, "NaN-boxing requires <=64-bit pointers");
 #define V_QNAN     0xFFF8000000000000ULL
 #define V_TAG_MSK  0xFFFF000000000000ULL
 #define V_PTR_MSK  0x0000FFFFFFFFFFFFULL
@@ -160,6 +165,10 @@ _Static_assert(sizeof(void *) <= 8, "NaN-boxing requires <=64-bit pointers");
 #define V_TAG_LIST (V_QNAN | (2ULL << 48))
 #define V_TAG_REC  (V_QNAN | (3ULL << 48))
 #define V_TAG_TIME (V_QNAN | (4ULL << 48))
+_Static_assert(sizeof(void *) == 8 || sizeof(void *) == 4,
+               "NaN-boxing supports only 32- or 64-bit pointers");
+_Static_assert(V_PTR_MSK == 0x0000FFFFFFFFFFFFULL,
+               "NaN-box pointer mask must be 48 bits");
 
 static inline int v_kind(Value v) {
     if ((v.bits & V_QNAN) != V_QNAN) return VK_NUM;

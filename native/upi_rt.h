@@ -12,11 +12,16 @@ typedef struct URec URec;
 
 enum { UV_NUM = 0, UV_STR, UV_LIST, UV_REC, UV_NULL, UV_TIME };
 
-/* IEEE-754 NaN-boxed 8-byte value (down from 24 bytes: 3x smaller). */
+/* IEEE-754 NaN-boxed 8-byte value (down from 24 bytes: 3x smaller).
+ * Heap pointers must fit in 48 bits. Supported targets: x86-64 and
+ * ARM64 with <=48-bit virtual addresses, and 32-bit targets including
+ * wasm32. Virtual-address width is a runtime property, so compile-time
+ * checks only cover pointer width and the 48-bit mask. uv_box_ptr is
+ * the enforcer: a pointer outside that range dies with
+ * "pointer exceeds 48-bit NaN-boxing range" instead of truncating. */
 struct UVal {
     uint64_t bits;
 };
-_Static_assert(sizeof(void *) <= 8, "NaN-boxing requires <=64-bit pointers");
 
 #define UV_QNAN     0xFFF8000000000000ULL
 #define UV_TAG_MSK  0xFFFF000000000000ULL
@@ -26,6 +31,11 @@ _Static_assert(sizeof(void *) <= 8, "NaN-boxing requires <=64-bit pointers");
 #define UV_TAG_LIST (UV_QNAN | (2ULL << 48))
 #define UV_TAG_REC  (UV_QNAN | (3ULL << 48))
 #define UV_TAG_TIME (UV_QNAN | (4ULL << 48))
+
+_Static_assert(sizeof(void *) == 8 || sizeof(void *) == 4,
+               "NaN-boxing supports only 32- or 64-bit pointers");
+_Static_assert(UV_PTR_MSK == 0x0000FFFFFFFFFFFFULL,
+               "NaN-box pointer mask must be 48 bits");
 
 static inline int uv_kind(UVal v) {
     if ((v.bits & UV_QNAN) != UV_QNAN) return UV_NUM;
