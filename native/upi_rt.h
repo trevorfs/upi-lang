@@ -3,6 +3,8 @@
 #define UPI_RT_H
 
 #include <stddef.h>
+#include <stdint.h>
+#include <string.h>
 
 typedef struct UVal UVal;
 typedef struct UList UList;
@@ -10,11 +12,49 @@ typedef struct URec URec;
 
 enum { UV_NUM = 0, UV_STR, UV_LIST, UV_REC, UV_NULL, UV_TIME };
 
+/* IEEE-754 NaN-boxed 8-byte value (down from 24 bytes: 3x smaller).
+ * Heap pointers must fit in 48 bits. Supported targets: x86-64 and
+ * ARM64 with <=48-bit virtual addresses, and 32-bit targets including
+ * wasm32. Virtual-address width is a runtime property, so compile-time
+ * checks only cover pointer width and the 48-bit mask. uv_box_ptr is
+ * the enforcer: a pointer outside that range dies with
+ * "pointer exceeds 48-bit NaN-boxing range" instead of truncating. */
 struct UVal {
-    int kind;
-    double num;
-    void *ptr;
+    uint64_t bits;
 };
+
+#define UV_QNAN     0xFFF8000000000000ULL
+#define UV_TAG_MSK  0xFFFF000000000000ULL
+#define UV_PTR_MSK  0x0000FFFFFFFFFFFFULL
+#define UV_TAG_NULL (UV_QNAN | (0ULL << 48))
+#define UV_TAG_STR  (UV_QNAN | (1ULL << 48))
+#define UV_TAG_LIST (UV_QNAN | (2ULL << 48))
+#define UV_TAG_REC  (UV_QNAN | (3ULL << 48))
+#define UV_TAG_TIME (UV_QNAN | (4ULL << 48))
+
+_Static_assert(sizeof(void *) == 8 || sizeof(void *) == 4,
+               "NaN-boxing supports only 32- or 64-bit pointers");
+_Static_assert(UV_PTR_MSK == 0x0000FFFFFFFFFFFFULL,
+               "NaN-box pointer mask must be 48 bits");
+
+static inline int uv_kind(UVal v) {
+    if ((v.bits & UV_QNAN) != UV_QNAN) return UV_NUM;
+    switch (v.bits & UV_TAG_MSK) {
+    case UV_TAG_STR:  return UV_STR;
+    case UV_TAG_LIST: return UV_LIST;
+    case UV_TAG_REC:  return UV_REC;
+    case UV_TAG_TIME: return UV_TIME;
+    default:          return UV_NULL;
+    }
+}
+static inline void *uv_ptr(UVal v) {
+    return (void *)(uintptr_t)(v.bits & UV_PTR_MSK);
+}
+static inline double uv_raw_num(UVal v) {
+    double d;
+    memcpy(&d, &v.bits, sizeof(d));
+    return d;
+}
 
 UVal uv_num(double n);
 UVal uv_str(const char *s);
@@ -43,6 +83,8 @@ void uv_show_value(UVal v, int space);
 void uv_show_end(void);
 
 UVal uv_get(const char *name);
+UVal *uv_get_mut(const char *name);
+void uv_append_inplace(UVal *target, UVal rhs);
 int uv_try_get(const char *name, UVal *out);
 void uv_set(const char *name, UVal v);
 void uv_push_scope(void);

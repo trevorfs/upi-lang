@@ -55,6 +55,7 @@
 #define _GNU_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 #include <strings.h>
@@ -145,15 +146,60 @@ typedef struct {
  * seconds, UTC). One kind word and one shared heap-pointer slot keep
  * copying a Value on the VM stack cheap. */
 typedef enum { VK_NUM, VK_STR, VK_LIST, VK_RECORD, VK_NULL, VK_TIME } ValueKind;
+typedef struct { int refs; double secs; } TimeBox;
+/* IEEE-754 NaN-boxed 8-byte Value (down from 24 bytes: 3x smaller).
+ * Heap pointers must fit in 48 bits. Supported targets: x86-64 and
+ * ARM64 with <=48-bit virtual addresses, and 32-bit targets including
+ * wasm32. Virtual-address width is a runtime property, so compile-time
+ * checks only cover pointer width and the 48-bit mask. v_box_ptr is
+ * the enforcer: a pointer outside that range dies with
+ * "pointer exceeds 48-bit NaN-boxing range" instead of truncating. */
 struct Value {
-    int kind;
-    double num;
-    union {
-        char *str; /* heap-owned when VK_STR */
-        List *list;
-        Record *record;
-    };
+    uint64_t bits;
 };
+#define V_QNAN     0xFFF8000000000000ULL
+#define V_TAG_MSK  0xFFFF000000000000ULL
+#define V_PTR_MSK  0x0000FFFFFFFFFFFFULL
+#define V_TAG_NULL (V_QNAN | (0ULL << 48))
+#define V_TAG_STR  (V_QNAN | (1ULL << 48))
+#define V_TAG_LIST (V_QNAN | (2ULL << 48))
+#define V_TAG_REC  (V_QNAN | (3ULL << 48))
+#define V_TAG_TIME (V_QNAN | (4ULL << 48))
+_Static_assert(sizeof(void *) == 8 || sizeof(void *) == 4,
+               "NaN-boxing supports only 32- or 64-bit pointers");
+_Static_assert(V_PTR_MSK == 0x0000FFFFFFFFFFFFULL,
+               "NaN-box pointer mask must be 48 bits");
+
+static inline int v_kind(Value v) {
+    if ((v.bits & V_QNAN) != V_QNAN) return VK_NUM;
+    switch (v.bits & V_TAG_MSK) {
+    case V_TAG_STR:  return VK_STR;
+    case V_TAG_LIST: return VK_LIST;
+    case V_TAG_REC:  return VK_RECORD;
+    case V_TAG_TIME: return VK_TIME;
+    default:         return VK_NULL;
+    }
+}
+static inline void *v_ptr(Value v) { return (void *)(uintptr_t)(v.bits & V_PTR_MSK); }
+static inline char *v_str(Value v) { return (char *)v_ptr(v); }
+static inline List *v_list(Value v) { return (List *)v_ptr(v); }
+static inline Record *v_rec(Value v) { return (Record *)v_ptr(v); }
+static inline double v_num(Value v) {
+    if ((v.bits & V_TAG_MSK) == V_TAG_TIME) return ((TimeBox *)v_ptr(v))->secs;
+    double d;
+    memcpy(&d, &v.bits, sizeof(d));
+    return d;
+}
+static void die(const char *msg);
+static inline Value v_box_ptr(uint64_t tag, void *p) {
+    /* Compare against the mask rather than shifting by 48: a 32-bit
+     * uintptr_t (wasm32) cannot be shifted by 48 without undefined behavior. */
+    if (((uint64_t)(uintptr_t)p & ~V_PTR_MSK) != 0)
+        die("pointer exceeds 48-bit NaN-boxing range");
+    Value v;
+    v.bits = tag | ((uint64_t)(uintptr_t)p & V_PTR_MSK);
+    return v;
+}
 
 typedef struct {
     char name[MAX_NAME + 1];
@@ -382,10 +428,13 @@ static inline double checked_arith(double result, double a, double b) {
     return result;
 }
 static Value make_num(double n) {
-    Value v; memset(&v, 0, sizeof(v)); v.num = n; return v;
+    Value v;
+    if (isnan(n)) { v.bits = 0x7FF8000000000000ULL; return v; }
+    memcpy(&v.bits, &n, sizeof(n));
+    return v;
 }
 static Value make_null(void) {
-    Value v = make_num(0); v.kind = VK_NULL; return v;
+    Value v; v.bits = V_TAG_NULL; return v;
 }
 /* Date/time moments are whole epoch seconds in UTC, years 0001-9999.
  * UTC (not local time) keeps native and playground results identical
@@ -397,9 +446,11 @@ static Value make_time(double seconds) {
         die("date/time needs whole seconds");
     if (seconds < MIN_TIME_SECONDS || seconds > MAX_TIME_SECONDS)
         die("date/time out of range (years 0001 to 9999)");
-    Value v = make_num(seconds);
-    v.kind = VK_TIME;
-    return v;
+    TimeBox *tb = malloc(sizeof(TimeBox));
+    if (!tb) die("out of memory");
+    tb->refs = 1;
+    tb->secs = seconds;
+    return v_box_ptr(V_TAG_TIME, tb);
 }
 static int is_leap_year(int y) {
     return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
@@ -444,60 +495,95 @@ static DateParts time_parts(double seconds) {
     out.weekday = (int)(((days % 7) + 11) % 7);
     return out;
 }
-static Value make_str(const char *s) {
-    Value v; memset(&v, 0, sizeof(v)); v.kind = VK_STR;
-    v.str = strdup(s);
-    if (!v.str) die("out of memory");
-    return v;
-}
+/* SDS-style refcounted string: header sits immediately before v_str(v) so
+ * all C string readers work unchanged while clone_value is O(1) refs++
+ * and uniquely-owned strings support FBIP in-place append. */
+typedef struct {
+    int refs;
+    size_t len;
+    size_t cap;
+    char data[];
+} StrHdr;
+#define STR_HDR(s) ((StrHdr *)((char *)(s) - offsetof(StrHdr, data)))
+
 static Value make_str_len(const char *s, size_t len) {
-    Value v; memset(&v, 0, sizeof(v)); v.kind = VK_STR;
-    v.str = malloc(len + 1);
-    if (!v.str) die("out of memory");
-    memcpy(v.str, s, len);
-    v.str[len] = 0;
-    return v;
+    StrHdr *h = malloc(sizeof(StrHdr) + len + 1);
+    if (!h) die("out of memory");
+    h->refs = 1;
+    h->len = len;
+    h->cap = len + 1;
+    if (len) memcpy(h->data, s, len);
+    h->data[len] = 0;
+    return v_box_ptr(V_TAG_STR, h->data);
+}
+static Value make_str(const char *s) {
+    return make_str_len(s, strlen(s));
+}
+static void str_append_inplace(Value *target, const char *sb, size_t lb) {
+    StrHdr *h = STR_HDR(v_str(*target));
+    int self_alias = (sb >= h->data && sb <= h->data + h->len);
+    size_t self_off = self_alias ? (size_t)(sb - h->data) : 0;
+    size_t need = h->len + lb + 1;
+    if (need > h->cap) {
+        size_t ncap = h->cap ? h->cap * 2 : 32;
+        while (ncap < need) ncap *= 2;
+        StrHdr *g = realloc(h, sizeof(StrHdr) + ncap);
+        if (!g) die("out of memory");
+        h = g;
+        h->cap = ncap;
+        *target = v_box_ptr(V_TAG_STR, h->data);
+        if (self_alias) sb = h->data + self_off;
+    }
+    if (lb) memcpy(h->data + h->len, sb, lb);
+    h->len += lb;
+    h->data[h->len] = 0;
 }
 static Value clone_value(Value v);
 static Value deep_clone_value(Value v);
 static void free_value(Value v) {
-    if ((v.kind == VK_STR)) free(v.str);
-    if ((v.kind == VK_LIST) && v.list) {
-        if (--v.list->refs > 0) return;
-        for (int i = 0; i < v.list->n; i++) free_value(v.list->items[i]);
-        free(v.list->items);
-        free(v.list);
+    if (v_kind(v) == VK_TIME && v_ptr(v)) {
+        TimeBox *tb = (TimeBox *)v_ptr(v);
+        if (--tb->refs <= 0) free(tb);
+        return;
     }
-    if ((v.kind == VK_RECORD) && v.record) {
-        if (--v.record->refs > 0) return;
-        for (int i = 0; i < v.record->n; i++) {
-            free(v.record->keys[i]);
-            free_value(v.record->items[i]);
+    if ((v_kind(v) == VK_STR) && v_str(v)) {
+        StrHdr *h = STR_HDR(v_str(v));
+        if (--h->refs <= 0) free(h);
+    }
+    if ((v_kind(v) == VK_LIST) && v_list(v)) {
+        if (--v_list(v)->refs > 0) return;
+        for (int i = 0; i < v_list(v)->n; i++) free_value(v_list(v)->items[i]);
+        free(v_list(v)->items);
+        free(v_list(v));
+    }
+    if ((v_kind(v) == VK_RECORD) && v_rec(v)) {
+        if (--v_rec(v)->refs > 0) return;
+        for (int i = 0; i < v_rec(v)->n; i++) {
+            free(v_rec(v)->keys[i]);
+            free_value(v_rec(v)->items[i]);
         }
-        free(v.record->keys);
-        free(v.record->items);
-        free(v.record->hash);
-        free(v.record);
+        free(v_rec(v)->keys);
+        free(v_rec(v)->items);
+        free(v_rec(v)->hash);
+        free(v_rec(v));
     }
 }
 /* Copy-on-write: assignment shares lists/records (clone_value only
  * bumps refs); the first mutation through ensure_unique makes a
  * private deep copy, so observable semantics stay value semantics. */
 static void ensure_unique(Value *v) {
-    if ((v->kind == VK_LIST && v->list && v->list->refs > 1) ||
-        (v->kind == VK_RECORD && v->record && v->record->refs > 1)) {
+    if ((v_kind(*v) == VK_LIST && v_list(*v) && v_list(*v)->refs > 1) ||
+        (v_kind(*v) == VK_RECORD && v_rec(*v) && v_rec(*v)->refs > 1)) {
         Value copy = deep_clone_value(*v);
         free_value(*v);
         *v = copy;
     }
 }
 static Value make_list(void) {
-    Value v = make_num(0);
-    v.kind = VK_LIST;
-    v.list = malloc(sizeof(List));
-    if (!v.list) die("out of memory");
-    v.list->n = 0; v.list->cap = 0; v.list->refs = 1; v.list->items = NULL;
-    return v;
+    List *l = malloc(sizeof(List));
+    if (!l) die("out of memory");
+    l->n = 0; l->cap = 0; l->refs = 1; l->items = NULL;
+    return v_box_ptr(V_TAG_LIST, l);
 }
 static void list_grow(List *l) {
     if (l->n < l->cap) return;
@@ -512,14 +598,12 @@ static void list_push(List *l, Value item) {
     l->items[l->n++] = clone_value(item);
 }
 static Value make_record(void) {
-    Value v = make_num(0);
-    v.kind = VK_RECORD;
-    v.record = malloc(sizeof(Record));
-    if (!v.record) die("out of memory");
-    v.record->n = 0; v.record->cap = 0; v.record->refs = 1;
-    v.record->keys = NULL; v.record->items = NULL;
-    v.record->hash = NULL; v.record->hash_cap = 0;
-    return v;
+    Record *r = malloc(sizeof(Record));
+    if (!r) die("out of memory");
+    r->n = 0; r->cap = 0; r->refs = 1;
+    r->keys = NULL; r->items = NULL;
+    r->hash = NULL; r->hash_cap = 0;
+    return v_box_ptr(V_TAG_REC, r);
 }
 static unsigned record_hash_key(const char *s) {
     unsigned h = 5381;
@@ -527,8 +611,14 @@ static unsigned record_hash_key(const char *s) {
     return h;
 }
 static void record_rehash(Record *r) {
+    if (r->n < 8) {
+        free(r->hash);
+        r->hash = NULL;
+        r->hash_cap = 0;
+        return;
+    }
     int cap = 16;
-    while (cap < r->n * 2) cap *= 2;
+    while (cap * 7 < r->n * 10) cap *= 2;
     int *table = calloc(cap, sizeof(int));
     if (!table) die("out of memory");
     for (int i = 0; i < r->n; i++) {
@@ -539,6 +629,16 @@ static void record_rehash(Record *r) {
     free(r->hash);
     r->hash = table;
     r->hash_cap = cap;
+}
+static void record_hash_insert(Record *r, int idx) {
+    if (r->n < 8) return;
+    if (!r->hash_cap || r->n * 10 >= r->hash_cap * 7) {
+        record_rehash(r);
+        return;
+    }
+    unsigned at = record_hash_key(r->keys[idx]) & (unsigned)(r->hash_cap - 1);
+    while (r->hash[at]) at = (at + 1) & (unsigned)(r->hash_cap - 1);
+    r->hash[at] = idx + 1;
 }
 static int record_find(const Record *r, const char *key) {
     if (r->hash_cap > 0) {
@@ -578,7 +678,7 @@ static void record_set(Record *r, const char *key, Value item) {
     if (!r->keys[r->n]) die("out of memory");
     r->items[r->n] = clone_value(item);
     r->n++;
-    record_rehash(r);
+    record_hash_insert(r, r->n - 1);
 }
 /* Append taking ownership of item (no clone). The caller must not use
  * or free item afterwards. */
@@ -609,56 +709,58 @@ static void record_set_owned(Record *r, const char *key, Value item) {
     if (!r->keys[r->n]) die("out of memory");
     r->items[r->n] = item;
     r->n++;
-    record_rehash(r);
+    record_hash_insert(r, r->n - 1);
 }
 static Value clone_value(Value v) {
-    if ((v.kind == VK_STR)) return make_str(v.str);
-    if ((v.kind == VK_LIST)) { v.list->refs++; return v; }
-    if ((v.kind == VK_RECORD)) { v.record->refs++; return v; }
+    if ((v_kind(v) == VK_STR) && v_str(v)) { STR_HDR(v_str(v))->refs++; return v; }
+    if ((v_kind(v) == VK_LIST)) { v_list(v)->refs++; return v; }
+    if ((v_kind(v) == VK_RECORD)) { v_rec(v)->refs++; return v; }
+    if ((v_kind(v) == VK_TIME)) { ((TimeBox *)v_ptr(v))->refs++; return v; }
     return v; /* number or nothing */
 }
 static Value deep_clone_value(Value v) {
-    if ((v.kind == VK_STR)) return make_str(v.str);
-    if ((v.kind == VK_LIST)) {
+    if ((v_kind(v) == VK_TIME)) { ((TimeBox *)v_ptr(v))->refs++; return v; }
+    if ((v_kind(v) == VK_STR) && v_str(v)) { STR_HDR(v_str(v))->refs++; return v; }
+    if ((v_kind(v) == VK_LIST)) {
         Value out = make_list();
-        for (int i = 0; i < v.list->n; i++) {
-            Value item = deep_clone_value(v.list->items[i]);
-            list_push_owned(out.list, item);
+        for (int i = 0; i < v_list(v)->n; i++) {
+            Value item = deep_clone_value(v_list(v)->items[i]);
+            list_push_owned(v_list(out), item);
         }
         return out;
     }
-    if ((v.kind == VK_RECORD)) {
+    if ((v_kind(v) == VK_RECORD)) {
         Value out = make_record();
-        for (int i = 0; i < v.record->n; i++) {
-            Value item = deep_clone_value(v.record->items[i]);
-            record_set_owned(out.record, v.record->keys[i], item);
+        for (int i = 0; i < v_rec(v)->n; i++) {
+            Value item = deep_clone_value(v_rec(v)->items[i]);
+            record_set_owned(v_rec(out), v_rec(v)->keys[i], item);
         }
         return out;
     }
     return v;
 }
 static int values_equal(Value a, Value b) {
-    if ((a.kind == VK_LIST) || (b.kind == VK_LIST)) {
-        if (!(a.kind == VK_LIST) || !(b.kind == VK_LIST) || a.list->n != b.list->n) return 0;
-        for (int i = 0; i < a.list->n; i++)
-            if (!values_equal(a.list->items[i], b.list->items[i])) return 0;
+    if ((v_kind(a) == VK_LIST) || (v_kind(b) == VK_LIST)) {
+        if (!(v_kind(a) == VK_LIST) || !(v_kind(b) == VK_LIST) || v_list(a)->n != v_list(b)->n) return 0;
+        for (int i = 0; i < v_list(a)->n; i++)
+            if (!values_equal(v_list(a)->items[i], v_list(b)->items[i])) return 0;
         return 1;
     }
-    if ((a.kind == VK_RECORD) || (b.kind == VK_RECORD)) {
+    if ((v_kind(a) == VK_RECORD) || (v_kind(b) == VK_RECORD)) {
         /* Field order does not matter for equality. */
-        if (!(a.kind == VK_RECORD) || !(b.kind == VK_RECORD) || a.record->n != b.record->n) return 0;
-        for (int i = 0; i < a.record->n; i++) {
-            int at = record_find(b.record, a.record->keys[i]);
+        if (!(v_kind(a) == VK_RECORD) || !(v_kind(b) == VK_RECORD) || v_rec(a)->n != v_rec(b)->n) return 0;
+        for (int i = 0; i < v_rec(a)->n; i++) {
+            int at = record_find(v_rec(b), v_rec(a)->keys[i]);
             if (at < 0 ||
-                !values_equal(a.record->items[i], b.record->items[at]))
+                !values_equal(v_rec(a)->items[i], v_rec(b)->items[at]))
                 return 0;
         }
         return 1;
     }
-    if ((a.kind == VK_TIME) || (b.kind == VK_TIME)) return (a.kind == VK_TIME) && (b.kind == VK_TIME) && a.num == b.num;
-    if ((a.kind == VK_NULL) || (b.kind == VK_NULL)) return (a.kind == VK_NULL) && (b.kind == VK_NULL);
-    if ((a.kind == VK_STR) && (b.kind == VK_STR)) return !strcmp(a.str, b.str);
-    if (!(a.kind == VK_STR) && !(b.kind == VK_STR)) return a.num == b.num;
+    if ((v_kind(a) == VK_TIME) || (v_kind(b) == VK_TIME)) return (v_kind(a) == VK_TIME) && (v_kind(b) == VK_TIME) && v_num(a) == v_num(b);
+    if ((v_kind(a) == VK_NULL) || (v_kind(b) == VK_NULL)) return (v_kind(a) == VK_NULL) && (v_kind(b) == VK_NULL);
+    if ((v_kind(a) == VK_STR) && (v_kind(b) == VK_STR)) return !strcmp(v_str(a), v_str(b));
+    if (!(v_kind(a) == VK_STR) && !(v_kind(b) == VK_STR)) return v_num(a) == v_num(b);
     return 0;
 }
 
@@ -706,9 +808,9 @@ static void sb_json_string(StrBuf *b, const char *s) {
  * both, nothing displays as "nothing" but writes as JSON null. */
 static void value_repr(const Value *v, StrBuf *b, int spaced) {
     char num[64];
-    if ((v->kind == VK_NULL)) { sb_puts(b, spaced ? "nothing" : "null"); return; }
-    if ((v->kind == VK_TIME)) {
-        DateParts t = time_parts(v->num);
+    if ((v_kind(*v) == VK_NULL)) { sb_puts(b, spaced ? "nothing" : "null"); return; }
+    if ((v_kind(*v) == VK_TIME)) {
+        DateParts t = time_parts(v_num(*v));
         if (spaced)
             snprintf(num, sizeof(num), "%04d-%02d-%02d %02d:%02d:%02d UTC",
                      t.year, t.month, t.day, t.hour, t.minute, t.second);
@@ -718,30 +820,30 @@ static void value_repr(const Value *v, StrBuf *b, int spaced) {
         sb_puts(b, num);
         return;
     }
-    if ((v->kind == VK_STR)) { sb_json_string(b, v->str); return; }
-    if ((v->kind == VK_LIST)) {
+    if ((v_kind(*v) == VK_STR)) { sb_json_string(b, v_str(*v)); return; }
+    if ((v_kind(*v) == VK_LIST)) {
         sb_puts(b, "[");
-        for (int i = 0; i < v->list->n; i++) {
+        for (int i = 0; i < v_list(*v)->n; i++) {
             if (i) sb_puts(b, spaced ? ", " : ",");
-            value_repr(&v->list->items[i], b, spaced);
+            value_repr(&v_list(*v)->items[i], b, spaced);
         }
         sb_puts(b, "]");
         return;
     }
-    if ((v->kind == VK_RECORD)) {
+    if ((v_kind(*v) == VK_RECORD)) {
         sb_puts(b, "{");
-        for (int i = 0; i < v->record->n; i++) {
+        for (int i = 0; i < v_rec(*v)->n; i++) {
             if (i) sb_puts(b, spaced ? ", " : ",");
-            sb_json_string(b, v->record->keys[i]);
+            sb_json_string(b, v_rec(*v)->keys[i]);
             sb_puts(b, spaced ? ": " : ":");
-            value_repr(&v->record->items[i], b, spaced);
+            value_repr(&v_rec(*v)->items[i], b, spaced);
         }
         sb_puts(b, "}");
         return;
     }
-    if (v->num == floor(v->num) && fabs(v->num) <= MAX_SAFE_INTEGER)
-        snprintf(num, sizeof(num), "%lld", (long long)v->num);
-    else snprintf(num, sizeof(num), "%.15g", v->num);
+    if (v_num(*v) == floor(v_num(*v)) && fabs(v_num(*v)) <= MAX_SAFE_INTEGER)
+        snprintf(num, sizeof(num), "%lld", (long long)v_num(*v));
+    else snprintf(num, sizeof(num), "%.15g", v_num(*v));
     sb_puts(b, num);
 }
 
@@ -894,7 +996,7 @@ static Value json_value(JsonParser *j, int depth) {
             if (j->s[j->pos] != ':') json_die(j, "expected ':' after field name");
             j->pos++;
             Value item = json_value(j, depth + 1);
-            record_set(out.record, key, item);
+            record_set(v_rec(out), key, item);
             free_value(item);
             json_skip(j);
             if (j->s[j->pos] == ',') { j->pos++; continue; }
@@ -909,7 +1011,7 @@ static Value json_value(JsonParser *j, int depth) {
         if (j->s[j->pos] == ']') { j->pos++; return out; }
         for (;;) {
             Value item = json_value(j, depth + 1);
-            list_push(out.list, item);
+            list_push(v_list(out), item);
             free_value(item);
             json_skip(j);
             if (j->s[j->pos] == ',') { j->pos++; continue; }
@@ -999,8 +1101,8 @@ static Value parse_json_text(const char *text) {
 /* Display text of a value as a fresh heap string (caller frees).
  * Heap, not a stack buffer, because text can now be 262144 chars. */
 static char *value_to_text(const Value *v) {
-    if ((v->kind == VK_STR)) {
-        char *copy = strdup(v->str);
+    if ((v_kind(*v) == VK_STR)) {
+        char *copy = strdup(v_str(*v));
         if (!copy) die("out of memory");
         return copy;
     }
@@ -1013,14 +1115,14 @@ static char *value_to_text(const Value *v) {
     return b.buf;
 }
 static int truthy(const Value *v) {
-    if ((v->kind == VK_TIME)) return 1;
-    if ((v->kind == VK_NULL)) return 0;
-    if ((v->kind == VK_LIST)) return v->list->n > 0;
-    if ((v->kind == VK_RECORD)) return v->record->n > 0;
-    return (v->kind == VK_STR) ? (v->str[0] != 0) : (v->num != 0);
+    if ((v_kind(*v) == VK_TIME)) return 1;
+    if ((v_kind(*v) == VK_NULL)) return 0;
+    if ((v_kind(*v) == VK_LIST)) return v_list(*v)->n > 0;
+    if ((v_kind(*v) == VK_RECORD)) return v_rec(*v)->n > 0;
+    return (v_kind(*v) == VK_STR) ? (v_str(*v)[0] != 0) : (v_num(*v) != 0);
 }
 static void print_value(const Value *v) {
-    if ((v->kind == VK_STR)) { printf("%s", v->str); return; }
+    if ((v_kind(*v) == VK_STR)) { printf("%s", v_str(*v)); return; }
     StrBuf b = { NULL, 0, 0 };
     value_repr(v, &b, 1);
     printf("%s", b.buf);
@@ -1435,7 +1537,7 @@ static Value call_function(Func *f, Value *args, int nargs) {
     for (int i = 0; i < fixed; i++) set_local_var(f->params[i], args[i]);
     if (f->variadic) {
         Value rest = make_list();
-        for (int i = fixed; i < nargs; i++) list_push(rest.list, args[i]);
+        for (int i = fixed; i < nargs; i++) list_push(v_list(rest), args[i]);
         set_local_var(f->params[fixed], rest);
         free_value(rest);
     }
@@ -1465,18 +1567,18 @@ static void expect_word(Parser *p, const char *word) {
     next_tok(p);
 }
 static const char *need_text(Value *v, const char *what) {
-    if (!(v->kind == VK_STR)) die(what);
-    return v->str;
+    if (!(v_kind(*v) == VK_STR)) die(what);
+    return v_str(*v);
 }
 static int need_index(Value *v, int n, const char *what) {
-    if ((v->kind == VK_STR) || (v->kind == VK_LIST) || (v->kind == VK_RECORD) || (v->kind == VK_NULL) ||
-        v->num != floor(v->num) ||
-        v->num < 1 || v->num > n) {
+    if ((v_kind(*v) == VK_STR) || (v_kind(*v) == VK_LIST) || (v_kind(*v) == VK_RECORD) || (v_kind(*v) == VK_NULL) ||
+        v_num(*v) != floor(v_num(*v)) ||
+        v_num(*v) < 1 || v_num(*v) > n) {
         char buf[160];
         snprintf(buf, sizeof(buf), "%s index out of range (1 to %d)", what, n);
         die(buf);
     }
-    return (int)v->num - 1;
+    return (int)v_num(*v) - 1;
 }
 
 /* ---- parser: tokens -> AST (no evaluation here) ---- */
@@ -2072,32 +2174,32 @@ static Value apply_op(const char *op, Value a, Value b) {
     if (!strcmp(op, "and")) return make_num(truthy(&a) && truthy(&b));
     if (!strcmp(op, "or")) return make_num(truthy(&a) || truthy(&b));
     if (!strcmp(op, "+")) {
-        if ((a.kind == VK_LIST) && (b.kind == VK_LIST)) {
+        if ((v_kind(a) == VK_LIST) && (v_kind(b) == VK_LIST)) {
             Value out = make_list();
-            for (int i = 0; i < a.list->n; i++) list_push(out.list, a.list->items[i]);
-            for (int i = 0; i < b.list->n; i++) list_push(out.list, b.list->items[i]);
+            for (int i = 0; i < v_list(a)->n; i++) list_push(v_list(out), v_list(a)->items[i]);
+            for (int i = 0; i < v_list(b)->n; i++) list_push(v_list(out), v_list(b)->items[i]);
             return out;
         }
-        if ((a.kind == VK_RECORD) && (b.kind == VK_RECORD)) {
+        if ((v_kind(a) == VK_RECORD) && (v_kind(b) == VK_RECORD)) {
             Value out = clone_value(a);
             ensure_unique(&out);
-            for (int i = 0; i < b.record->n; i++)
-                record_set(out.record, b.record->keys[i], b.record->items[i]);
+            for (int i = 0; i < v_rec(b)->n; i++)
+                record_set(v_rec(out), v_rec(b)->keys[i], v_rec(b)->items[i]);
             return out;
         }
-        if ((a.kind == VK_TIME) && (b.kind == VK_TIME))
+        if ((v_kind(a) == VK_TIME) && (v_kind(b) == VK_TIME))
             die("cannot add two dates/times; subtract them or add a duration like 7 days");
-        if (((a.kind == VK_TIME) || (b.kind == VK_TIME)) && !(a.kind == VK_STR) && !(b.kind == VK_STR)) {
-            Value moment = (a.kind == VK_TIME) ? a : b;
-            Value amount = (a.kind == VK_TIME) ? b : a;
-            if ((amount.kind == VK_LIST) || (amount.kind == VK_RECORD) || (amount.kind == VK_NULL))
+        if (((v_kind(a) == VK_TIME) || (v_kind(b) == VK_TIME)) && !(v_kind(a) == VK_STR) && !(v_kind(b) == VK_STR)) {
+            Value moment = (v_kind(a) == VK_TIME) ? a : b;
+            Value amount = (v_kind(a) == VK_TIME) ? b : a;
+            if ((v_kind(amount) == VK_LIST) || (v_kind(amount) == VK_RECORD) || (v_kind(amount) == VK_NULL))
                 die("adding to a date/time needs a duration like 7 days");
-            return make_time(moment.num + amount.num);
+            return make_time(v_num(moment) + v_num(amount));
         }
-        if (((a.kind == VK_LIST) || (b.kind == VK_LIST) || (a.kind == VK_RECORD) || (b.kind == VK_RECORD)) &&
-            !(a.kind == VK_STR) && !(b.kind == VK_STR))
+        if (((v_kind(a) == VK_LIST) || (v_kind(b) == VK_LIST) || (v_kind(a) == VK_RECORD) || (v_kind(b) == VK_RECORD)) &&
+            !(v_kind(a) == VK_STR) && !(v_kind(b) == VK_STR))
             die("cannot add a single value to a list or record");
-        if ((a.kind == VK_STR) || (b.kind == VK_STR)) {
+        if ((v_kind(a) == VK_STR) || (v_kind(b) == VK_STR)) {
             char *sa = value_to_text(&a);
             char *sb = value_to_text(&b);
             size_t la = strlen(sa), lb = strlen(sb);
@@ -2114,7 +2216,7 @@ static Value apply_op(const char *op, Value a, Value b) {
             free(out);
             return result;
         }
-        return make_num(checked_arith(a.num + b.num, a.num, b.num));
+        return make_num(checked_arith(v_num(a) + v_num(b), v_num(a), v_num(b)));
     }
     if (!strcmp(op, "==") || !strcmp(op, "!=")) {
         int eq = values_equal(a, b);
@@ -2123,42 +2225,42 @@ static Value apply_op(const char *op, Value a, Value b) {
     if (!strcmp(op, ">") || !strcmp(op, "<") ||
         !strcmp(op, ">=") || !strcmp(op, "<=")) {
         int cmp;
-        if ((a.kind == VK_TIME) || (b.kind == VK_TIME)) {
-            if (!(a.kind == VK_TIME) || !(b.kind == VK_TIME))
+        if ((v_kind(a) == VK_TIME) || (v_kind(b) == VK_TIME)) {
+            if (!(v_kind(a) == VK_TIME) || !(v_kind(b) == VK_TIME))
                 die("cannot compare a date/time with another kind of value");
-            cmp = (a.num > b.num) - (a.num < b.num);
-        } else if ((a.kind == VK_LIST) || (b.kind == VK_LIST) || (a.kind == VK_RECORD) || (b.kind == VK_RECORD) ||
-            (a.kind == VK_NULL) || (b.kind == VK_NULL))
+            cmp = (v_num(a) > v_num(b)) - (v_num(a) < v_num(b));
+        } else if ((v_kind(a) == VK_LIST) || (v_kind(b) == VK_LIST) || (v_kind(a) == VK_RECORD) || (v_kind(b) == VK_RECORD) ||
+            (v_kind(a) == VK_NULL) || (v_kind(b) == VK_NULL))
             die("cannot order lists, records, or nothing with > or <");
-        else if ((a.kind == VK_STR) && (b.kind == VK_STR)) cmp = strcmp(a.str, b.str);
-        else if (!(a.kind == VK_STR) && !(b.kind == VK_STR))
-            cmp = (a.num > b.num) - (a.num < b.num);
+        else if ((v_kind(a) == VK_STR) && (v_kind(b) == VK_STR)) cmp = strcmp(v_str(a), v_str(b));
+        else if (!(v_kind(a) == VK_STR) && !(v_kind(b) == VK_STR))
+            cmp = (v_num(a) > v_num(b)) - (v_num(a) < v_num(b));
         else die("cannot compare text with a number");
         if (!strcmp(op, ">")) return make_num(cmp > 0);
         if (!strcmp(op, "<")) return make_num(cmp < 0);
         if (!strcmp(op, ">=")) return make_num(cmp >= 0);
         return make_num(cmp <= 0);
     }
-    if (!strcmp(op, "-") && ((a.kind == VK_TIME) || (b.kind == VK_TIME))) {
-        if ((a.kind == VK_TIME) && (b.kind == VK_TIME)) return make_num(a.num - b.num);
-        if ((a.kind == VK_TIME) && !(b.kind == VK_STR) && !(b.kind == VK_LIST) && !(b.kind == VK_RECORD) && !(b.kind == VK_NULL))
-            return make_time(a.num - b.num);
+    if (!strcmp(op, "-") && ((v_kind(a) == VK_TIME) || (v_kind(b) == VK_TIME))) {
+        if ((v_kind(a) == VK_TIME) && (v_kind(b) == VK_TIME)) return make_num(v_num(a) - v_num(b));
+        if ((v_kind(a) == VK_TIME) && !(v_kind(b) == VK_STR) && !(v_kind(b) == VK_LIST) && !(v_kind(b) == VK_RECORD) && !(v_kind(b) == VK_NULL))
+            return make_time(v_num(a) - v_num(b));
         die("subtracting from a date/time needs a duration like 7 days");
     }
-    if ((a.kind == VK_TIME) || (b.kind == VK_TIME))
+    if ((v_kind(a) == VK_TIME) || (v_kind(b) == VK_TIME))
         die("date/time arithmetic is adding or subtracting a duration, or subtracting two dates/times");
-    if ((a.kind == VK_STR) || (b.kind == VK_STR) || (a.kind == VK_LIST) || (b.kind == VK_LIST) ||
-        (a.kind == VK_RECORD) || (b.kind == VK_RECORD) || (a.kind == VK_NULL) || (b.kind == VK_NULL))
+    if ((v_kind(a) == VK_STR) || (v_kind(b) == VK_STR) || (v_kind(a) == VK_LIST) || (v_kind(b) == VK_LIST) ||
+        (v_kind(a) == VK_RECORD) || (v_kind(b) == VK_RECORD) || (v_kind(a) == VK_NULL) || (v_kind(b) == VK_NULL))
         die("arithmetic needs numbers");
-    if (!strcmp(op, "-")) return make_num(checked_arith(a.num - b.num, a.num, b.num));
-    if (!strcmp(op, "*")) return make_num(checked_arith(a.num * b.num, a.num, b.num));
+    if (!strcmp(op, "-")) return make_num(checked_arith(v_num(a) - v_num(b), v_num(a), v_num(b)));
+    if (!strcmp(op, "*")) return make_num(checked_arith(v_num(a) * v_num(b), v_num(a), v_num(b)));
     if (!strcmp(op, "/")) {
-        if (b.num == 0) die("division by zero");
-        return make_num(checked_arith(a.num / b.num, a.num, b.num));
+        if (v_num(b) == 0) die("division by zero");
+        return make_num(checked_arith(v_num(a) / v_num(b), v_num(a), v_num(b)));
     }
     if (!strcmp(op, "%")) {
-        if (b.num == 0) die("division by zero");
-        return make_num(checked_arith(fmod(a.num, b.num), a.num, b.num));
+        if (v_num(b) == 0) die("division by zero");
+        return make_num(checked_arith(fmod(v_num(a), v_num(b)), v_num(a), v_num(b)));
     }
     die("unknown operator");
     return make_num(0);
@@ -2209,7 +2311,7 @@ static Value parse_date_text(const char *text, int with_time) {
     return make_time((double)(seconds + hour * 3600 + minute * 60 + second));
 }
 static Value need_time(Value *v, const char *what) {
-    if (!(v->kind == VK_TIME)) die(what);
+    if (!(v_kind(*v) == VK_TIME)) die(what);
     return *v;
 }
 #ifndef UPI_NO_NETWORK
@@ -2385,13 +2487,13 @@ static int http_name_is(const char *a, const char *b) {
 }
 /* Build the caller's header lines. Returns 1 if they set Content-Type. */
 static int http_custom_headers(StrBuf *out, Value headers) {
-    if (headers.kind == VK_NULL) return 0;
-    if (headers.kind != VK_RECORD)
+    if (v_kind(headers) == VK_NULL) return 0;
+    if (v_kind(headers) != VK_RECORD)
         die("http headers needs a record, like headers (record with Accept \"application/json\")");
     int has_content_type = 0;
-    for (int i = 0; i < headers.record->n; i++) {
-        const char *name = headers.record->keys[i];
-        Value v = headers.record->items[i];
+    for (int i = 0; i < v_rec(headers)->n; i++) {
+        const char *name = v_rec(headers)->keys[i];
+        Value v = v_rec(headers)->items[i];
         if (!http_header_name_ok(name)) dief("bad http header name:", name);
         if (http_name_is(name, "host") || http_name_is(name, "content-length") ||
             http_name_is(name, "connection") || http_name_is(name, "accept-encoding")) {
@@ -2402,8 +2504,8 @@ static int http_custom_headers(StrBuf *out, Value headers) {
         }
         char num_text[64];
         const char *value;
-        if (v.kind == VK_STR) value = v.str;
-        else if (v.kind == VK_NUM) {
+        if (v_kind(v) == VK_STR) value = v_str(v);
+        else if (v_kind(v) == VK_NUM) {
             char *text = value_to_text(&v);
             snprintf(num_text, sizeof(num_text), "%s", text);
             free(text);
@@ -2875,19 +2977,19 @@ static HttpResponse http_parse_response(char *buf, size_t len) {
             char value_text[MAX_HEADER_VALUE + 1];
             memcpy(value_text, value, value_len);
             value_text[value_len] = 0;
-            int at = record_find(headers.record, name);
+            int at = record_find(v_rec(headers), name);
             if (at >= 0) {
                 char joined[MAX_HEADER_VALUE + 8];
-                const char *old = headers.record->items[at].str;
+                const char *old = v_str(v_rec(headers)->items[at]);
                 if (strlen(old) + 2 + value_len > MAX_HEADER_VALUE)
                     die("http response header value too long (over 8192 characters)");
                 snprintf(joined, sizeof(joined), "%s, %s", old, value_text);
                 Value joined_value = make_str(joined);
-                record_set(headers.record, name, joined_value);
+                record_set(v_rec(headers), name, joined_value);
                 free_value(joined_value);
             } else {
                 Value v = make_str(value_text);
-                record_set(headers.record, name, v);
+                record_set(v_rec(headers), name, v);
                 free_value(v);
             }
         }
@@ -3006,11 +3108,11 @@ static Value http_request(const char *method, const char *url_text,
                      url.host_header, url.port);
         sb_puts(&request, line);
         int has_user_agent = 0, has_accept = 0;
-        if (current_headers.kind == VK_RECORD) {
-            for (int hi = 0; hi < current_headers.record->n; hi++) {
-                if (http_name_is(current_headers.record->keys[hi], "user-agent"))
+        if (v_kind(current_headers) == VK_RECORD) {
+            for (int hi = 0; hi < v_rec(current_headers)->n; hi++) {
+                if (http_name_is(v_rec(current_headers)->keys[hi], "user-agent"))
                     has_user_agent = 1;
-                if (http_name_is(current_headers.record->keys[hi], "accept"))
+                if (http_name_is(v_rec(current_headers)->keys[hi], "accept"))
                     has_accept = 1;
             }
         }
@@ -3060,13 +3162,13 @@ static Value http_request(const char *method, const char *url_text,
         int is_redirect = response.status == 301 || response.status == 302 ||
                           response.status == 303 || response.status == 307 ||
                           response.status == 308;
-        int location_at = record_find(response.headers.record, "location");
+        int location_at = record_find(v_rec(response.headers), "location");
         if (is_redirect && location_at >= 0) {
             if (redirects >= MAX_HTTP_REDIRECTS)
                 die("too many http redirects");
             char next_url[MAX_URL + 1];
             resolve_http_redirect(&url,
-                                  response.headers.record->items[location_at].str,
+                                  v_str(v_rec(response.headers)->items[location_at]),
                                   next_url, sizeof(next_url));
             HttpUrl next;
             parse_http_url(next_url, &next);
@@ -3075,24 +3177,24 @@ static Value http_request(const char *method, const char *url_text,
                     "(that would downgrade the connection)");
             if ((strcmp(next.host, url.host) || next.port != url.port ||
                  next.tls != url.tls) &&
-                current_headers.kind == VK_RECORD) {
+                v_kind(current_headers) == VK_RECORD) {
                 /* Never forward credentials to a different host. */
                 int auth = -1;
-                for (int i = 0; i < current_headers.record->n; i++)
-                    if (http_name_is(current_headers.record->keys[i],
+                for (int i = 0; i < v_rec(current_headers)->n; i++)
+                    if (http_name_is(v_rec(current_headers)->keys[i],
                                      "authorization"))
                         auth = i;
                 if (auth >= 0) {
-                    free(current_headers.record->keys[auth]);
-                    free_value(current_headers.record->items[auth]);
-                    int tail = current_headers.record->n - auth - 1;
-                    memmove(&current_headers.record->keys[auth],
-                            &current_headers.record->keys[auth + 1],
+                    free(v_rec(current_headers)->keys[auth]);
+                    free_value(v_rec(current_headers)->items[auth]);
+                    int tail = v_rec(current_headers)->n - auth - 1;
+                    memmove(&v_rec(current_headers)->keys[auth],
+                            &v_rec(current_headers)->keys[auth + 1],
                             sizeof(char *) * tail);
-                    memmove(&current_headers.record->items[auth],
-                            &current_headers.record->items[auth + 1],
+                    memmove(&v_rec(current_headers)->items[auth],
+                            &v_rec(current_headers)->items[auth + 1],
                             sizeof(Value) * tail);
-                    current_headers.record->n--;
+                    v_rec(current_headers)->n--;
                 }
             }
             if (response.status == 303 ||
@@ -3111,13 +3213,13 @@ static Value http_request(const char *method, const char *url_text,
 
         Value out = make_record();
         Value status = make_num(response.status);
-        record_set(out.record, "status", status);
+        record_set(v_rec(out), "status", status);
         Value ok = make_num(response.status >= 200 && response.status < 300);
-        record_set(out.record, "ok", ok);
+        record_set(v_rec(out), "ok", ok);
         Value body_value = make_str(response.body);
-        record_set(out.record, "body", body_value);
+        record_set(v_rec(out), "body", body_value);
         free_value(body_value);
-        record_set_owned(out.record, "headers", response.headers);
+        record_set_owned(v_rec(out), "headers", response.headers);
         free(response.body);
         free_value(current_headers);
         return out;
@@ -3181,9 +3283,9 @@ static void website_send_simple(int fd, int status, const char *body,
     if (!head_only) website_send_all(fd, body, strlen(body));
 }
 static Value *website_field(Value *record, const char *name) {
-    if (record->kind != VK_RECORD) return NULL;
-    int at = record_find(record->record, name);
-    return at >= 0 ? &record->record->items[at] : NULL;
+    if (v_kind(*record) != VK_RECORD) return NULL;
+    int at = record_find(v_rec(*record), name);
+    return at >= 0 ? &v_rec(*record)->items[at] : NULL;
 }
 static void website_send_response(int fd, Value response, int head_only) {
     int status = 200;
@@ -3191,29 +3293,29 @@ static void website_send_response(int fd, Value response, int head_only) {
     const char *type = "text/html; charset=utf-8";
     Value *headers = NULL;
     int valid = 1;
-    if (response.kind == VK_STR) {
-        body = response.str;
-    } else if (response.kind == VK_RECORD) {
+    if (v_kind(response) == VK_STR) {
+        body = v_str(response);
+    } else if (v_kind(response) == VK_RECORD) {
         Value *v = website_field(&response, "status");
         if (v) {
-            if (v->kind != VK_NUM || v->num != floor(v->num) ||
-                v->num < 100 || v->num > 599) valid = 0;
-            else status = (int)v->num;
+            if (v_kind(*v) != VK_NUM || v_num(*v) != floor(v_num(*v)) ||
+                v_num(*v) < 100 || v_num(*v) > 599) valid = 0;
+            else status = (int)v_num(*v);
         }
         v = website_field(&response, "body");
         if (v) {
-            if (v->kind != VK_STR) valid = 0;
-            else body = v->str;
+            if (v_kind(*v) != VK_STR) valid = 0;
+            else body = v_str(*v);
         }
         v = website_field(&response, "type");
         if (!v) v = website_field(&response, "content-type");
         if (v) {
-            if (v->kind != VK_STR || !v->str[0] ||
-                strchr(v->str, '\r') || strchr(v->str, '\n')) valid = 0;
-            else type = v->str;
+            if (v_kind(*v) != VK_STR || !v_str(*v)[0] ||
+                strchr(v_str(*v), '\r') || strchr(v_str(*v), '\n')) valid = 0;
+            else type = v_str(*v);
         }
         headers = website_field(&response, "headers");
-        if (headers && headers->kind != VK_RECORD) valid = 0;
+        if (headers && v_kind(*headers) != VK_RECORD) valid = 0;
     } else {
         valid = 0;
     }
@@ -3238,14 +3340,14 @@ static void website_send_response(int fd, Value response, int head_only) {
     snprintf(line, sizeof(line), "Content-Type: %s\r\n", type);
     sb_puts(&out, line);
     if (headers) {
-        for (int i = 0; i < headers->record->n; i++) {
-            const char *name = headers->record->keys[i];
-            Value *value = &headers->record->items[i];
+        for (int i = 0; i < v_rec(*headers)->n; i++) {
+            const char *name = v_rec(*headers)->keys[i];
+            Value *value = &v_rec(*headers)->items[i];
             if (!http_header_name_ok(name) ||
                 http_name_is(name, "content-length") ||
                 http_name_is(name, "connection") ||
                 http_name_is(name, "content-type") ||
-                (value->kind != VK_STR && value->kind != VK_NUM)) {
+                (v_kind(*value) != VK_STR && v_kind(*value) != VK_NUM)) {
                 free(out.buf);
                 free_value(response);
                 website_send_simple(fd, 500,
@@ -3408,26 +3510,26 @@ static void website_handle_connection(int fd, const char *handler_name,
                    !strcasecmp(value, "100-continue")) {
             expect_continue = 1;
         }
-        int at = record_find(headers.record, line);
-        if (at < 0 && headers.record->n >= MAX_HTTP_HEADERS) {
+        int at = record_find(v_rec(headers), line);
+        if (at < 0 && v_rec(headers)->n >= MAX_HTTP_HEADERS) {
             /* Same reason: too many headers is a 400, not a crash. */
             bad_header = 1;
             break;
         }
-        if (at >= 0 && headers.record->items[at].kind == VK_STR) {
+        if (at >= 0 && v_kind(v_rec(headers)->items[at]) == VK_STR) {
             char combined[MAX_HEADER_VALUE + 1];
             if (snprintf(combined, sizeof(combined), "%s, %s",
-                         headers.record->items[at].str, value) >=
+                         v_str(v_rec(headers)->items[at]), value) >=
                 (int)sizeof(combined)) {
                 bad_header = 1;
                 break;
             }
             Value combined_value = make_str(combined);
-            record_set(headers.record, line, combined_value);
+            record_set(v_rec(headers), line, combined_value);
             free_value(combined_value);
         } else {
             Value header_value = make_str(value);
-            record_set(headers.record, line, header_value);
+            record_set(v_rec(headers), line, header_value);
             free_value(header_value);
         }
     }
@@ -3507,11 +3609,11 @@ static void website_handle_connection(int fd, const char *handler_name,
     }
     Value request = make_record();
     Value field;
-    field = make_str(method); record_set(request.record, "method", field); free_value(field);
-    field = make_str(path); record_set(request.record, "path", field); free_value(field);
-    field = make_str(query); record_set(request.record, "query", field); free_value(field);
-    field = make_str_len(body, (size_t)content_length); record_set(request.record, "body", field); free_value(field);
-    record_set_owned(request.record, "headers", headers);
+    field = make_str(method); record_set(v_rec(request), "method", field); free_value(field);
+    field = make_str(path); record_set(v_rec(request), "path", field); free_value(field);
+    field = make_str(query); record_set(v_rec(request), "query", field); free_value(field);
+    field = make_str_len(body, (size_t)content_length); record_set(v_rec(request), "body", field); free_value(field);
+    record_set_owned(v_rec(request), "headers", headers);
     free(raw);
     /* A runtime error in the handler is a 500, not a dead server. */
     TryHandler *guard = calloc(1, sizeof(TryHandler));
@@ -3543,15 +3645,15 @@ static void website_handle_connection(int fd, const char *handler_name,
 }
 static int website_port(Value port_value) {
     double port;
-    if (port_value.kind == VK_STR) {
-        const char *text = port_value.str;
+    if (v_kind(port_value) == VK_STR) {
+        const char *text = v_str(port_value);
         if (!text[0]) die("website port needs a whole number from 0 to 65535");
         for (const char *p = text; *p; p++)
             if (!isdigit((unsigned char)*p))
                 die("website port needs a whole number from 0 to 65535");
         port = strtod(text, NULL);
-    } else if (port_value.kind == VK_NUM) {
-        port = port_value.num;
+    } else if (v_kind(port_value) == VK_NUM) {
+        port = v_num(port_value);
     } else {
         die("website port needs a whole number from 0 to 65535");
         port = 0;
@@ -3581,12 +3683,12 @@ static void serve_website(Value port_value, Value host_value,
     int port = website_port(port_value);
     char host[512];
     strcpy(host, "127.0.0.1");
-    if (host_value.kind == VK_STR) {
-        if (!host_value.str[0]) die("website host cannot be empty text");
-        if (strlen(host_value.str) >= sizeof(host))
+    if (v_kind(host_value) == VK_STR) {
+        if (!v_str(host_value)[0]) die("website host cannot be empty text");
+        if (strlen(v_str(host_value)) >= sizeof(host))
             die("website host is too long");
-        strcpy(host, host_value.str);
-    } else if (host_value.kind != VK_NULL) {
+        strcpy(host, v_str(host_value));
+    } else if (v_kind(host_value) != VK_NULL) {
         die("website host needs text, like at \"127.0.0.1\"");
     }
     free_value(host_value);
@@ -3738,14 +3840,14 @@ static Value eval_async_builtin(const char *name, Value *args, int nargs) {
     (void)nargs;
     if (!strcmp(name, "httpgetall")) {
         Value listv = args[0];
-        if (listv.kind != VK_LIST) die("http get all needs a list of URLs");
-        int n = listv.list->n;
+        if (v_kind(listv) != VK_LIST) die("http get all needs a list of URLs");
+        int n = v_list(listv)->n;
         char **urls = calloc((size_t)(n > 0 ? n : 1), sizeof(char *));
         if (!urls) die("out of memory");
         for (int i = 0; i < n; i++) {
-            if (listv.list->items[i].kind != VK_STR)
+            if (v_kind(v_list(listv)->items[i]) != VK_STR)
                 die("http get all needs a list of URLs as text");
-            urls[i] = strdup(listv.list->items[i].str);
+            urls[i] = strdup(v_str(v_list(listv)->items[i]));
             if (!urls[i]) die("out of memory");
         }
         free_value(listv);
@@ -3769,7 +3871,7 @@ static Value eval_async_builtin(const char *name, Value *args, int nargs) {
                 free(jobs); free(threads); free(urls);
                 die(jobs[i].error);
             }
-            list_push_owned(out.list, jobs[i].result);
+            list_push_owned(v_list(out), jobs[i].result);
         }
         free(jobs); free(threads);
 #else
@@ -3777,7 +3879,7 @@ static Value eval_async_builtin(const char *name, Value *args, int nargs) {
             Value headers = make_null();
             Value reply = http_request("GET", urls[i], NULL, 0, NULL, headers);
             free_value(headers);
-            list_push_owned(out.list, reply);
+            list_push_owned(v_list(out), reply);
         }
 #endif
         for (int i = 0; i < n; i++) free(urls[i]);
@@ -3810,8 +3912,8 @@ static Value eval_async_builtin(const char *name, Value *args, int nargs) {
         Value rec = make_record();
         Value kind = make_str("http");
         Value idv = make_num(id);
-        record_set(rec.record, "kind", kind);
-        record_set(rec.record, "id", idv);
+        record_set(v_rec(rec), "kind", kind);
+        record_set(v_rec(rec), "id", idv);
         free_value(kind);
         free_value(idv);
         return rec;
@@ -3826,11 +3928,11 @@ static Value eval_async_builtin(const char *name, Value *args, int nargs) {
     /* finish task */
     Value taskv = args[0];
 #ifdef UPI_HAVE_THREADS
-    if (taskv.kind != VK_RECORD) die("finish needs a task from start http get");
-    int at = record_find(taskv.record, "id");
-    if (at < 0 || taskv.record->items[at].kind != VK_NUM)
+    if (v_kind(taskv) != VK_RECORD) die("finish needs a task from start http get");
+    int at = record_find(v_rec(taskv), "id");
+    if (at < 0 || v_kind(v_rec(taskv)->items[at]) != VK_NUM)
         die("finish needs a task from start http get");
-    int id = (int)taskv.record->items[at].num;
+    int id = (int)v_num(v_rec(taskv)->items[at]);
     free_value(taskv);
     pthread_mutex_lock(&http_task_lock);
     HttpTask *task = NULL;
@@ -3879,7 +3981,7 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
         Value out = make_list();
         for (int i = 0; i < n_prog_args; i++) {
             Value item = make_str(prog_args[i]);
-            list_push(out.list, item);
+            list_push(v_list(out), item);
             free_value(item);
         }
         return out;
@@ -3901,9 +4003,9 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
     }
     if (!strcmp(name, "momenttimestamp")) {
         Value v = args[0];
-        if ((v.kind == VK_STR) || (v.kind == VK_LIST) || (v.kind == VK_RECORD) || (v.kind == VK_NULL) || (v.kind == VK_TIME))
+        if ((v_kind(v) == VK_STR) || (v_kind(v) == VK_LIST) || (v_kind(v) == VK_RECORD) || (v_kind(v) == VK_NULL) || (v_kind(v) == VK_TIME))
             die("moment at timestamp needs a number of seconds");
-        return make_time(v.num);
+        return make_time(v_num(v));
     }
     if (!strcmp(name, "year") || !strcmp(name, "month") ||
         !strcmp(name, "day") || !strcmp(name, "hour") ||
@@ -3913,7 +4015,7 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
         !strcmp(name, "timetext")) {
         Value v = args[0];
         need_time(&v, "that needs a date/time, like date \"2026-12-28\"");
-        DateParts t = time_parts(v.num);
+        DateParts t = time_parts(v_num(v));
         char out[64];
         Value result;
         if (!strcmp(name, "year")) result = make_num(t.year);
@@ -3922,7 +4024,7 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
         else if (!strcmp(name, "hour")) result = make_num(t.hour);
         else if (!strcmp(name, "minute")) result = make_num(t.minute);
         else if (!strcmp(name, "second")) result = make_num(t.second);
-        else if (!strcmp(name, "timestamp")) result = make_num(v.num);
+        else if (!strcmp(name, "timestamp")) result = make_num(v_num(v));
         else if (!strcmp(name, "weekday")) {
             static const char *names[] = {"Sunday","Monday","Tuesday",
                 "Wednesday","Thursday","Friday","Saturday"};
@@ -3950,7 +4052,7 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
         need_time(&a, "between needs two dates/times");
         need_time(&b, "between needs two dates/times");
         double factor = aux;
-        double result = (b.num - a.num) / factor;
+        double result = (v_num(b) - v_num(a)) / factor;
         free_value(a);
         free_value(b);
         return make_num(result);
@@ -3989,7 +4091,7 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
     }
     if (!strcmp(name, "numberof")) {
         Value v = args[0];
-        if (v.kind == VK_NUM) return v;
+        if (v_kind(v) == VK_NUM) return v;
         const char *t = need_text(&v, "number of needs text, like number of \"42\"");
         while (isspace((unsigned char)*t)) t++;
         char *end;
@@ -4046,14 +4148,14 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
         Value keyv = args[0];
         Value v = args[1];
         const char *key = need_text(&keyv, "field name needs text");
-        if (!(v.kind == VK_RECORD)) die("field needs a record");
-        int at = record_find(v.record, key);
+        if (!(v_kind(v) == VK_RECORD)) die("field needs a record");
+        int at = record_find(v_rec(v), key);
         if (at < 0) {
             char buf[512];
             snprintf(buf, sizeof(buf), "record has no field '%s'", key);
             die(buf);
         }
-        Value result = clone_value(v.record->items[at]);
+        Value result = clone_value(v_rec(v)->items[at]);
         free_value(keyv);
         free_value(v);
         return result;
@@ -4064,17 +4166,17 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
         Value v = args[0];
         Value result;
         if (!strcmp(name, "fields")) {
-            if (!(v.kind == VK_RECORD)) die("fields needs a record");
+            if (!(v_kind(v) == VK_RECORD)) die("fields needs a record");
             result = make_list();
-            for (int i = 0; i < v.record->n; i++) {
-                Value key = make_str(v.record->keys[i]);
-                list_push(result.list, key);
+            for (int i = 0; i < v_rec(v)->n; i++) {
+                Value key = make_str(v_rec(v)->keys[i]);
+                list_push(v_list(result), key);
                 free_value(key);
             }
         } else if (!strcmp(name, "length")) {
-            if ((v.kind == VK_LIST)) result = make_num(v.list->n);
-            else if ((v.kind == VK_RECORD)) result = make_num(v.record->n);
-            else if ((v.kind == VK_STR)) result = make_num((double)strlen(v.str));
+            if ((v_kind(v) == VK_LIST)) result = make_num(v_list(v)->n);
+            else if ((v_kind(v) == VK_RECORD)) result = make_num(v_rec(v)->n);
+            else if ((v_kind(v) == VK_STR)) result = make_num((double)strlen(v_str(v)));
             else die("length needs a list, record, or text");
         } else if (!strcmp(name, "uppercase") || !strcmp(name, "lowercase")) {
             const char *t = need_text(&v, "uppercase/lowercase needs text");
@@ -4088,13 +4190,13 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
             free(out);
         } else {
             int last = !strcmp(name, "last");
-            if ((v.kind == VK_LIST)) {
-                if (v.list->n == 0) die("first/last of an empty list");
-                result = clone_value(v.list->items[last ? v.list->n - 1 : 0]);
-            } else if ((v.kind == VK_STR)) {
-                size_t len = strlen(v.str);
+            if ((v_kind(v) == VK_LIST)) {
+                if (v_list(v)->n == 0) die("first/last of an empty list");
+                result = clone_value(v_list(v)->items[last ? v_list(v)->n - 1 : 0]);
+            } else if ((v_kind(v) == VK_STR)) {
+                size_t len = strlen(v_str(v));
                 if (len == 0) die("first/last of empty text");
-                char out[2] = { v.str[last ? len - 1 : 0], 0 };
+                char out[2] = { v_str(v)[last ? len - 1 : 0], 0 };
                 result = make_str(out);
             } else die("first/last needs a list or text; use field ... of ... for a record");
         }
@@ -4105,11 +4207,11 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
         Value idx = args[0];
         Value v = args[1];
         Value result;
-        if ((v.kind == VK_LIST))
-            result = clone_value(v.list->items[need_index(&idx, v.list->n, "item")]);
-        else if ((v.kind == VK_STR)) {
-            int i = need_index(&idx, (int)strlen(v.str), "item");
-            char out[2] = { v.str[i], 0 };
+        if ((v_kind(v) == VK_LIST))
+            result = clone_value(v_list(v)->items[need_index(&idx, v_list(v)->n, "item")]);
+        else if ((v_kind(v) == VK_STR)) {
+            int i = need_index(&idx, (int)strlen(v_str(v)), "item");
+            char out[2] = { v_str(v)[i], 0 };
             result = make_str(out);
         } else die("item needs a list or text; use field ... of ... for a record");
         free_value(idx);
@@ -4148,7 +4250,7 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
             const char *hit = strstr(cur, sep);
             size_t len = hit ? (size_t)(hit - cur) : strlen(cur);
             Value piece_value = make_str_len(cur, len);
-            list_push(out.list, piece_value);
+            list_push(v_list(out), piece_value);
             free_value(piece_value);
             if (!hit) break;
             cur = hit + strlen(sep);
@@ -4160,11 +4262,11 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
     if (!strcmp(name, "join")) {
         Value v = args[0];
         Value sepv = args[1];
-        if (!(v.kind == VK_LIST)) die("join needs a list");
+        if (!(v_kind(v) == VK_LIST)) die("join needs a list");
         const char *sep = need_text(&sepv, "join separator needs text");
         StrBuf out = { NULL, 0, 0 };
-        for (int i = 0; i < v.list->n; i++) {
-            char *item = value_to_text(&v.list->items[i]);
+        for (int i = 0; i < v_list(v)->n; i++) {
+            char *item = value_to_text(&v_list(v)->items[i]);
             if (i) sb_puts(&out, sep);
             sb_puts(&out, item);
             free(item);
@@ -4197,7 +4299,7 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
                 if (!upi_rx_search(pat, cursor, 0, &m)) break;
                 if (m.end > m.start) {
                     Value item = make_str_len(m.start, (size_t)(m.end - m.start));
-                    list_push(result.list, item);
+                    list_push(v_list(result), item);
                     free_value(item);
                     cursor = m.end;
                 } else if (m.end < text + strlen(text)) {
@@ -4221,7 +4323,7 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
         } else {
             result = make_record();
             Value match = make_str_len(m.start, (size_t)(m.end - m.start));
-            record_set(result.record, "match", match);
+            record_set(v_rec(result), "match", match);
             free_value(match);
             Value groups = make_list();
             for (int i = 1; i <= m.ncaps; i++) {
@@ -4230,10 +4332,10 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
                     g = make_str_len(m.cap_s[i], (size_t)(m.cap_e[i] - m.cap_s[i]));
                 else
                     g = make_null();
-                list_push(groups.list, g);
+                list_push(v_list(groups), g);
                 free_value(g);
             }
-            record_set_owned(result.record, "groups", groups);
+            record_set_owned(v_rec(result), "groups", groups);
         }
         free_value(patv);
         free_value(textv);
@@ -4303,7 +4405,7 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
                     if (len > 0 && buf[len - 1] == '\r') len--;
                     buf[len] = 0;
                     Value line_value = make_str(buf);
-                    list_push(out.list, line_value);
+                    list_push(v_list(out), line_value);
                     free_value(line_value);
                     len = 0;
                     continue;
@@ -4314,7 +4416,7 @@ static Value eval_builtin_values(const char *name, Value *args, int nargs,
                 if (buf[len - 1] == '\r') len--;
                 buf[len] = 0;
                 Value line_value = make_str(buf);
-                list_push(out.list, line_value);
+                list_push(v_list(out), line_value);
                 free_value(line_value);
             }
             free(buf);
@@ -4385,21 +4487,21 @@ static Value binary_special(const char *op, Value a, Value b) {
     }
     if (!strcmp(op, "contains")) {
         int found = 0;
-        if ((a.kind == VK_LIST)) {
-            for (int i = 0; i < a.list->n && !found; i++)
-                found = values_equal(a.list->items[i], b);
-        } else if ((a.kind == VK_RECORD) && (b.kind == VK_STR)) {
-            found = record_find(a.record, b.str) >= 0;
-        } else if ((a.kind == VK_STR) && (b.kind == VK_STR)) {
-            found = strstr(a.str, b.str) != NULL;
+        if ((v_kind(a) == VK_LIST)) {
+            for (int i = 0; i < v_list(a)->n && !found; i++)
+                found = values_equal(v_list(a)->items[i], b);
+        } else if ((v_kind(a) == VK_RECORD) && (v_kind(b) == VK_STR)) {
+            found = record_find(v_rec(a), v_str(b)) >= 0;
+        } else if ((v_kind(a) == VK_STR) && (v_kind(b) == VK_STR)) {
+            found = strstr(v_str(a), v_str(b)) != NULL;
         } else die("contains needs a list, a record and a field name, or text containing text");
         return make_num(found);
     }
-    if (!(a.kind == VK_STR) || !(b.kind == VK_STR)) die("starts/ends with needs text");
-    size_t al = strlen(a.str), bl = strlen(b.str);
+    if (!(v_kind(a) == VK_STR) || !(v_kind(b) == VK_STR)) die("starts/ends with needs text");
+    size_t al = strlen(v_str(a)), bl = strlen(v_str(b));
     int ok = bl <= al && (!strcmp(op, "starts")
-        ? !strncmp(a.str, b.str, bl)
-        : !strcmp(a.str + al - bl, b.str));
+        ? !strncmp(v_str(a), v_str(b), bl)
+        : !strcmp(v_str(a) + al - bl, v_str(b)));
     return make_num(ok);
 }
 
@@ -4419,7 +4521,7 @@ static Value eval_expr(Expr *e) {
         Value out = make_list();
         for (int i = 0; i < e->nchildren; i++) {
             Value item = eval_expr(e->children[i]);
-            list_push(out.list, item);
+            list_push(v_list(out), item);
             free_value(item);
         }
         return out;
@@ -4428,7 +4530,7 @@ static Value eval_expr(Expr *e) {
         Value out = make_record();
         for (int i = 0; i + 1 < e->nchildren; i += 2) {
             Value item = eval_expr(e->children[i + 1]);
-            record_set(out.record, e->children[i]->text, item);
+            record_set(v_rec(out), e->children[i]->text, item);
             free_value(item);
         }
         return out;
@@ -4451,13 +4553,13 @@ static Value eval_expr(Expr *e) {
         Value v = eval_expr(e->left);
         Value result;
         if (!strcmp(e->text, "-")) {
-            if ((v.kind == VK_STR) || (v.kind == VK_LIST) || (v.kind == VK_RECORD) || (v.kind == VK_NULL) || (v.kind == VK_TIME))
+            if ((v_kind(v) == VK_STR) || (v_kind(v) == VK_LIST) || (v_kind(v) == VK_RECORD) || (v_kind(v) == VK_NULL) || (v_kind(v) == VK_TIME))
                 die("cannot negate text, a list, a record, a date/time, or nothing");
-            result = make_num(-v.num);
+            result = make_num(-v_num(v));
         } else if (!strcmp(e->text, "+")) {
-            if ((v.kind == VK_STR) || (v.kind == VK_LIST) || (v.kind == VK_RECORD) || (v.kind == VK_NULL) || (v.kind == VK_TIME))
+            if ((v_kind(v) == VK_STR) || (v_kind(v) == VK_LIST) || (v_kind(v) == VK_RECORD) || (v_kind(v) == VK_NULL) || (v_kind(v) == VK_TIME))
                 die("unary + needs a number");
-            result = make_num(v.num);
+            result = make_num(v_num(v));
         } else { /* not */
             result = make_num(!truthy(&v));
         }
@@ -5186,21 +5288,23 @@ static Value read_ask_value(void) {
 }
 static void op_add(Value *target, const char *name, Value v) {
     ensure_unique(target);
-    if ((target->kind == VK_TIME)) {
-        if ((v.kind == VK_STR) || (v.kind == VK_LIST) || (v.kind == VK_RECORD) || (v.kind == VK_NULL) || (v.kind == VK_TIME))
+    if ((v_kind(*target) == VK_TIME)) {
+        if ((v_kind(v) == VK_STR) || (v_kind(v) == VK_LIST) || (v_kind(v) == VK_RECORD) || (v_kind(v) == VK_NULL) || (v_kind(v) == VK_TIME))
             die("adding to a date/time needs a duration like 7 days");
-        *target = make_time(target->num + v.num);
+        Value old = *target;
+        *target = make_time(v_num(*target) + v_num(v));
+        free_value(old);
         free_value(v);
         return;
     }
-    if (!(target->kind == VK_LIST)) dief("add target is not a list or date/time:", name);
-    list_push(target->list, v);
+    if (!(v_kind(*target) == VK_LIST)) dief("add target is not a list or date/time:", name);
+    list_push(v_list(*target), v);
     free_value(v);
 }
 static void op_remove(Value *target, const char *name, int flag, Value idx) {
     ensure_unique(target);
-    if (!(target->kind == VK_LIST)) dief("remove target is not a list:", name);
-    List *l = target->list;
+    if (!(v_kind(*target) == VK_LIST)) dief("remove target is not a list:", name);
+    List *l = v_list(*target);
     if (l->n == 0) die("remove from an empty list");
     int at = flag == -1 ? 0 : flag == -2 ? l->n - 1
              : need_index(&idx, l->n, "item");
@@ -5212,26 +5316,26 @@ static void op_remove(Value *target, const char *name, int flag, Value idx) {
 }
 static void op_set_item(Value *target, const char *name, Value idx, Value v) {
     ensure_unique(target);
-    if (!(target->kind == VK_LIST)) dief("set item target is not a list:", name);
-    int at = need_index(&idx, target->list->n, "item");
-    free_value(target->list->items[at]);
-    target->list->items[at] = clone_value(v);
+    if (!(v_kind(*target) == VK_LIST)) dief("set item target is not a list:", name);
+    int at = need_index(&idx, v_list(*target)->n, "item");
+    free_value(v_list(*target)->items[at]);
+    v_list(*target)->items[at] = clone_value(v);
     free_value(idx);
     free_value(v);
 }
 static void op_set_field(Value *target, const char *name, Value keyv, Value v) {
     ensure_unique(target);
     const char *key = need_text(&keyv, "field name needs text");
-    if (!(target->kind == VK_RECORD)) dief("set field target is not a record:", name);
-    record_set(target->record, key, v);
+    if (!(v_kind(*target) == VK_RECORD)) dief("set field target is not a record:", name);
+    record_set(v_rec(*target), key, v);
     free_value(keyv);
     free_value(v);
 }
 static void op_remove_field(Value *target, const char *name, Value keyv) {
     ensure_unique(target);
     const char *key = need_text(&keyv, "field name needs text");
-    if (!(target->kind == VK_RECORD)) dief("remove field target is not a record:", name);
-    Record *r = target->record;
+    if (!(v_kind(*target) == VK_RECORD)) dief("remove field target is not a record:", name);
+    Record *r = v_rec(*target);
     int at = record_find(r, key);
     if (at < 0) {
         char buf[512];
@@ -5263,11 +5367,11 @@ static void op_write(Value v, Value pathv, int append) {
     free(path_copy);
 }
 static long long op_repeat_count(Value count) {
-    if ((count.kind == VK_STR) || (count.kind == VK_LIST) || (count.kind == VK_RECORD) ||
-        (count.kind == VK_NULL) || count.num < 0 ||
-        count.num != floor(count.num) || count.num > MAX_SAFE_INTEGER)
+    if ((v_kind(count) == VK_STR) || (v_kind(count) == VK_LIST) || (v_kind(count) == VK_RECORD) ||
+        (v_kind(count) == VK_NULL) || v_num(count) < 0 ||
+        v_num(count) != floor(v_num(count)) || v_num(count) > MAX_SAFE_INTEGER)
         die("repeat needs a whole number of times, zero or more");
-    long long n = (long long)count.num;
+    long long n = (long long)v_num(count);
     free_value(count);
     return n;
 }
@@ -5275,17 +5379,17 @@ static long long op_repeat_count(Value count) {
  * snapshot, so changing the source list inside the loop has no effect
  * on the iteration. Consumes list, returns the snapshot. */
 static Value op_for_snapshot(Value list) {
-    if ((list.kind == VK_RECORD)) {
+    if ((v_kind(list) == VK_RECORD)) {
         Value keys = make_list();
-        for (int k = 0; k < list.record->n; k++) {
-            Value key = make_str(list.record->keys[k]);
-            list_push(keys.list, key);
+        for (int k = 0; k < v_rec(list)->n; k++) {
+            Value key = make_str(v_rec(list)->keys[k]);
+            list_push(v_list(keys), key);
             free_value(key);
         }
         free_value(list);
         list = keys;
     }
-    if (!(list.kind == VK_LIST)) die("for each needs a list or a record");
+    if (!(v_kind(list) == VK_LIST)) die("for each needs a list or a record");
     Value snapshot = clone_value(list);
     free_value(list);
     return snapshot;
@@ -5293,12 +5397,12 @@ static Value op_for_snapshot(Value list) {
 
 /* ---- tree execution: walk the statement AST (--tree mode) ---- */
 static int exit_code_from_value(Value v) {
-    if ((v.kind == VK_STR) || (v.kind == VK_LIST) ||
-        (v.kind == VK_RECORD) || (v.kind == VK_NULL) ||
-        (v.kind == VK_TIME) || v.num != floor(v.num) ||
-        v.num < 0 || v.num > 255)
+    if ((v_kind(v) == VK_STR) || (v_kind(v) == VK_LIST) ||
+        (v_kind(v) == VK_RECORD) || (v_kind(v) == VK_NULL) ||
+        (v_kind(v) == VK_TIME) || v_num(v) != floor(v_num(v)) ||
+        v_num(v) < 0 || v_num(v) > 255)
         die("exit code must be a whole number from 0 to 255");
-    return (int)v.num;
+    return (int)v_num(v);
 }
 static Value tree_website_handler(const char *name, Value request) {
     Func *f = find_func(name);
@@ -5396,9 +5500,9 @@ static void exec_stmt(Stmt *s) {
     }
     case S_WAIT: {
         Value v = eval_expr(s->expr);
-        if (v.kind != VK_NUM) die("wait needs a number of seconds");
-        if (v.num < 0) die("wait needs a number of seconds that is 0 or more");
-        double seconds = v.num;
+        if (v_kind(v) != VK_NUM) die("wait needs a number of seconds");
+        if (v_num(v) < 0) die("wait needs a number of seconds that is 0 or more");
+        double seconds = v_num(v);
         free_value(v);
         struct timespec ts;
         ts.tv_sec = (time_t)seconds;
@@ -5487,9 +5591,9 @@ static void exec_stmt(Stmt *s) {
     }
     case S_FOR: {
         Value snapshot = op_for_snapshot(eval_expr(s->expr));
-        for (int k = 0; k < snapshot.list->n && !returning; k++) {
-            if (cur_scope != 0) set_local_var(s->name, snapshot.list->items[k]);
-            else set_var(s->name, snapshot.list->items[k]);
+        for (int k = 0; k < v_list(snapshot)->n && !returning; k++) {
+            if (cur_scope != 0) set_local_var(s->name, v_list(snapshot)->items[k]);
+            else set_var(s->name, v_list(snapshot)->items[k]);
             loop_continue = 0;
             exec_stmts(s->body, s->nbody);
             if (loop_break) { loop_break = 0; break; }
@@ -5577,7 +5681,7 @@ typedef enum {
     OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_MOD,
     OP_EQ, OP_NE, OP_GT, OP_LT, OP_GE, OP_LE,
     OP_CONTAINS, OP_STARTS, OP_ENDS, OP_MATCHES, OP_AND, OP_OR,
-    OP_TRUTHY, OP_JUMP_IF_TRUE, OP_TRY_PUSH, OP_TRY_POP, OP_FOR_END
+    OP_TRUTHY, OP_JUMP_IF_TRUE, OP_TRY_PUSH, OP_TRY_POP, OP_FOR_END, OP_APPEND_SLOT
 } OpCode;
 
 typedef struct {
@@ -5968,6 +6072,14 @@ static void compile_stmt(Compiler *c, Stmt *s) {
     c->file_idx = s->file_idx;
     switch (s->kind) {
     case S_LET:
+        if (s->expr && s->expr->kind == E_BINARY && !strcmp(s->expr->text, "+") &&
+            s->expr->left && s->expr->left->kind == E_VAR &&
+            !strcmp(s->expr->left->text, s->name)) {
+            int slot = write_slot(c, s->name);
+            compile_expr(c, s->expr->right);
+            emit(c, OP_APPEND_SLOT, slot, 0);
+            break;
+        }
         compile_expr(c, s->expr);
         emit(c, OP_STORE, write_slot(c, s->name), 0);
         break;
@@ -6236,7 +6348,7 @@ static inline void vm_push(Value v) {
 }
 static inline Value vm_pop(void) { return vm_stack[--vm_sp]; }
 
-#define PLAIN_NUM(v) ((v).kind == VK_NUM)
+#define PLAIN_NUM(v) (((v).bits & V_QNAN) != V_QNAN)
 
 typedef struct {
     Value snapshot;
@@ -6297,7 +6409,7 @@ static Value vm_call_function(Func *f, Value *args, int argc) {
     if (f->variadic) {
         Value rest = make_list();
         for (int i = fixed; i < argc; i++) {
-            list_push(rest.list, args[i]);
+            list_push(v_list(rest), args[i]);
             free_value(args[i]);
         }
         store_slot(callee->param_slots[fixed], rest);
@@ -6365,6 +6477,29 @@ static Value vm_run(Chunk *chunk) {
             } else {
                 store_slot(in->arg, v);
             }
+            break;
+        }
+        case OP_APPEND_SLOT: {
+            Value rhs = vm_pop();
+            Slot *sl = need_slot(in->arg);
+            if (PLAIN_NUM(sl->value) && PLAIN_NUM(rhs)) {
+                sl->value = make_num(checked_arith(v_num(sl->value) + v_num(rhs), v_num(sl->value), v_num(rhs)));
+                break;
+            }
+            if (v_kind(sl->value) == VK_STR && v_str(sl->value) && STR_HDR(v_str(sl->value))->refs == 1) {
+                if (v_kind(rhs) == VK_STR && v_str(rhs)) {
+                    str_append_inplace(&sl->value, v_str(rhs), STR_HDR(v_str(rhs))->len);
+                } else {
+                    char *sb = value_to_text(&rhs);
+                    str_append_inplace(&sl->value, sb, strlen(sb));
+                    free(sb);
+                }
+                free_value(rhs);
+                break;
+            }
+            Value r = apply_op("+", sl->value, rhs);
+            free_value(rhs);
+            store_slot(in->arg, r);
             break;
         }
         case OP_ASK:
@@ -6476,9 +6611,9 @@ static Value vm_run(Chunk *chunk) {
         }
         case OP_WAIT: {
             Value v = vm_pop();
-            if (v.kind != VK_NUM) die("wait needs a number of seconds");
-            if (v.num < 0) die("wait needs a number of seconds that is 0 or more");
-            double seconds = v.num;
+            if (v_kind(v) != VK_NUM) die("wait needs a number of seconds");
+            if (v_num(v) < 0) die("wait needs a number of seconds that is 0 or more");
+            double seconds = v_num(v);
             free_value(v);
             struct timespec ts;
             ts.tv_sec = (time_t)seconds;
@@ -6501,7 +6636,7 @@ static Value vm_run(Chunk *chunk) {
         case OP_JUMP_IF_FALSE: {
             Value v = vm_pop();
             int keep;
-            if (PLAIN_NUM(v)) keep = v.num != 0;
+            if (PLAIN_NUM(v)) keep = v_num(v) != 0;
             else { keep = truthy(&v); free_value(v); }
             if (!keep) ip = in->arg;
             break;
@@ -6509,7 +6644,7 @@ static Value vm_run(Chunk *chunk) {
         case OP_JUMP_IF_TRUE: {
             Value v = vm_pop();
             int keep;
-            if (PLAIN_NUM(v)) keep = v.num != 0;
+            if (PLAIN_NUM(v)) keep = v_num(v) != 0;
             else { keep = truthy(&v); free_value(v); }
             if (keep) ip = in->arg;
             break;
@@ -6517,7 +6652,7 @@ static Value vm_run(Chunk *chunk) {
         case OP_TRUTHY: {
             Value v = vm_pop();
             int t;
-            if (PLAIN_NUM(v)) t = v.num != 0;
+            if (PLAIN_NUM(v)) t = v_num(v) != 0;
             else { t = truthy(&v); free_value(v); }
             vm_push(make_num(t));
             break;
@@ -6582,7 +6717,7 @@ static Value vm_run(Chunk *chunk) {
             iters[in->arg].snapshot = snapshot;
             iters[in->arg].index = 0;
             iters[in->arg].active = 1;
-            if (snapshot.list->n == 0) {
+            if (v_list(snapshot)->n == 0) {
                 free_value(snapshot);
                 iters[in->arg].active = 0;
                 ip = in->arg2;
@@ -6591,9 +6726,9 @@ static Value vm_run(Chunk *chunk) {
         }
         case OP_FOR_NEXT: {
             Iterator *it = &iters[in->arg];
-            if (it->index < it->snapshot.list->n) {
+            if (it->index < v_list(it->snapshot)->n) {
                 store_slot(in->arg2,
-                           clone_value(it->snapshot.list->items[it->index++]));
+                           clone_value(v_list(it->snapshot)->items[it->index++]));
                 vm_push(make_num(1));
             } else {
                 free_value(it->snapshot);
@@ -6607,7 +6742,7 @@ static Value vm_run(Chunk *chunk) {
             int at = vm_sp - n;
             Value out = make_list();
             for (int i = 0; i < n; i++)
-                list_push_owned(out.list, vm_stack[at + i]);
+                list_push_owned(v_list(out), vm_stack[at + i]);
             vm_sp = at;
             vm_push(out);
             break;
@@ -6618,7 +6753,7 @@ static Value vm_run(Chunk *chunk) {
             Value out = make_record();
             for (int i = 0; i < n; i++) {
                 Value key = vm_stack[at + 2 * i];
-                record_set_owned(out.record, key.str,
+                record_set_owned(v_rec(out), v_str(key),
                                  vm_stack[at + 2 * i + 1]);
                 free_value(key);
             }
@@ -6642,19 +6777,19 @@ static Value vm_run(Chunk *chunk) {
             Value v = vm_pop();
             if (!PLAIN_NUM(v))
                 die("cannot negate text, a list, a record, a date/time, or nothing");
-            vm_push(make_num(-v.num));
+            vm_push(make_num(-v_num(v)));
             break;
         }
         case OP_PLUS: {
             Value v = vm_pop();
             if (!PLAIN_NUM(v)) die("unary + needs a number");
-            vm_push(make_num(v.num));
+            vm_push(make_num(v_num(v)));
             break;
         }
         case OP_NOT: {
             Value v = vm_pop();
             int t;
-            if (PLAIN_NUM(v)) t = v.num != 0;
+            if (PLAIN_NUM(v)) t = v_num(v) != 0;
             else { t = truthy(&v); free_value(v); }
             vm_push(make_num(!t));
             break;
@@ -6667,23 +6802,23 @@ static Value vm_run(Chunk *chunk) {
             Value r;
             if (PLAIN_NUM(a) && PLAIN_NUM(b)) {
                 switch (in->op) {
-                case OP_ADD: r = make_num(checked_arith(a.num + b.num, a.num, b.num)); break;
-                case OP_SUB: r = make_num(checked_arith(a.num - b.num, a.num, b.num)); break;
-                case OP_MUL: r = make_num(checked_arith(a.num * b.num, a.num, b.num)); break;
+                case OP_ADD: r = make_num(checked_arith(v_num(a) + v_num(b), v_num(a), v_num(b))); break;
+                case OP_SUB: r = make_num(checked_arith(v_num(a) - v_num(b), v_num(a), v_num(b))); break;
+                case OP_MUL: r = make_num(checked_arith(v_num(a) * v_num(b), v_num(a), v_num(b))); break;
                 case OP_DIV:
-                    if (b.num == 0) die("division by zero");
-                    r = make_num(checked_arith(a.num / b.num, a.num, b.num));
+                    if (v_num(b) == 0) die("division by zero");
+                    r = make_num(checked_arith(v_num(a) / v_num(b), v_num(a), v_num(b)));
                     break;
                 case OP_MOD:
-                    if (b.num == 0) die("division by zero");
-                    r = make_num(checked_arith(fmod(a.num, b.num), a.num, b.num));
+                    if (v_num(b) == 0) die("division by zero");
+                    r = make_num(checked_arith(fmod(v_num(a), v_num(b)), v_num(a), v_num(b)));
                     break;
-                case OP_EQ: r = make_num(a.num == b.num); break;
-                case OP_NE: r = make_num(a.num != b.num); break;
-                case OP_GT: r = make_num(a.num > b.num); break;
-                case OP_LT: r = make_num(a.num < b.num); break;
-                case OP_GE: r = make_num(a.num >= b.num); break;
-                default: r = make_num(a.num <= b.num); break;
+                case OP_EQ: r = make_num(v_num(a) == v_num(b)); break;
+                case OP_NE: r = make_num(v_num(a) != v_num(b)); break;
+                case OP_GT: r = make_num(v_num(a) > v_num(b)); break;
+                case OP_LT: r = make_num(v_num(a) < v_num(b)); break;
+                case OP_GE: r = make_num(v_num(a) >= v_num(b)); break;
+                default: r = make_num(v_num(a) <= v_num(b)); break;
                 }
                 vm_push(r);
                 break;
@@ -7823,11 +7958,11 @@ static int upi_run_loaded(int check_only) {
     parse_block(&pos, nlines, -1, &program, &nprogram);
     typecheck_program(program, nprogram);
     Chunk *chunk = compile_program(program, nprogram);
+    free_stmts(program, nprogram);
     if (!check_only) {
         Value result = vm_run(chunk);
         free_value(result);
     }
-    free_stmts(program, nprogram);
     return 0;
 }
 
@@ -8189,12 +8324,13 @@ int main(int argc, char **argv) {
     typecheck_program(program, nprogram);
     if (tree_mode) {
         exec_stmts(program, nprogram);
+        free_stmts(program, nprogram);
     } else {
         Chunk *chunk = compile_program(program, nprogram);
+        free_stmts(program, nprogram);
         Value result = vm_run(chunk);
         free_value(result);
     }
-    free_stmts(program, nprogram);
     return 0;
 }
 #endif /* UPI_NO_MAIN */

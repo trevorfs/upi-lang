@@ -817,6 +817,34 @@ if sh tests/showcase.sh "$abs_bin" >"$tmp/show.out" 2>"$tmp/show.err" && \
 else
     echo "FAIL showcase"; cat "$tmp/show.out" "$tmp/show.err"; fail=$((fail+1))
 fi
+# Date add-to-loop must not leak TimeBox allocations. Built with ASan so
+# the sanitize CI job fails if a future overwrite forgets to free.
+if gcc -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
+     -o "$tmp/upi-date-asan" native/upi.c -lm -pthread 2>"$tmp/date-asan-build.err"; then
+    leak_ok=1
+    for mode in vm tree; do
+        if [ "$mode" = tree ]; then set -- --tree tests/63-date-add-loop.upi
+        else set -- tests/63-date-add-loop.upi
+        fi
+        if ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
+           UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+           "$tmp/upi-date-asan" "$@" >"$tmp/date-asan.out" 2>"$tmp/date-asan.err" && \
+           cmp -s "$tmp/date-asan.out" tests/63-date-add-loop.out; then
+            :
+        else
+            leak_ok=0
+            echo "--- date-add-loop leak check ($mode)"
+            cat "$tmp/date-asan.out" "$tmp/date-asan.err"
+        fi
+    done
+    if [ "$leak_ok" -eq 1 ]; then
+        echo "PASS date-add-loop-asan-leaks"; pass=$((pass+1))
+    else
+        echo "FAIL date-add-loop-asan-leaks"; fail=$((fail+1))
+    fi
+else
+    echo "FAIL date-add-loop-asan-leaks"; cat "$tmp/date-asan-build.err"; fail=$((fail+1))
+fi
 rm -rf "$tmp"
 rm -f tests/file-test.txt
 echo "$pass passed, $fail failed"

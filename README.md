@@ -79,6 +79,16 @@ gcc -O2 -o native/upi native/upi.c -lm   # http-only, no OpenSSL
 `upi.py` is the original Python prototype, kept for reference. The native
 interpreter in `native/upi.c` is the current implementation.
 
+## Value representation
+
+Upi's runtime uses IEEE-754 NaN-boxing for its value representation, which
+assumes heap pointers fit within 48 bits. Supported targets: x86-64 and
+ARM64 with <=48-bit VA, and 32-bit targets (incl. wasm32). On platforms
+with wider virtual addresses (e.g. x86-64 with 5-level paging / LA57, or
+ARM64 with 52-bit VA), a pointer that exceeds the 48-bit range triggers a
+runtime error ("pointer exceeds 48-bit NaN-boxing range") rather than
+silent corruption.
+
 ## Install it, embed it, upgrade it
 
 ```sh

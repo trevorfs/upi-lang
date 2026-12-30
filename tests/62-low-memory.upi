@@ -1,0 +1,38 @@
+# Regression test for NaN-boxed values, FBIP string append, COW aliasing, and hashed records
+let s be "ab"
+let alias be s
+let s be s + "cd"
+show alias then s
+let s be s + s
+show s then length of s
+
+let buf be ""
+let i be 1
+while i <= 1000:
+    let buf be buf + "x"
+    let i be i + 1
+show length of buf
+
+let m be empty record
+let j be 1
+while j <= 50:
+    let k be "k" + (text of j)
+    set field k of m to j
+    let j be j + 1
+show length of m then field "k1" of m then field "k50" of m
+remove field "k25" from m
+show length of m then m contains "k25" then m contains "k26"
+
+let xs be empty list
+let k be 1
+while k <= 500:
+    add k to xs
+    let k be k + 1
+let ys be xs
+add 999 to ys
+show length of xs then length of ys then item 500 of xs then item 501 of ys
+
+let d be date "2026-12-30"
+show d
+let n be nothing
+show n == nothing then n == 0
