@@ -218,6 +218,28 @@ static void emit_borrow_expr(FILE *out, Expr *e) {
     emit_expr(out, e);
 }
 
+static void emit_unary_uval(FILE *out, const char *fn, Expr *a) {
+    fprintf(out, "({ UVal _a = ");
+    emit_expr(out, a);
+    fprintf(out, "; UVal _r = %s(_a); uv_release(_a); _r; })", fn);
+}
+static void emit_binary_uval(FILE *out, const char *fn, Expr *a, Expr *b) {
+    fprintf(out, "({ UVal _a = ");
+    emit_expr(out, a);
+    fprintf(out, "; UVal _b = ");
+    emit_expr(out, b);
+    fprintf(out, "; UVal _r = %s(_a, _b); uv_release(_a); uv_release(_b); _r; })", fn);
+}
+static void emit_ternary_uval(FILE *out, const char *fn, Expr *a, Expr *b, Expr *c) {
+    fprintf(out, "({ UVal _a = ");
+    emit_expr(out, a);
+    fprintf(out, "; UVal _b = ");
+    emit_expr(out, b);
+    fprintf(out, "; UVal _c = ");
+    emit_expr(out, c);
+    fprintf(out, "; UVal _r = %s(_a, _b, _c); uv_release(_a); uv_release(_b); uv_release(_c); _r; })", fn);
+}
+
 static void emit_expr(FILE *out, Expr *e) {
     if (!e) { fputs("uv_num(0)", out); return; }
     switch (e->kind) {
@@ -238,9 +260,9 @@ static void emit_expr(FILE *out, Expr *e) {
     case E_LIST:
         fputs("({ UVal _l = uv_list(); ", out);
         for (int i = 0; i < e->nchildren; i++) {
-            fputs("uv_list_push(&_l, ", out);
+            fputs("{ UVal _it = ", out);
             emit_expr(out, e->children[i]);
-            fputs("); ", out);
+            fputs("; uv_list_push(&_l, _it); uv_release(_it); } ", out);
         }
         fputs("_l; })", out);
         break;
@@ -257,9 +279,9 @@ static void emit_expr(FILE *out, Expr *e) {
         break;
     case E_UNARY:
         if (!strcmp(e->text, "not")) {
-            fputs("uv_not(", out); emit_expr(out, e->left); fputc(')', out);
+            emit_unary_uval(out, "uv_not", e->left);
         } else if (!strcmp(e->text, "-")) {
-            fputs("uv_neg(", out); emit_expr(out, e->left); fputc(')', out);
+            emit_unary_uval(out, "uv_neg", e->left);
         } else {
             emit_expr(out, e->left);
         }
@@ -276,118 +298,158 @@ static void emit_expr(FILE *out, Expr *e) {
             emit_expr(out, e->right);
             fputs("; _r = uv_num(uv_truthy(_b)); uv_release(_b); } uv_release(_a); _r; })", out);
         } else if (!strcmp(e->text, "+")) {
-            fputs("uv_add(", out); emit_expr(out, e->left); fputs(", ", out); emit_expr(out, e->right); fputc(')', out);
+            emit_binary_uval(out, "uv_add", e->left, e->right);
         } else if (!strcmp(e->text, "-")) {
-            fputs("uv_sub(", out); emit_expr(out, e->left); fputs(", ", out); emit_expr(out, e->right); fputc(')', out);
+            emit_binary_uval(out, "uv_sub", e->left, e->right);
         } else if (!strcmp(e->text, "*")) {
-            fputs("uv_mul(", out); emit_expr(out, e->left); fputs(", ", out); emit_expr(out, e->right); fputc(')', out);
+            emit_binary_uval(out, "uv_mul", e->left, e->right);
         } else if (!strcmp(e->text, "/")) {
-            fputs("uv_div(", out); emit_expr(out, e->left); fputs(", ", out); emit_expr(out, e->right); fputc(')', out);
+            emit_binary_uval(out, "uv_div", e->left, e->right);
         } else if (!strcmp(e->text, "%")) {
-            fputs("uv_mod(", out); emit_expr(out, e->left); fputs(", ", out); emit_expr(out, e->right); fputc(')', out);
+            emit_binary_uval(out, "uv_mod", e->left, e->right);
         } else if (!strcmp(e->text, "contains")) {
-            fputs("uv_contains(", out); emit_expr(out, e->left); fputs(", ", out); emit_expr(out, e->right); fputc(')', out);
+            emit_binary_uval(out, "uv_contains", e->left, e->right);
         } else if (!strcmp(e->text, "starts")) {
-            fputs("uv_starts(", out); emit_expr(out, e->left); fputs(", ", out); emit_expr(out, e->right); fputc(')', out);
+            emit_binary_uval(out, "uv_starts", e->left, e->right);
         } else if (!strcmp(e->text, "ends")) {
-            fputs("uv_ends(", out); emit_expr(out, e->left); fputs(", ", out); emit_expr(out, e->right); fputc(')', out);
+            emit_binary_uval(out, "uv_ends", e->left, e->right);
         } else if (!strcmp(e->text, "matches")) {
-            fputs("uv_matches(", out); emit_expr(out, e->left); fputs(", ", out); emit_expr(out, e->right); fputc(')', out);
+            emit_binary_uval(out, "uv_matches", e->left, e->right);
         } else {
-            fputs("uv_cmp(\"", out); fputs(e->text, out); fputs("\", ", out);
-            emit_expr(out, e->left); fputs(", ", out); emit_expr(out, e->right); fputc(')', out);
+            fputs("({ UVal _a = ", out); emit_expr(out, e->left);
+            fputs("; UVal _b = ", out); emit_expr(out, e->right);
+            fprintf(out, "; UVal _r = uv_cmp(\"%s\", _a, _b); uv_release(_a); uv_release(_b); _r; })", e->text);
         }
         break;
     case E_CALL: {
         Func *f = find_func(e->text);
         if (f && f->variadic) {
             int fixed = f->arity - 1;
-            fputs("({ UVal _va = uv_list(); ", out);
+            fputs("({ ", out);
+            for (int i = 0; i < fixed; i++) {
+                fprintf(out, "UVal _fa%d = ", i);
+                emit_expr(out, e->children[i]);
+                fputs("; ", out);
+            }
+            fputs("UVal _va = uv_list(); ", out);
             for (int i = fixed; i < e->nchildren; i++) {
                 fputs("{ UVal _ai = ", out);
                 emit_expr(out, e->children[i]);
                 fputs("; uv_list_push(&_va, _ai); uv_release(_ai); } ", out);
             }
             fprintf(out, "UVal _r = %s(", emit_cname(e->text));
-            for (int i = 0; i < fixed; i++) {
-                emit_expr(out, e->children[i]);
-                fputs(", ", out);
-            }
-            fputs("_va); uv_release(_va); _r; })", out);
+            for (int i = 0; i < fixed; i++)
+                fprintf(out, "_fa%d, ", i);
+            fputs("_va); uv_release(_va); ", out);
+            for (int i = 0; i < fixed; i++)
+                fprintf(out, "uv_release(_fa%d); ", i);
+            fputs("_r; })", out);
         } else if (emit_has_num_abi(f)) {
-            fprintf(out, "uv_from_num(%s_num(", e->text);
+            fputs("({ ", out);
             for (int i = 0; i < e->nchildren; i++) {
-                if (i) fputs(", ", out);
                 if (i < f->arity && !strcmp(f->param_types[i], "number")) {
-                    fputs("uv_as_num(", out); emit_expr(out, e->children[i]); fputc(')', out);
-                } else {
+                    fprintf(out, "UVal _ca%d = ", i);
                     emit_expr(out, e->children[i]);
+                    fprintf(out, "; double _na%d = uv_as_num(_ca%d); uv_release(_ca%d); ", i, i, i);
+                } else {
+                    fprintf(out, "UVal _ca%d = ", i);
+                    emit_expr(out, e->children[i]);
+                    fputs("; ", out);
                 }
             }
-            fputs("))", out);
-        } else {
-            fprintf(out, "%s(", emit_cname(e->text));
+            fprintf(out, "UVal _r = uv_from_num(%s_num(", e->text);
             for (int i = 0; i < e->nchildren; i++) {
                 if (i) fputs(", ", out);
-                emit_expr(out, e->children[i]);
+                if (i < f->arity && !strcmp(f->param_types[i], "number"))
+                    fprintf(out, "_na%d", i);
+                else
+                    fprintf(out, "_ca%d", i);
             }
-            fputc(')', out);
+            fputs(")); ", out);
+            for (int i = 0; i < e->nchildren; i++) {
+                if (!(i < f->arity && !strcmp(f->param_types[i], "number")))
+                    fprintf(out, "uv_release(_ca%d); ", i);
+            }
+            fputs("_r; })", out);
+        } else if (e->nchildren == 0) {
+            fprintf(out, "%s()", emit_cname(e->text));
+        } else {
+            fputs("({ ", out);
+            for (int i = 0; i < e->nchildren; i++) {
+                fprintf(out, "UVal _ca%d = ", i);
+                emit_expr(out, e->children[i]);
+                fputs("; ", out);
+            }
+            fprintf(out, "UVal _r = %s(", emit_cname(e->text));
+            for (int i = 0; i < e->nchildren; i++) {
+                if (i) fputs(", ", out);
+                fprintf(out, "_ca%d", i);
+            }
+            fputs("); ", out);
+            for (int i = 0; i < e->nchildren; i++)
+                fprintf(out, "uv_release(_ca%d); ", i);
+            fputs("_r; })", out);
         }
         break;
     }
     case E_BUILTIN: {
         const char *n = e->text;
-        if (!strcmp(n, "length")) { fputs("uv_length(", out); emit_expr(out, e->children[0]); fputc(')', out); }
-        else if (!strcmp(n, "item")) { fputs("uv_item(", out); emit_expr(out, e->children[0]); fputs(", ", out); emit_expr(out, e->children[1]); fputc(')', out); }
+        if (!strcmp(n, "length")) emit_unary_uval(out, "uv_length", e->children[0]);
+        else if (!strcmp(n, "item")) emit_binary_uval(out, "uv_item", e->children[0], e->children[1]);
         else if (!strcmp(n, "byte")) {
-            fputs("uv_num(uv_byte(", out); emit_expr(out, e->children[0]); fputs(", ", out); emit_expr(out, e->children[1]); fputs("))", out);
+            fputs("({ UVal _a = ", out); emit_expr(out, e->children[0]);
+            fputs("; UVal _b = ", out); emit_expr(out, e->children[1]);
+            fputs("; UVal _r = uv_num(uv_byte(_a, _b)); uv_release(_a); uv_release(_b); _r; })", out);
         }
-        else if (!strcmp(n, "first")) { fputs("uv_first(", out); emit_expr(out, e->children[0]); fputc(')', out); }
-        else if (!strcmp(n, "last")) { fputs("uv_last(", out); emit_expr(out, e->children[0]); fputc(')', out); }
-        else if (!strcmp(n, "field")) { fputs("uv_field(", out); emit_expr(out, e->children[0]); fputs(", ", out); emit_expr(out, e->children[1]); fputc(')', out); }
-        else if (!strcmp(n, "fields")) { fputs("uv_fields(", out); emit_expr(out, e->children[0]); fputc(')', out); }
-        else if (!strcmp(n, "uppercase")) { fputs("uv_upper(", out); emit_expr(out, e->children[0]); fputc(')', out); }
-        else if (!strcmp(n, "lowercase")) { fputs("uv_lower(", out); emit_expr(out, e->children[0]); fputc(')', out); }
-        else if (!strcmp(n, "trim")) { fputs("uv_trim(", out); emit_expr(out, e->children[0]); fputc(')', out); }
-        else if (!strcmp(n, "split")) { fputs("uv_split(", out); emit_expr(out, e->children[0]); fputs(", ", out); emit_expr(out, e->children[1]); fputc(')', out); }
-        else if (!strcmp(n, "join")) { fputs("uv_join(", out); emit_expr(out, e->children[0]); fputs(", ", out); emit_expr(out, e->children[1]); fputc(')', out); }
-        else if (!strcmp(n, "replace")) { fputs("uv_replace(", out); emit_expr(out, e->children[0]); fputs(", ", out); emit_expr(out, e->children[1]); fputs(", ", out); emit_expr(out, e->children[2]); fputc(')', out); }
-        else if (!strcmp(n, "substring")) { fputs("uv_substring(", out); emit_expr(out, e->children[0]); fputs(", ", out); emit_expr(out, e->children[1]); fputs(", ", out); emit_expr(out, e->children[2]); fputc(')', out); }
-        else if (!strcmp(n, "numberof")) { fputs("uv_number_of(", out); emit_expr(out, e->children[0]); fputc(')', out); }
-        else if (!strcmp(n, "textof")) { fputs("uv_text_of(", out); emit_expr(out, e->children[0]); fputc(')', out); }
-        else if (!strcmp(n, "json")) { fputs("uv_json_of(", out); emit_expr(out, e->children[0]); fputc(')', out); }
-        else if (!strcmp(n, "parsejson")) { fputs("uv_parse_json(", out); emit_expr(out, e->children[0]); fputc(')', out); }
-        else if (!strcmp(n, "find")) { fputs("uv_find(", out); emit_expr(out, e->children[0]); fputs(", ", out); emit_expr(out, e->children[1]); fputc(')', out); }
-        else if (!strcmp(n, "findall")) { fputs("uv_findall(", out); emit_expr(out, e->children[0]); fputs(", ", out); emit_expr(out, e->children[1]); fputc(')', out); }
-        else if (!strcmp(n, "extract")) { fputs("uv_extract(", out); emit_expr(out, e->children[0]); fputs(", ", out); emit_expr(out, e->children[1]); fputc(')', out); }
-        else if (!strcmp(n, "replacematching")) { fputs("uv_replace_matching(", out); emit_expr(out, e->children[0]); fputs(", ", out); emit_expr(out, e->children[1]); fputs(", ", out); emit_expr(out, e->children[2]); fputc(')', out); }
-        else if (!strcmp(n, "read")) { fputs("uv_read_file(", out); emit_expr(out, e->children[0]); fputc(')', out); }
-        else if (!strcmp(n, "readlines")) { fputs("uv_read_lines(", out); emit_expr(out, e->children[0]); fputc(')', out); }
-        else if (!strcmp(n, "fileexists")) { fputs("uv_file_exists(", out); emit_expr(out, e->children[0]); fputc(')', out); }
+        else if (!strcmp(n, "first")) emit_unary_uval(out, "uv_first", e->children[0]);
+        else if (!strcmp(n, "last")) emit_unary_uval(out, "uv_last", e->children[0]);
+        else if (!strcmp(n, "field")) emit_binary_uval(out, "uv_field", e->children[0], e->children[1]);
+        else if (!strcmp(n, "fields")) emit_unary_uval(out, "uv_fields", e->children[0]);
+        else if (!strcmp(n, "uppercase")) emit_unary_uval(out, "uv_upper", e->children[0]);
+        else if (!strcmp(n, "lowercase")) emit_unary_uval(out, "uv_lower", e->children[0]);
+        else if (!strcmp(n, "trim")) emit_unary_uval(out, "uv_trim", e->children[0]);
+        else if (!strcmp(n, "split")) emit_binary_uval(out, "uv_split", e->children[0], e->children[1]);
+        else if (!strcmp(n, "join")) emit_binary_uval(out, "uv_join", e->children[0], e->children[1]);
+        else if (!strcmp(n, "replace")) emit_ternary_uval(out, "uv_replace", e->children[0], e->children[1], e->children[2]);
+        else if (!strcmp(n, "substring")) emit_ternary_uval(out, "uv_substring", e->children[0], e->children[1], e->children[2]);
+        else if (!strcmp(n, "numberof")) emit_unary_uval(out, "uv_number_of", e->children[0]);
+        else if (!strcmp(n, "textof")) emit_unary_uval(out, "uv_text_of", e->children[0]);
+        else if (!strcmp(n, "json")) emit_unary_uval(out, "uv_json_of", e->children[0]);
+        else if (!strcmp(n, "parsejson")) emit_unary_uval(out, "uv_parse_json", e->children[0]);
+        else if (!strcmp(n, "find")) emit_binary_uval(out, "uv_find", e->children[0], e->children[1]);
+        else if (!strcmp(n, "findall")) emit_binary_uval(out, "uv_findall", e->children[0], e->children[1]);
+        else if (!strcmp(n, "extract")) emit_binary_uval(out, "uv_extract", e->children[0], e->children[1]);
+        else if (!strcmp(n, "replacematching")) emit_ternary_uval(out, "uv_replace_matching", e->children[0], e->children[1], e->children[2]);
+        else if (!strcmp(n, "read")) emit_unary_uval(out, "uv_read_file", e->children[0]);
+        else if (!strcmp(n, "readlines")) emit_unary_uval(out, "uv_read_lines", e->children[0]);
+        else if (!strcmp(n, "fileexists")) emit_unary_uval(out, "uv_file_exists", e->children[0]);
         else if (!strcmp(n, "now")) fputs("uv_now()", out);
         else if (!strcmp(n, "today")) fputs("uv_today()", out);
-        else if (!strcmp(n, "date")) { fputs("uv_date(", out); emit_expr(out, e->children[0]); fputc(')', out); }
-        else if (!strcmp(n, "moment")) { fputs("uv_moment(", out); emit_expr(out, e->children[0]); fputc(')', out); }
-        else if (!strcmp(n, "datetext")) { fputs("uv_date_text(", out); emit_expr(out, e->children[0]); fputc(')', out); }
-        else if (!strcmp(n, "timetext")) { fputs("uv_time_text(", out); emit_expr(out, e->children[0]); fputc(')', out); }
-        else if (!strcmp(n, "monthname")) { fputs("uv_month_name(", out); emit_expr(out, e->children[0]); fputc(')', out); }
-        else if (!strcmp(n, "timestamp")) { fputs("uv_timestamp(", out); emit_expr(out, e->children[0]); fputc(')', out); }
-        else if (!strcmp(n, "momenttimestamp")) { fputs("uv_moment_at(", out); emit_expr(out, e->children[0]); fputc(')', out); }
+        else if (!strcmp(n, "date")) emit_unary_uval(out, "uv_date", e->children[0]);
+        else if (!strcmp(n, "moment")) emit_unary_uval(out, "uv_moment", e->children[0]);
+        else if (!strcmp(n, "datetext")) emit_unary_uval(out, "uv_date_text", e->children[0]);
+        else if (!strcmp(n, "timetext")) emit_unary_uval(out, "uv_time_text", e->children[0]);
+        else if (!strcmp(n, "monthname")) emit_unary_uval(out, "uv_month_name", e->children[0]);
+        else if (!strcmp(n, "timestamp")) emit_unary_uval(out, "uv_timestamp", e->children[0]);
+        else if (!strcmp(n, "momenttimestamp")) emit_unary_uval(out, "uv_moment_at", e->children[0]);
         else if (!strcmp(n, "year") || !strcmp(n, "month") || !strcmp(n, "day") ||
                  !strcmp(n, "hour") || !strcmp(n, "minute") || !strcmp(n, "second") ||
                  !strcmp(n, "weekday")) {
-            fprintf(out, "uv_time_part(\"%s\", ", n); emit_expr(out, e->children[0]); fputc(')', out);
+            fputs("({ UVal _a = ", out); emit_expr(out, e->children[0]);
+            fprintf(out, "; UVal _r = uv_time_part(\"%s\", _a); uv_release(_a); _r; })", n);
         }
         else if (!strcmp(n, "between")) {
-            fputs("uv_between(", out); emit_c_string(out, e->children[0]->text); fputs(", ", out);
-            emit_expr(out, e->children[1]); fputs(", ", out); emit_expr(out, e->children[2]); fputc(')', out);
+            fputs("({ UVal _a = ", out); emit_expr(out, e->children[1]);
+            fputs("; UVal _b = ", out); emit_expr(out, e->children[2]);
+            fputs("; UVal _r = uv_between(", out); emit_c_string(out, e->children[0]->text);
+            fputs(", _a, _b); uv_release(_a); uv_release(_b); _r; })", out);
         }
-        else if (!strcmp(n, "httpget")) { fputs("uv_http_get(", out); emit_expr(out, e->children[0]); fputs(", ", out); emit_expr(out, e->children[1]); fputc(')', out); }
-        else if (!strcmp(n, "httppost")) { fputs("uv_http_post(", out); emit_expr(out, e->children[0]); fputs(", ", out); emit_expr(out, e->children[1]); fputs(", ", out); emit_expr(out, e->children[2]); fputc(')', out); }
-        else if (!strcmp(n, "httppostjson")) { fputs("uv_http_post_json(", out); emit_expr(out, e->children[0]); fputs(", ", out); emit_expr(out, e->children[1]); fputs(", ", out); emit_expr(out, e->children[2]); fputc(')', out); }
-        else if (!strcmp(n, "httpgetall")) { fputs("uv_http_get_all(", out); emit_expr(out, e->children[0]); fputc(')', out); }
-        else if (!strcmp(n, "starthttpget")) { fputs("uv_start_http_get(", out); emit_expr(out, e->children[0]); fputc(')', out); }
-        else if (!strcmp(n, "finish")) { fputs("uv_finish(", out); emit_expr(out, e->children[0]); fputc(')', out); }
+        else if (!strcmp(n, "httpget")) emit_binary_uval(out, "uv_http_get", e->children[0], e->children[1]);
+        else if (!strcmp(n, "httppost")) emit_ternary_uval(out, "uv_http_post", e->children[0], e->children[1], e->children[2]);
+        else if (!strcmp(n, "httppostjson")) emit_ternary_uval(out, "uv_http_post_json", e->children[0], e->children[1], e->children[2]);
+        else if (!strcmp(n, "httpgetall")) emit_unary_uval(out, "uv_http_get_all", e->children[0]);
+        else if (!strcmp(n, "starthttpget")) emit_unary_uval(out, "uv_start_http_get", e->children[0]);
+        else if (!strcmp(n, "finish")) emit_unary_uval(out, "uv_finish", e->children[0]);
         else if (!strcmp(n, "arguments")) fputs("uv_arguments()", out);
         else { fprintf(out, "uv_num(0) /* unsupported builtin %s */", n); }
         break;
@@ -493,13 +555,14 @@ static int emit_num_expr(FILE *out, Expr *e) {
             }
         }
         if (!strcmp(e->text, "numberof")) {
-            fputs("uv_as_num(uv_number_of(", out); emit_expr(out, e->children[0]); fputs("))", out);
+            fputs("({ UVal _a = ", out); emit_expr(out, e->children[0]);
+            fputs("; UVal _n = uv_number_of(_a); double _r = uv_as_num(_n); uv_release(_n); uv_release(_a); _r; })", out);
             return 1;
         }
     }
-    fputs("uv_as_num(", out);
+    fputs("({ UVal _x = ", out);
     emit_expr(out, e);
-    fputc(')', out);
+    fputs("; double _r = uv_as_num(_x); uv_release(_x); _r; })", out);
     return 1;
 }
 
@@ -511,9 +574,9 @@ static void emit_assign_local(FILE *out, const char *name, Expr *e) {
             emit_num_expr(out, e);
             fputs(";\n", out);
         } else {
-            fprintf(out, "uv_release(v_%s); v_%s = uv_clone(", name, name);
+            fputs("{ UVal _v = ", out);
             emit_expr(out, e);
-            fputs(");\n", out);
+            fprintf(out, "; uv_release(v_%s); v_%s = _v; }\n", name, name);
         }
         return;
     }
@@ -614,11 +677,10 @@ static void emit_num_stmts(FILE *out, Stmt **stmts, int n, int indent) {
                     fprintf(out, "; uv_list_push(&v_%s, _v); uv_release(_v); }\n", s->name);
                 }
             } else {
-                fprintf(out, "{ UVal _t = uv_get(\"%s\"); UVal _v = ", s->name);
+                fputs("{ UVal _v = ", out);
                 emit_expr(out, s->expr);
-                fputs("; if (_t.kind == UV_TIME) { UVal _n = uv_add(_t, _v); uv_set(\"", out);
-                fprintf(out, "%s\", _n); uv_release(_n); } else { uv_list_push(&_t, _v); uv_set(\"%s\", _t); } uv_release(_t); uv_release(_v); }\n",
-                        s->name, s->name);
+                fprintf(out, "; UVal *_tp = uv_get_mut(\"%s\"); if (uv_kind(*_tp) == UV_TIME) { UVal _n = uv_add(*_tp, _v); uv_release(*_tp); *_tp = _n; } else { uv_list_push(_tp, _v); } uv_release(_v); }\n",
+                        s->name);
             }
             break;
         case S_SET:
@@ -636,10 +698,10 @@ static void emit_num_stmts(FILE *out, Stmt **stmts, int n, int indent) {
                     fprintf(out, "; uv_set_item(&v_%s, _i, _v); uv_release(_i); uv_release(_v); }\n", s->name);
                 }
             } else {
-                fprintf(out, "{ UVal _t = uv_get(\"%s\"); UVal _i = ", s->name);
+                fputs("{ UVal _i = ", out);
                 emit_expr(out, s->expr);
                 fputs("; UVal _v = ", out); emit_expr(out, s->expr2);
-                fprintf(out, "; uv_set_item(&_t, _i, _v); uv_set(\"%s\", _t); uv_release(_t); uv_release(_i); uv_release(_v); }\n", s->name);
+                fprintf(out, "; uv_set_item(uv_get_mut(\"%s\"), _i, _v); uv_release(_i); uv_release(_v); }\n", s->name);
             }
             break;
         case S_BREAK:
@@ -669,9 +731,9 @@ static void emit_store_name(FILE *out, const char *name) {
     int i = emit_local_index(name);
     if (emit_in_func && i >= 0 && !is_global_name(name)) {
         if (!strcmp(emit_ltype[i], "number"))
-            fprintf(out, "n_%s = uv_as_num(_v)", name);
+            fprintf(out, "n_%s = uv_as_num(_v); uv_release(_v)", name);
         else
-            fprintf(out, "uv_release(v_%s); v_%s = uv_clone(_v); uv_release(_v)", name, name);
+            fprintf(out, "uv_release(v_%s); v_%s = _v", name, name);
         return;
     }
     fprintf(out, "uv_set(\"%s\", _v); uv_release(_v)", name);
@@ -684,6 +746,23 @@ static void emit_stmts_c(FILE *out, Stmt **stmts, int n, int indent, int in_func
         switch (s->kind) {
         case S_LET:
         case S_GLOBAL:
+            if (s->expr && s->expr->kind == E_BINARY && !strcmp(s->expr->text, "+") &&
+                s->expr->left && s->expr->left->kind == E_VAR &&
+                !strcmp(s->expr->left->text, s->name)) {
+                int li = emit_local_index(s->name);
+                if (emit_in_func && li >= 0 && !is_global_name(s->name) &&
+                    strcmp(emit_ltype[li], "number") != 0) {
+                    fputs("{ UVal _rhs = ", out);
+                    emit_expr(out, s->expr->right);
+                    fprintf(out, "; uv_append_inplace(&v_%s, _rhs); uv_release(_rhs); }\n", s->name);
+                    break;
+                } else if (!(emit_in_func && li >= 0 && !is_global_name(s->name))) {
+                    fputs("{ UVal _rhs = ", out);
+                    emit_expr(out, s->expr->right);
+                    fprintf(out, "; uv_append_inplace(uv_get_mut(\"%s\"), _rhs); uv_release(_rhs); }\n", s->name);
+                    break;
+                }
+            }
             fputs("{ UVal _v = ", out);
             emit_expr(out, s->expr);
             fputs("; ", out);
@@ -703,9 +782,9 @@ static void emit_stmts_c(FILE *out, Stmt **stmts, int n, int indent, int in_func
             break;
         case S_GIVE:
             if (!in_function) { fputs("uv_die(\"give outside a function\");\n", out); break; }
-            fputs("{ UVal _r = uv_clone(", out);
+            fputs("{ UVal _r = ", out);
             emit_expr(out, s->expr);
-            fputs(");\n", out);
+            fputs(";\n", out);
             emit_release_locals(out, indent + 1, NULL);
             emit_indent(out, indent + 1);
             fputs("return _r; }\n", out);
@@ -764,11 +843,10 @@ static void emit_stmts_c(FILE *out, Stmt **stmts, int n, int indent, int in_func
                 emit_expr(out, s->expr);
                 fprintf(out, "; uv_list_push(&v_%s, _v); uv_release(_v); }\n", s->name);
             } else {
-                fprintf(out, "{ UVal _t = uv_get(\"%s\"); UVal _v = ", s->name);
+                fputs("{ UVal _v = ", out);
                 emit_expr(out, s->expr);
-                fputs("; if (_t.kind == UV_TIME) { UVal _n = uv_add(_t, _v); uv_set(\"", out);
-                fprintf(out, "%s\", _n); uv_release(_n); } else { uv_list_push(&_t, _v); uv_set(\"%s\", _t); } uv_release(_t); uv_release(_v); }\n",
-                        s->name, s->name);
+                fprintf(out, "; UVal *_tp = uv_get_mut(\"%s\"); if (uv_kind(*_tp) == UV_TIME) { UVal _n = uv_add(*_tp, _v); uv_release(*_tp); *_tp = _n; } else { uv_list_push(_tp, _v); } uv_release(_v); }\n",
+                        s->name);
             }
             break;
         case S_SET:
@@ -778,10 +856,10 @@ static void emit_stmts_c(FILE *out, Stmt **stmts, int n, int indent, int in_func
                 fputs("; UVal _v = ", out); emit_expr(out, s->expr2);
                 fprintf(out, "; uv_set_item(&v_%s, _i, _v); uv_release(_i); uv_release(_v); }\n", s->name);
             } else {
-                fprintf(out, "{ UVal _t = uv_get(\"%s\"); UVal _i = ", s->name);
+                fputs("{ UVal _i = ", out);
                 emit_expr(out, s->expr);
                 fputs("; UVal _v = ", out); emit_expr(out, s->expr2);
-                fprintf(out, "; uv_set_item(&_t, _i, _v); uv_set(\"%s\", _t); uv_release(_t); uv_release(_i); uv_release(_v); }\n", s->name);
+                fprintf(out, "; uv_set_item(uv_get_mut(\"%s\"), _i, _v); uv_release(_i); uv_release(_v); }\n", s->name);
             }
             break;
         case S_SET_FIELD:
@@ -791,10 +869,10 @@ static void emit_stmts_c(FILE *out, Stmt **stmts, int n, int indent, int in_func
                 fputs("; UVal _v = ", out); emit_expr(out, s->expr2);
                 fprintf(out, "; uv_set_field(&v_%s, _k, _v); uv_release(_k); uv_release(_v); }\n", s->name);
             } else {
-                fprintf(out, "{ UVal _t = uv_get(\"%s\"); UVal _k = ", s->name);
+                fputs("{ UVal _k = ", out);
                 emit_expr(out, s->expr);
                 fputs("; UVal _v = ", out); emit_expr(out, s->expr2);
-                fprintf(out, "; uv_set_field(&_t, _k, _v); uv_set(\"%s\", _t); uv_release(_t); uv_release(_k); uv_release(_v); }\n", s->name);
+                fprintf(out, "; uv_set_field(uv_get_mut(\"%s\"), _k, _v); uv_release(_k); uv_release(_v); }\n", s->name);
             }
             break;
         case S_REMOVE:
@@ -804,10 +882,10 @@ static void emit_stmts_c(FILE *out, Stmt **stmts, int n, int indent, int in_func
                 fprintf(out, "; uv_remove_item(&v_%s, %d, _i); uv_release(_i); }\n",
                         s->name, s->flag);
             } else {
-                fprintf(out, "{ UVal _t = uv_get(\"%s\"); UVal _i = ", s->name);
+                fputs("{ UVal _i = ", out);
                 if (s->expr) emit_expr(out, s->expr); else fputs("uv_num(0)", out);
-                fprintf(out, "; uv_remove_item(&_t, %d, _i); uv_set(\"%s\", _t); uv_release(_t); uv_release(_i); }\n",
-                        s->flag, s->name);
+                fprintf(out, "; uv_remove_item(uv_get_mut(\"%s\"), %d, _i); uv_release(_i); }\n",
+                        s->name, s->flag);
             }
             break;
         case S_REMOVE_FIELD:
@@ -816,9 +894,9 @@ static void emit_stmts_c(FILE *out, Stmt **stmts, int n, int indent, int in_func
                 emit_expr(out, s->expr);
                 fprintf(out, "; uv_remove_field(&v_%s, _k); uv_release(_k); }\n", s->name);
             } else {
-                fprintf(out, "{ UVal _t = uv_get(\"%s\"); UVal _k = ", s->name);
+                fputs("{ UVal _k = ", out);
                 emit_expr(out, s->expr);
-                fprintf(out, "; uv_remove_field(&_t, _k); uv_set(\"%s\", _t); uv_release(_t); uv_release(_k); }\n", s->name);
+                fprintf(out, "; uv_remove_field(uv_get_mut(\"%s\"), _k); uv_release(_k); }\n", s->name);
             }
             break;
         case S_WRITE:

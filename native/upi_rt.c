@@ -37,16 +37,26 @@ static void die(const char *msg);
 typedef struct Obj Obj;
 struct Obj {
     int refs;
-    int kind; /* UV_STR UV_LIST UV_REC */
-    int marked;
-    int buffered;
+    unsigned char kind; /* UV_STR UV_LIST UV_REC */
+    unsigned char marked;
     Obj *next;
     Obj *prev;
-    char *str;
-    UVal *items;
-    char **keys;
-    int n, cap;
+    union {
+        double secs;
+        struct { char *str; size_t len; size_t str_cap; };
+        struct { UVal *items; char **keys; int *hash; int n; int cap; int hash_cap; };
+    };
 };
+
+static inline double uv_num_val(UVal v) {
+    if (uv_kind(v) == UV_TIME) return ((Obj *)uv_ptr(v))->secs;
+    return uv_raw_num(v);
+}
+static inline UVal uv_box_ptr(uint64_t tag, void *p) {
+    UVal v;
+    v.bits = tag | ((uint64_t)(uintptr_t)p & UV_PTR_MSK);
+    return v;
+}
 
 static Obj *live = NULL;
 static Obj *cycle_buf __attribute__((unused)) = NULL;
@@ -87,9 +97,6 @@ static void obj_unlink(Obj *o) {
     if (o->prev) o->prev->next = o->next;
     else if (live == o) live = o->next;
     if (o->next) o->next->prev = o->prev;
-    if (o->buffered) {
-        /* removed from cycle buffer lazily */
-    }
     o->next = o->prev = NULL;
 }
 static void obj_free_contents(Obj *o) {
@@ -105,6 +112,7 @@ static void obj_free_contents(Obj *o) {
         }
         free(o->keys);
         free(o->items);
+        free(o->hash);
     }
 }
 static void obj_free(Obj *o) {
@@ -115,20 +123,31 @@ static void obj_free(Obj *o) {
 }
 
 void uv_retain(UVal v) {
-    if ((v.kind == UV_STR || v.kind == UV_LIST || v.kind == UV_REC) && v.ptr)
-        ((Obj *)v.ptr)->refs++;
+    int k = uv_kind(v);
+    if ((k == UV_STR || k == UV_LIST || k == UV_REC || k == UV_TIME) && uv_ptr(v))
+        ((Obj *)uv_ptr(v))->refs++;
 }
 void uv_release(UVal v) {
-    if ((v.kind == UV_STR || v.kind == UV_LIST || v.kind == UV_REC) && v.ptr) {
-        Obj *o = v.ptr;
+    int k = uv_kind(v);
+    if ((k == UV_STR || k == UV_LIST || k == UV_REC || k == UV_TIME) && uv_ptr(v)) {
+        Obj *o = uv_ptr(v);
         o->refs--;
         if (o->refs <= 0) obj_free(o);
     }
 }
 
-UVal uv_num(double n) { UVal v = { UV_NUM, n, NULL }; return v; }
-UVal uv_null(void) { UVal v = { UV_NULL, 0, NULL }; return v; }
-UVal uv_time(double seconds) { UVal v = { UV_TIME, seconds, NULL }; return v; }
+UVal uv_num(double n) {
+    UVal v;
+    if (isnan(n)) { v.bits = 0x7FF8000000000000ULL; return v; }
+    memcpy(&v.bits, &n, sizeof(n));
+    return v;
+}
+UVal uv_null(void) { UVal v; v.bits = UV_TAG_NULL; return v; }
+UVal uv_time(double seconds) {
+    Obj *o = obj_new(UV_TIME);
+    o->secs = seconds;
+    return uv_box_ptr(UV_TAG_TIME, o);
+}
 UVal uv_from_num(double n) { return uv_num(n); }
 UVal uv_str_len(const char *s, size_t n) {
     Obj *o = obj_new(UV_STR);
@@ -136,49 +155,48 @@ UVal uv_str_len(const char *s, size_t n) {
     if (!o->str) uv_die("out of memory");
     memcpy(o->str, s, n);
     o->str[n] = 0;
-    UVal v = { UV_STR, 0, o };
-    return v;
+    o->len = n;
+    o->str_cap = n + 1;
+    return uv_box_ptr(UV_TAG_STR, o);
 }
 UVal uv_str(const char *s) { return uv_str_len(s ? s : "", s ? strlen(s) : 0); }
 UVal uv_list(void) {
     Obj *o = obj_new(UV_LIST);
-    UVal v = { UV_LIST, 0, o };
-    return v;
+    return uv_box_ptr(UV_TAG_LIST, o);
 }
 UVal uv_rec(void) {
     Obj *o = obj_new(UV_REC);
-    UVal v = { UV_REC, 0, o };
-    return v;
+    return uv_box_ptr(UV_TAG_REC, o);
 }
 UVal uv_clone(UVal v) { uv_retain(v); return v; }
 
 static const char *as_text_ptr(UVal v) {
-    if (v.kind != UV_STR) uv_die("expected text");
-    return ((Obj *)v.ptr)->str;
+    if (uv_kind(v) != UV_STR) uv_die("expected text");
+    return ((Obj *)uv_ptr(v))->str;
 }
 
 int uv_truthy(UVal v) {
-    if (v.kind == UV_NUM) return v.num != 0;
-    if (v.kind == UV_TIME) return 1;
-    if (v.kind == UV_NULL) return 0;
-    if (v.kind == UV_STR) return ((Obj *)v.ptr)->str[0] != 0;
-    if (v.kind == UV_LIST || v.kind == UV_REC) return ((Obj *)v.ptr)->n > 0;
+    if (uv_kind(v) == UV_NUM) return uv_num_val(v) != 0;
+    if (uv_kind(v) == UV_TIME) return 1;
+    if (uv_kind(v) == UV_NULL) return 0;
+    if (uv_kind(v) == UV_STR) return ((Obj *)uv_ptr(v))->str[0] != 0;
+    if (uv_kind(v) == UV_LIST || uv_kind(v) == UV_REC) return ((Obj *)uv_ptr(v))->n > 0;
     return 0;
 }
 int uv_equal(UVal a, UVal b) {
-    if (a.kind != b.kind) return 0;
-    if (a.kind == UV_NUM || a.kind == UV_TIME) return a.num == b.num;
-    if (a.kind == UV_NULL) return 1;
-    if (a.kind == UV_STR) return !strcmp(((Obj *)a.ptr)->str, ((Obj *)b.ptr)->str);
-    if (a.kind == UV_LIST) {
-        Obj *x = a.ptr, *y = b.ptr;
+    if (uv_kind(a) != uv_kind(b)) return 0;
+    if (uv_kind(a) == UV_NUM || uv_kind(a) == UV_TIME) return uv_num_val(a) == uv_num_val(b);
+    if (uv_kind(a) == UV_NULL) return 1;
+    if (uv_kind(a) == UV_STR) return !strcmp(((Obj *)uv_ptr(a))->str, ((Obj *)uv_ptr(b))->str);
+    if (uv_kind(a) == UV_LIST) {
+        Obj *x = uv_ptr(a), *y = uv_ptr(b);
         if (x->n != y->n) return 0;
         for (int i = 0; i < x->n; i++)
             if (!uv_equal(x->items[i], y->items[i])) return 0;
         return 1;
     }
-    if (a.kind == UV_REC) {
-        Obj *x = a.ptr, *y = b.ptr;
+    if (uv_kind(a) == UV_REC) {
+        Obj *x = uv_ptr(a), *y = uv_ptr(b);
         if (x->n != y->n) return 0;
         for (int i = 0; i < x->n; i++) {
             int found = 0;
@@ -220,23 +238,23 @@ double uv_nn_mod(double a, double b) {
 }
 double uv_nn_neg(double a) { return -a; }
 double uv_as_num(UVal v) {
-    if (v.kind != UV_NUM && v.kind != UV_TIME) uv_die("expected a number");
-    return v.num;
+    if (uv_kind(v) != UV_NUM && uv_kind(v) != UV_TIME) uv_die("expected a number");
+    return uv_num_val(v);
 }
 
 static char *value_text(UVal v);
 
 UVal uv_add(UVal a, UVal b) {
-    if (a.kind == UV_LIST && b.kind == UV_LIST) {
+    if (uv_kind(a) == UV_LIST && uv_kind(b) == UV_LIST) {
         UVal out = uv_list();
-        Obj *x = a.ptr, *y = b.ptr;
+        Obj *x = uv_ptr(a), *y = uv_ptr(b);
         for (int i = 0; i < x->n; i++) uv_list_push(&out, x->items[i]);
         for (int i = 0; i < y->n; i++) uv_list_push(&out, y->items[i]);
         return out;
     }
-    if (a.kind == UV_REC && b.kind == UV_REC) {
+    if (uv_kind(a) == UV_REC && uv_kind(b) == UV_REC) {
         UVal out = uv_rec();
-        Obj *x = a.ptr, *y = b.ptr;
+        Obj *x = uv_ptr(a), *y = uv_ptr(b);
         for (int i = 0; i < x->n; i++) {
             UVal k = uv_str(x->keys[i]);
             uv_set_field(&out, k, x->items[i]);
@@ -249,63 +267,106 @@ UVal uv_add(UVal a, UVal b) {
         }
         return out;
     }
-    if (a.kind == UV_TIME && b.kind == UV_TIME)
+    if (uv_kind(a) == UV_TIME && uv_kind(b) == UV_TIME)
         uv_die("cannot add two dates/times; subtract them or add a duration like 7 days");
-    if ((a.kind == UV_TIME || b.kind == UV_TIME) && a.kind != UV_STR && b.kind != UV_STR) {
-        UVal moment = a.kind == UV_TIME ? a : b;
-        UVal amount = a.kind == UV_TIME ? b : a;
-        if (amount.kind != UV_NUM) uv_die("adding to a date/time needs a duration like 7 days");
-        return uv_time(moment.num + amount.num);
+    if ((uv_kind(a) == UV_TIME || uv_kind(b) == UV_TIME) && uv_kind(a) != UV_STR && uv_kind(b) != UV_STR) {
+        UVal moment = uv_kind(a) == UV_TIME ? a : b;
+        UVal amount = uv_kind(a) == UV_TIME ? b : a;
+        if (uv_kind(amount) != UV_NUM) uv_die("adding to a date/time needs a duration like 7 days");
+        return uv_time(uv_num_val(moment) + uv_num_val(amount));
     }
-    if ((a.kind == UV_LIST || b.kind == UV_LIST || a.kind == UV_REC || b.kind == UV_REC) &&
-        a.kind != UV_STR && b.kind != UV_STR)
+    if ((uv_kind(a) == UV_LIST || uv_kind(b) == UV_LIST || uv_kind(a) == UV_REC || uv_kind(b) == UV_REC) &&
+        uv_kind(a) != UV_STR && uv_kind(b) != UV_STR)
         uv_die("cannot add a single value to a list or record");
-    if (a.kind == UV_STR || b.kind == UV_STR) {
-        char *sa = value_text(a), *sb = value_text(b);
-        size_t la = strlen(sa), lb = strlen(sb);
-        char *out = malloc(la + lb + 1);
-        if (!out) uv_die("out of memory");
-        memcpy(out, sa, la);
-        memcpy(out + la, sb, lb + 1);
-        UVal r = uv_str(out);
-        free(sa); free(sb); free(out);
-        return r;
+    if (uv_kind(a) == UV_STR || uv_kind(b) == UV_STR) {
+        char *sa_alloc = NULL, *sb_alloc = NULL;
+        const char *sa; size_t la;
+        const char *sb; size_t lb;
+        if (uv_kind(a) == UV_STR) { Obj *oa = uv_ptr(a); sa = oa->str; la = oa->len; }
+        else { sa_alloc = value_text(a); sa = sa_alloc; la = strlen(sa); }
+        if (uv_kind(b) == UV_STR) { Obj *ob = uv_ptr(b); sb = ob->str; lb = ob->len; }
+        else { sb_alloc = value_text(b); sb = sb_alloc; lb = strlen(sb); }
+        Obj *o = obj_new(UV_STR);
+        o->str = malloc(la + lb + 1);
+        if (!o->str) uv_die("out of memory");
+        memcpy(o->str, sa, la);
+        memcpy(o->str + la, sb, lb + 1);
+        o->len = la + lb;
+        o->str_cap = la + lb + 1;
+        free(sa_alloc); free(sb_alloc);
+        return uv_box_ptr(UV_TAG_STR, o);
     }
-    if (a.kind != UV_NUM || b.kind != UV_NUM) uv_die("addition needs two numbers or text");
-    return uv_num(uv_checked(a.num + b.num, a.num, b.num));
+    if (uv_kind(a) != UV_NUM || uv_kind(b) != UV_NUM) uv_die("addition needs two numbers or text");
+    return uv_num(uv_checked(uv_num_val(a) + uv_num_val(b), uv_num_val(a), uv_num_val(b)));
+}
+void uv_append_inplace(UVal *target, UVal rhs) {
+    if (uv_kind(*target) == UV_STR && uv_ptr(*target) && ((Obj *)uv_ptr(*target))->refs == 1) {
+        Obj *o = uv_ptr(*target);
+        char *sb_alloc = NULL;
+        const char *sb;
+        size_t lb;
+        int self_alias = (uv_kind(rhs) == UV_STR && uv_ptr(rhs) == o);
+        if (uv_kind(rhs) == UV_STR) {
+            Obj *ob = uv_ptr(rhs);
+            sb = ob->str;
+            lb = ob->len;
+        } else {
+            sb_alloc = value_text(rhs);
+            sb = sb_alloc;
+            lb = strlen(sb);
+        }
+        size_t need = o->len + lb + 1;
+        if (need > o->str_cap) {
+            size_t ncap = o->str_cap ? o->str_cap * 2 : 32;
+            while (ncap < need) ncap *= 2;
+            char *g = realloc(o->str, ncap);
+            if (!g) uv_die("out of memory");
+            o->str = g;
+            o->str_cap = ncap;
+            if (self_alias) sb = o->str;
+        }
+        memcpy(o->str + o->len, sb, lb);
+        o->len += lb;
+        o->str[o->len] = 0;
+        free(sb_alloc);
+        return;
+    }
+    UVal r = uv_add(*target, rhs);
+    uv_release(*target);
+    *target = r;
 }
 UVal uv_sub(UVal a, UVal b) {
-    if (a.kind == UV_TIME && b.kind == UV_TIME) return uv_num(a.num - b.num);
-    if (a.kind == UV_TIME && b.kind == UV_NUM) return uv_time(a.num - b.num);
-    if (a.kind != UV_NUM || b.kind != UV_NUM) uv_die("subtraction needs two numbers");
-    return uv_num(uv_checked(a.num - b.num, a.num, b.num));
+    if (uv_kind(a) == UV_TIME && uv_kind(b) == UV_TIME) return uv_num(uv_num_val(a) - uv_num_val(b));
+    if (uv_kind(a) == UV_TIME && uv_kind(b) == UV_NUM) return uv_time(uv_num_val(a) - uv_num_val(b));
+    if (uv_kind(a) != UV_NUM || uv_kind(b) != UV_NUM) uv_die("subtraction needs two numbers");
+    return uv_num(uv_checked(uv_num_val(a) - uv_num_val(b), uv_num_val(a), uv_num_val(b)));
 }
 UVal uv_mul(UVal a, UVal b) {
-    if (a.kind != UV_NUM || b.kind != UV_NUM) uv_die("multiplication needs two numbers");
-    return uv_num(uv_checked(a.num * b.num, a.num, b.num));
+    if (uv_kind(a) != UV_NUM || uv_kind(b) != UV_NUM) uv_die("multiplication needs two numbers");
+    return uv_num(uv_checked(uv_num_val(a) * uv_num_val(b), uv_num_val(a), uv_num_val(b)));
 }
 UVal uv_div(UVal a, UVal b) {
-    if (a.kind != UV_NUM || b.kind != UV_NUM) uv_die("division needs two numbers");
-    if (b.num == 0) uv_die("division by zero");
-    return uv_num(uv_checked(a.num / b.num, a.num, b.num));
+    if (uv_kind(a) != UV_NUM || uv_kind(b) != UV_NUM) uv_die("division needs two numbers");
+    if (uv_num_val(b) == 0) uv_die("division by zero");
+    return uv_num(uv_checked(uv_num_val(a) / uv_num_val(b), uv_num_val(a), uv_num_val(b)));
 }
 UVal uv_mod(UVal a, UVal b) {
-    if (a.kind != UV_NUM || b.kind != UV_NUM) uv_die("remainder needs two numbers");
-    if (b.num == 0) uv_die("division by zero");
-    return uv_num(uv_checked(fmod(a.num, b.num), a.num, b.num));
+    if (uv_kind(a) != UV_NUM || uv_kind(b) != UV_NUM) uv_die("remainder needs two numbers");
+    if (uv_num_val(b) == 0) uv_die("division by zero");
+    return uv_num(uv_checked(fmod(uv_num_val(a), uv_num_val(b)), uv_num_val(a), uv_num_val(b)));
 }
 UVal uv_neg(UVal a) {
-    if (a.kind != UV_NUM) uv_die("unary minus needs a number");
-    return uv_num(-a.num);
+    if (uv_kind(a) != UV_NUM) uv_die("unary minus needs a number");
+    return uv_num(-uv_num_val(a));
 }
 UVal uv_not(UVal a) { return uv_num(uv_truthy(a) ? 0 : 1); }
 UVal uv_cmp(const char *op, UVal a, UVal b) {
     if (!strcmp(op, "==")) return uv_num(uv_equal(a, b));
     if (!strcmp(op, "!=")) return uv_num(!uv_equal(a, b));
     int c;
-    if (a.kind == UV_NUM && b.kind == UV_NUM) c = (a.num > b.num) - (a.num < b.num);
-    else if (a.kind == UV_STR && b.kind == UV_STR) c = strcmp(((Obj *)a.ptr)->str, ((Obj *)b.ptr)->str);
-    else if (a.kind == UV_TIME && b.kind == UV_TIME) c = (a.num > b.num) - (a.num < b.num);
+    if (uv_kind(a) == UV_NUM && uv_kind(b) == UV_NUM) c = (uv_num_val(a) > uv_num_val(b)) - (uv_num_val(a) < uv_num_val(b));
+    else if (uv_kind(a) == UV_STR && uv_kind(b) == UV_STR) c = strcmp(((Obj *)uv_ptr(a))->str, ((Obj *)uv_ptr(b))->str);
+    else if (uv_kind(a) == UV_TIME && uv_kind(b) == UV_TIME) c = (uv_num_val(a) > uv_num_val(b)) - (uv_num_val(a) < uv_num_val(b));
     else uv_die("comparison needs two numbers, two texts, or two dates/times");
     if (!strcmp(op, ">")) return uv_num(c > 0);
     if (!strcmp(op, "<")) return uv_num(c < 0);
@@ -326,14 +387,15 @@ static void grow_obj(Obj *o) {
     }
     o->cap = cap;
 }
+static void rec_rehash(Obj *o);
 void uv_unique(UVal *v) {
-    if (v->kind != UV_LIST && v->kind != UV_REC) return;
-    Obj *o = v->ptr;
+    if (uv_kind(*v) != UV_LIST && uv_kind(*v) != UV_REC) return;
+    Obj *o = uv_ptr(*v);
     if (!o || o->refs <= 1) return;
-    UVal copy = v->kind == UV_LIST ? uv_list() : uv_rec();
-    Obj *c = copy.ptr;
+    UVal copy = uv_kind(*v) == UV_LIST ? uv_list() : uv_rec();
+    Obj *c = uv_ptr(copy);
     for (int i = 0; i < o->n; i++) {
-        if (v->kind == UV_REC) {
+        if (uv_kind(*v) == UV_REC) {
             grow_obj(c);
             c->keys[c->n] = strdup(o->keys[i]);
             c->items[c->n] = uv_clone(o->items[i]);
@@ -342,24 +404,25 @@ void uv_unique(UVal *v) {
             uv_list_push(&copy, o->items[i]);
         }
     }
+    if (uv_kind(*v) == UV_REC && c->n >= 8) rec_rehash(c);
     uv_release(*v);
     *v = copy;
 }
 void uv_list_push(UVal *list, UVal item) {
-    if (list->kind != UV_LIST) uv_die("add target is not a list or date/time");
+    if (uv_kind(*list) != UV_LIST) uv_die("add target is not a list or date/time");
     uv_unique(list);
-    Obj *o = list->ptr;
+    Obj *o = uv_ptr(*list);
     grow_obj(o);
     o->items[o->n++] = uv_clone(item);
 }
 
 static int need_index(UVal idx, int n, const char *what) {
-    if (idx.kind != UV_NUM || idx.num != floor(idx.num)) {
+    if (uv_kind(idx) != UV_NUM || uv_num_val(idx) != floor(uv_num_val(idx))) {
         char buf[128];
         snprintf(buf, sizeof(buf), "%s needs a whole number", what);
         uv_die(buf);
     }
-    int i = (int)idx.num;
+    int i = (int)uv_num_val(idx);
     if (i < 1 || i > n) {
         char buf[128];
         snprintf(buf, sizeof(buf), "%s is out of range", what);
@@ -369,28 +432,28 @@ static int need_index(UVal idx, int n, const char *what) {
 }
 
 UVal uv_for_snapshot(UVal v) {
-    if (v.kind == UV_LIST) return uv_clone(v);
-    if (v.kind == UV_REC) return uv_fields(v);
+    if (uv_kind(v) == UV_LIST) return uv_clone(v);
+    if (uv_kind(v) == UV_REC) return uv_fields(v);
     uv_die("for each needs a list or a record");
     return uv_null();
 }
 UVal uv_length(UVal v) {
-    if (v.kind == UV_LIST || v.kind == UV_REC) return uv_num(((Obj *)v.ptr)->n);
-    if (v.kind == UV_STR) return uv_num((double)strlen(((Obj *)v.ptr)->str));
+    if (uv_kind(v) == UV_LIST || uv_kind(v) == UV_REC) return uv_num(((Obj *)uv_ptr(v))->n);
+    if (uv_kind(v) == UV_STR) return uv_num((double)((Obj *)uv_ptr(v))->len);
     uv_die("length needs a list, record, or text");
     return uv_num(0);
 }
 double uv_length_num(UVal v) {
     UVal n = uv_length(v);
-    return n.num;
+    return uv_num_val(n);
 }
 double uv_list_get_num(UVal list, double idx) {
-    if (list.kind != UV_LIST) uv_die("item needs a list or text; use field ... of ... for a record");
+    if (uv_kind(list) != UV_LIST) uv_die("item needs a list or text; use field ... of ... for a record");
     UVal boxed = uv_num(idx);
-    int i = need_index(boxed, ((Obj *)list.ptr)->n, "item");
-    UVal v = ((Obj *)list.ptr)->items[i];
-    if (v.kind != UV_NUM) uv_die("expected a number");
-    return v.num;
+    int i = need_index(boxed, ((Obj *)uv_ptr(list))->n, "item");
+    UVal v = ((Obj *)uv_ptr(list))->items[i];
+    if (uv_kind(v) != UV_NUM) uv_die("expected a number");
+    return uv_num_val(v);
 }
 void uv_list_set_num(UVal *list, double idx, double v) {
     UVal boxed_i = uv_num(idx);
@@ -402,21 +465,22 @@ void uv_list_push_num(UVal *list, double v) {
     uv_list_push(list, boxed);
 }
 double uv_byte(UVal idx, UVal text) {
-    if (text.kind != UV_STR) uv_die("byte needs text");
-    const char *s = ((Obj *)text.ptr)->str;
-    int i = need_index(idx, (int)strlen(s), "byte");
+    if (uv_kind(text) != UV_STR) uv_die("byte needs text");
+    Obj *os = uv_ptr(text);
+    const char *s = os->str;
+    int i = need_index(idx, (int)os->len, "byte");
     return (double)(unsigned char)s[i];
 }
 
 UVal uv_item(UVal idx, UVal seq) {
-    if (seq.kind == UV_LIST) {
-        int i = need_index(idx, ((Obj *)seq.ptr)->n, "item");
-        return uv_clone(((Obj *)seq.ptr)->items[i]);
+    if (uv_kind(seq) == UV_LIST) {
+        int i = need_index(idx, ((Obj *)uv_ptr(seq))->n, "item");
+        return uv_clone(((Obj *)uv_ptr(seq))->items[i]);
     }
-    if (seq.kind == UV_STR) {
-        const char *s = ((Obj *)seq.ptr)->str;
-        int i = need_index(idx, (int)strlen(s), "item");
-        return uv_str_len(s + i, 1);
+    if (uv_kind(seq) == UV_STR) {
+        Obj *os = uv_ptr(seq);
+        int i = need_index(idx, (int)os->len, "item");
+        return uv_str_len(os->str + i, 1);
     }
     uv_die("item needs a list or text; use field ... of ... for a record");
     return uv_null();
@@ -432,26 +496,70 @@ UVal uv_last(UVal v) {
     uv_release(n);
     return r;
 }
+static unsigned rec_hash_key(const char *s) {
+    unsigned h = 5381;
+    while (*s) h = h * 33 + (unsigned char)*s++;
+    return h;
+}
+static void rec_rehash(Obj *o) {
+    if (o->n < 8) {
+        free(o->hash);
+        o->hash = NULL;
+        o->hash_cap = 0;
+        return;
+    }
+    int cap = 16;
+    while (cap * 7 < o->n * 10) cap *= 2;
+    int *table = calloc((size_t)cap, sizeof(int));
+    if (!table) uv_die("out of memory");
+    for (int i = 0; i < o->n; i++) {
+        unsigned at = rec_hash_key(o->keys[i]) & (unsigned)(cap - 1);
+        while (table[at]) at = (at + 1) & (unsigned)(cap - 1);
+        table[at] = i + 1;
+    }
+    free(o->hash);
+    o->hash = table;
+    o->hash_cap = cap;
+}
+static void rec_hash_insert(Obj *o, int idx) {
+    if (o->n < 8) return;
+    if (!o->hash_cap || o->n * 10 >= o->hash_cap * 7) {
+        rec_rehash(o);
+        return;
+    }
+    unsigned at = rec_hash_key(o->keys[idx]) & (unsigned)(o->hash_cap - 1);
+    while (o->hash[at]) at = (at + 1) & (unsigned)(o->hash_cap - 1);
+    o->hash[at] = idx + 1;
+}
 static int rec_find(Obj *o, const char *key) {
+    if (o->hash_cap > 0) {
+        unsigned at = rec_hash_key(key) & (unsigned)(o->hash_cap - 1);
+        while (o->hash[at]) {
+            int i = o->hash[at] - 1;
+            if (!strcmp(o->keys[i], key)) return i;
+            at = (at + 1) & (unsigned)(o->hash_cap - 1);
+        }
+        return -1;
+    }
     for (int i = 0; i < o->n; i++)
         if (!strcmp(o->keys[i], key)) return i;
     return -1;
 }
 UVal uv_field(UVal key, UVal rec) {
-    if (key.kind != UV_STR) uv_die("field name needs text");
-    if (rec.kind != UV_REC) uv_die("field needs a record");
-    int at = rec_find(rec.ptr, ((Obj *)key.ptr)->str);
+    if (uv_kind(key) != UV_STR) uv_die("field name needs text");
+    if (uv_kind(rec) != UV_REC) uv_die("field needs a record");
+    int at = rec_find(uv_ptr(rec), ((Obj *)uv_ptr(key))->str);
     if (at < 0) {
         char buf[512];
-        snprintf(buf, sizeof(buf), "record has no field '%s'", ((Obj *)key.ptr)->str);
+        snprintf(buf, sizeof(buf), "record has no field '%s'", ((Obj *)uv_ptr(key))->str);
         uv_die(buf);
     }
-    return uv_clone(((Obj *)rec.ptr)->items[at]);
+    return uv_clone(((Obj *)uv_ptr(rec))->items[at]);
 }
 UVal uv_fields(UVal rec) {
-    if (rec.kind != UV_REC) uv_die("fields needs a record");
+    if (uv_kind(rec) != UV_REC) uv_die("fields needs a record");
     UVal out = uv_list();
-    Obj *o = rec.ptr;
+    Obj *o = uv_ptr(rec);
     for (int i = 0; i < o->n; i++) {
         UVal k = uv_str(o->keys[i]);
         uv_list_push(&out, k);
@@ -460,19 +568,19 @@ UVal uv_fields(UVal rec) {
     return out;
 }
 void uv_set_item(UVal *list, UVal idx, UVal v) {
-    if (list->kind != UV_LIST) uv_die("set item target is not a list");
+    if (uv_kind(*list) != UV_LIST) uv_die("set item target is not a list");
     uv_unique(list);
-    Obj *o = list->ptr;
+    Obj *o = uv_ptr(*list);
     int i = need_index(idx, o->n, "item");
     uv_release(o->items[i]);
     o->items[i] = uv_clone(v);
 }
 void uv_set_field(UVal *rec, UVal key, UVal v) {
-    if (key.kind != UV_STR) uv_die("field name needs text");
-    if (rec->kind != UV_REC) uv_die("set field target is not a record");
+    if (uv_kind(key) != UV_STR) uv_die("field name needs text");
+    if (uv_kind(*rec) != UV_REC) uv_die("set field target is not a record");
     uv_unique(rec);
-    Obj *o = rec->ptr;
-    const char *k = ((Obj *)key.ptr)->str;
+    Obj *o = uv_ptr(*rec);
+    const char *k = ((Obj *)uv_ptr(key))->str;
     int at = rec_find(o, k);
     if (at >= 0) {
         uv_release(o->items[at]);
@@ -484,11 +592,12 @@ void uv_set_field(UVal *rec, UVal key, UVal v) {
     if (!o->keys[o->n]) uv_die("out of memory");
     o->items[o->n] = uv_clone(v);
     o->n++;
+    rec_hash_insert(o, o->n - 1);
 }
 void uv_remove_item(UVal *list, int flag, UVal idx) {
-    if (list->kind != UV_LIST) uv_die("remove target is not a list");
+    if (uv_kind(*list) != UV_LIST) uv_die("remove target is not a list");
     uv_unique(list);
-    Obj *o = list->ptr;
+    Obj *o = uv_ptr(*list);
     if (o->n == 0) uv_die("remove from an empty list");
     int at = flag == -1 ? 0 : flag == -2 ? o->n - 1 : need_index(idx, o->n, "item");
     uv_release(o->items[at]);
@@ -496,14 +605,14 @@ void uv_remove_item(UVal *list, int flag, UVal idx) {
     o->n--;
 }
 void uv_remove_field(UVal *rec, UVal key) {
-    if (key.kind != UV_STR) uv_die("field name needs text");
-    if (rec->kind != UV_REC) uv_die("remove field target is not a record");
+    if (uv_kind(key) != UV_STR) uv_die("field name needs text");
+    if (uv_kind(*rec) != UV_REC) uv_die("remove field target is not a record");
     uv_unique(rec);
-    Obj *o = rec->ptr;
-    int at = rec_find(o, ((Obj *)key.ptr)->str);
+    Obj *o = uv_ptr(*rec);
+    int at = rec_find(o, ((Obj *)uv_ptr(key))->str);
     if (at < 0) {
         char buf[512];
-        snprintf(buf, sizeof(buf), "record has no field '%s'", ((Obj *)key.ptr)->str);
+        snprintf(buf, sizeof(buf), "record has no field '%s'", ((Obj *)uv_ptr(key))->str);
         uv_die(buf);
     }
     free(o->keys[at]);
@@ -511,6 +620,7 @@ void uv_remove_field(UVal *rec, UVal key) {
     memmove(&o->keys[at], &o->keys[at + 1], sizeof(char *) * (size_t)(o->n - at - 1));
     memmove(&o->items[at], &o->items[at + 1], sizeof(UVal) * (size_t)(o->n - at - 1));
     o->n--;
+    if (o->hash_cap) rec_rehash(o);
 }
 
 /* ---- text / display ---- */
@@ -530,17 +640,17 @@ static void sb_putn(SB *b, const char *s, size_t n) {
 static void sb_puts(SB *b, const char *s) { sb_putn(b, s, strlen(s)); }
 
 static void repr(UVal v, SB *b, int spaced) {
-    if (v.kind == UV_NULL) { sb_puts(b, spaced ? "nothing" : "null"); return; }
-    if (v.kind == UV_NUM) {
+    if (uv_kind(v) == UV_NULL) { sb_puts(b, spaced ? "nothing" : "null"); return; }
+    if (uv_kind(v) == UV_NUM) {
         char num[64];
-        if (v.num == floor(v.num) && fabs(v.num) <= MAX_SAFE_INTEGER)
-            snprintf(num, sizeof(num), "%.0f", v.num);
-        else snprintf(num, sizeof(num), "%.15g", v.num);
+        if (uv_num_val(v) == floor(uv_num_val(v)) && fabs(uv_num_val(v)) <= MAX_SAFE_INTEGER)
+            snprintf(num, sizeof(num), "%.0f", uv_num_val(v));
+        else snprintf(num, sizeof(num), "%.15g", uv_num_val(v));
         sb_puts(b, num);
         return;
     }
-    if (v.kind == UV_TIME) {
-        time_t t = (time_t)v.num;
+    if (uv_kind(v) == UV_TIME) {
+        time_t t = (time_t)uv_num_val(v);
         struct tm tm;
         gmtime_r(&t, &tm);
         char num[64];
@@ -555,9 +665,9 @@ static void repr(UVal v, SB *b, int spaced) {
         sb_puts(b, num);
         return;
     }
-    if (v.kind == UV_STR) {
+    if (uv_kind(v) == UV_STR) {
         sb_puts(b, "\"");
-        for (const char *p = ((Obj *)v.ptr)->str; *p; p++) {
+        for (const char *p = ((Obj *)uv_ptr(v))->str; *p; p++) {
             if (*p == '"' || *p == '\\') { char e[3] = {'\\', *p, 0}; sb_puts(b, e); }
             else if (*p == '\n') sb_puts(b, "\\n");
             else if (*p == '\t') sb_puts(b, "\\t");
@@ -566,9 +676,9 @@ static void repr(UVal v, SB *b, int spaced) {
         sb_puts(b, "\"");
         return;
     }
-    if (v.kind == UV_LIST) {
+    if (uv_kind(v) == UV_LIST) {
         sb_puts(b, "[");
-        Obj *o = v.ptr;
+        Obj *o = uv_ptr(v);
         for (int i = 0; i < o->n; i++) {
             if (i) sb_puts(b, spaced ? ", " : ",");
             repr(o->items[i], b, spaced);
@@ -576,9 +686,9 @@ static void repr(UVal v, SB *b, int spaced) {
         sb_puts(b, "]");
         return;
     }
-    if (v.kind == UV_REC) {
+    if (uv_kind(v) == UV_REC) {
         sb_puts(b, "{");
-        Obj *o = v.ptr;
+        Obj *o = uv_ptr(v);
         for (int i = 0; i < o->n; i++) {
             if (i) sb_puts(b, spaced ? ", " : ",");
             UVal k = uv_str(o->keys[i]);
@@ -591,7 +701,7 @@ static void repr(UVal v, SB *b, int spaced) {
     }
 }
 static char *value_text(UVal v) {
-    if (v.kind == UV_STR) return strdup(((Obj *)v.ptr)->str);
+    if (uv_kind(v) == UV_STR) return strdup(((Obj *)uv_ptr(v))->str);
     SB b = {0};
     repr(v, &b, 1);
     if (!b.buf) return strdup("");
@@ -643,10 +753,10 @@ UVal uv_split(UVal text, UVal sep) {
     return out;
 }
 UVal uv_join(UVal list, UVal sep) {
-    if (list.kind != UV_LIST) uv_die("join needs a list");
+    if (uv_kind(list) != UV_LIST) uv_die("join needs a list");
     const char *s = as_text_ptr(sep);
     SB b = {0};
-    Obj *o = list.ptr;
+    Obj *o = uv_ptr(list);
     for (int i = 0; i < o->n; i++) {
         if (i) sb_puts(&b, s);
         char *item = value_text(o->items[i]);
@@ -675,15 +785,15 @@ UVal uv_replace(UVal oldv, UVal newv, UVal text) {
     return r;
 }
 UVal uv_contains(UVal a, UVal b) {
-    if (a.kind == UV_STR && b.kind == UV_STR)
-        return uv_num(strstr(((Obj *)a.ptr)->str, ((Obj *)b.ptr)->str) != NULL);
-    if (a.kind == UV_LIST) {
-        Obj *o = a.ptr;
+    if (uv_kind(a) == UV_STR && uv_kind(b) == UV_STR)
+        return uv_num(strstr(((Obj *)uv_ptr(a))->str, ((Obj *)uv_ptr(b))->str) != NULL);
+    if (uv_kind(a) == UV_LIST) {
+        Obj *o = uv_ptr(a);
         for (int i = 0; i < o->n; i++) if (uv_equal(o->items[i], b)) return uv_num(1);
         return uv_num(0);
     }
-    if (a.kind == UV_REC && b.kind == UV_STR)
-        return uv_num(rec_find(a.ptr, ((Obj *)b.ptr)->str) >= 0);
+    if (uv_kind(a) == UV_REC && uv_kind(b) == UV_STR)
+        return uv_num(rec_find(uv_ptr(a), ((Obj *)uv_ptr(b))->str) >= 0);
     uv_die("contains needs text, a list, or a record");
     return uv_num(0);
 }
@@ -705,7 +815,7 @@ UVal uv_substring(UVal text, UVal from, UVal to) {
     return uv_str_len(t + a, (size_t)(b - a + 1));
 }
 UVal uv_number_of(UVal v) {
-    if (v.kind == UV_NUM) return v;
+    if (uv_kind(v) == UV_NUM) return v;
     const char *t = as_text_ptr(v);
     while (isspace((unsigned char)*t)) t++;
     char *end;
@@ -972,10 +1082,10 @@ UVal uv_read_lines(UVal path) {
     UVal lines = uv_split(text, nl);
     uv_release(text); uv_release(nl);
     /* Match the interpreter: a trailing newline does not add an empty line. */
-    if (lines.kind == UV_LIST) {
-        Obj *o = lines.ptr;
-        if (o->n > 0 && o->items[o->n - 1].kind == UV_STR &&
-            ((Obj *)o->items[o->n - 1].ptr)->str[0] == 0) {
+    if (uv_kind(lines) == UV_LIST) {
+        Obj *o = uv_ptr(lines);
+        if (o->n > 0 && uv_kind(o->items[o->n - 1]) == UV_STR &&
+            ((Obj *)uv_ptr(o->items[o->n - 1]))->str[0] == 0) {
             uv_release(o->items[o->n - 1]);
             o->n--;
         }
@@ -1022,22 +1132,22 @@ UVal uv_today(void) {
 UVal uv_date(UVal text) { return uv_time((double)parse_civil(as_text_ptr(text), 0)); }
 UVal uv_moment(UVal text) { return uv_time((double)parse_civil(as_text_ptr(text), 1)); }
 UVal uv_date_text(UVal v) {
-    if (v.kind != UV_TIME) uv_die("date of needs a date/time");
-    time_t t = (time_t)v.num; struct tm tm; gmtime_r(&t, &tm);
+    if (uv_kind(v) != UV_TIME) uv_die("date of needs a date/time");
+    time_t t = (time_t)uv_num_val(v); struct tm tm; gmtime_r(&t, &tm);
     char buf[16];
     snprintf(buf, sizeof(buf), "%04d-%02d-%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
     return uv_str(buf);
 }
 UVal uv_time_text(UVal v) {
-    if (v.kind != UV_TIME) uv_die("time of needs a date/time");
-    time_t t = (time_t)v.num; struct tm tm; gmtime_r(&t, &tm);
+    if (uv_kind(v) != UV_TIME) uv_die("time of needs a date/time");
+    time_t t = (time_t)uv_num_val(v); struct tm tm; gmtime_r(&t, &tm);
     char buf[16];
     snprintf(buf, sizeof(buf), "%02d:%02d:%02d", tm.tm_hour, tm.tm_min, tm.tm_sec);
     return uv_str(buf);
 }
 UVal uv_time_part(const char *part, UVal v) {
-    if (v.kind != UV_TIME) uv_die("that date builtin needs a date/time");
-    time_t t = (time_t)v.num; struct tm tm; gmtime_r(&t, &tm);
+    if (uv_kind(v) != UV_TIME) uv_die("that date builtin needs a date/time");
+    time_t t = (time_t)uv_num_val(v); struct tm tm; gmtime_r(&t, &tm);
     if (!strcmp(part, "year")) return uv_num(tm.tm_year + 1900);
     if (!strcmp(part, "month")) return uv_num(tm.tm_mon + 1);
     if (!strcmp(part, "day")) return uv_num(tm.tm_mday);
@@ -1056,22 +1166,22 @@ UVal uv_month_name(UVal v) {
     static const char *names[] = {"January","February","March","April","May","June",
         "July","August","September","October","November","December"};
     UVal m = uv_time_part("month", v);
-    int i = (int)m.num;
+    int i = (int)uv_num_val(m);
     return uv_str(names[i - 1]);
 }
 UVal uv_timestamp(UVal v) {
-    if (v.kind != UV_TIME) uv_die("timestamp of needs a date/time");
-    return uv_num(v.num);
+    if (uv_kind(v) != UV_TIME) uv_die("timestamp of needs a date/time");
+    return uv_num(uv_num_val(v));
 }
 UVal uv_moment_at(UVal n) { return uv_time(uv_as_num(n)); }
 UVal uv_between(const char *unit, UVal a, UVal b) {
-    if (a.kind != UV_TIME || b.kind != UV_TIME) uv_die("between needs two dates/times");
+    if (uv_kind(a) != UV_TIME || uv_kind(b) != UV_TIME) uv_die("between needs two dates/times");
     double factor = 1;
     if (!strcmp(unit, "minutes")) factor = 60;
     else if (!strcmp(unit, "hours")) factor = 3600;
     else if (!strcmp(unit, "days")) factor = 86400;
     else if (!strcmp(unit, "weeks")) factor = 604800;
-    return uv_num((b.num - a.num) / factor);
+    return uv_num((uv_num_val(b) - uv_num_val(a)) / factor);
 }
 
 /* Minimal HTTP client for compiled programs. */
@@ -1179,9 +1289,9 @@ UVal uv_http_post_json(UVal url, UVal body, UVal headers) {
     return r;
 }
 UVal uv_http_get_all(UVal urls) {
-    if (urls.kind != UV_LIST) uv_die("http get all needs a list of URLs");
+    if (uv_kind(urls) != UV_LIST) uv_die("http get all needs a list of URLs");
     UVal out = uv_list();
-    Obj *o = urls.ptr;
+    Obj *o = uv_ptr(urls);
     for (int i = 0; i < o->n; i++) {
         UVal headers = uv_null();
         UVal reply = uv_http_get(o->items[i], headers);
@@ -1205,11 +1315,11 @@ UVal uv_finish(UVal task) { (void)task; uv_die("http get/post is native only"); 
 #endif
 
 void uv_wait(UVal seconds) {
-    if (seconds.kind != UV_NUM) uv_die("wait needs a number of seconds");
-    if (seconds.num < 0) uv_die("wait needs a number of seconds that is 0 or more");
+    if (uv_kind(seconds) != UV_NUM) uv_die("wait needs a number of seconds");
+    if (uv_num_val(seconds) < 0) uv_die("wait needs a number of seconds that is 0 or more");
     struct timespec ts;
-    ts.tv_sec = (time_t)seconds.num;
-    ts.tv_nsec = (long)((seconds.num - (double)ts.tv_sec) * 1e9);
+    ts.tv_sec = (time_t)uv_num_val(seconds);
+    ts.tv_nsec = (long)((uv_num_val(seconds) - (double)ts.tv_sec) * 1e9);
     while (nanosleep(&ts, &ts) != 0 && errno == EINTR) {}
 }
 UVal uv_arguments(void) {
@@ -1255,6 +1365,16 @@ UVal uv_get(const char *name) {
     snprintf(buf, sizeof(buf), "unknown name '%s'", name);
     uv_die(buf);
     return uv_null();
+}
+UVal *uv_get_mut(const char *name) {
+    for (int i = nglobals - 1; i >= 0; i--)
+        if (!strcmp(globals[i].name, name) &&
+            (globals[i].scope == rtscope || globals[i].scope == 0))
+            return &globals[i].value;
+    char buf[160];
+    snprintf(buf, sizeof(buf), "unknown name '%s'", name);
+    uv_die(buf);
+    return NULL;
 }
 int uv_try_get(const char *name, UVal *out) {
     for (int i = nglobals - 1; i >= 0; i--)
@@ -1327,7 +1447,8 @@ static void mark_obj(Obj *o) {
         for (int i = 0; i < o->n; i++) mark_val(o->items[i]);
 }
 static void mark_val(UVal v) {
-    if (v.kind == UV_LIST || v.kind == UV_REC || v.kind == UV_STR) mark_obj(v.ptr);
+    int k = uv_kind(v);
+    if (k == UV_LIST || k == UV_REC || k == UV_STR || k == UV_TIME) mark_obj(uv_ptr(v));
 }
 static void gc_collect(void) {
     /* Conservative: only raise the threshold. Real cycle cleanup is
@@ -1348,6 +1469,7 @@ static void gc_shutdown_cycles(void) {
             if (o->kind == UV_REC) {
                 for (int i = 0; i < o->n; i++) free(o->keys[i]);
                 free(o->keys);
+                free(o->hash);
             }
             free(o->items);
         }
