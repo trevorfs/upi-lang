@@ -2004,5 +2004,5 @@
     return { output: output.join('\n') + (output.length ? '\n' : ''), files: Object.fromEntries(files) };
   }
 
-  return { run, UpiError, version: '1.0.1 (playground)' };
+  return { run, UpiError, version: '1.1.1 (playground)' };
 });
