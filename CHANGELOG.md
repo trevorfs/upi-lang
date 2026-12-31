@@ -2,6 +2,11 @@
 
 All notable changes to Upi are recorded here.
 
+## v1.1.1 — 2026-12-31
+
+- `VERSION` is 1.1.1. `upi --version` prints `Upi 1.1.1`.
+- Correct the version label that still said 1.0.1 after the v1.1.0 tag.
+
 ## v1.0.1 — 2026-12-29
 
 - `VERSION` is 1.0.1. `upi --version` prints `Upi 1.0.1`.

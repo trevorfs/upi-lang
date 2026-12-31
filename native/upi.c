@@ -1,5 +1,5 @@
 /*
- * Upi native interpreter v1.0.1
+ * Upi native interpreter v1.1.1
  *
  * A small sentence-like language. This interpreter is written in C and
  * compiled to a standalone binary; it does not need Python at runtime.
@@ -350,7 +350,7 @@ static int call_depth = 0;
 static int returning = 0;
 static Value return_value;
 
-#define UPI_VERSION "1.0.1"
+#define UPI_VERSION "1.1.1"
 
 /* Embedding (see include/upi.h): when a host program runs Upi through
  * upi_run_source()/upi_run_file(), errors and the `exit` statement

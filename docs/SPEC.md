@@ -1,7 +1,7 @@
 # Upi language specification
 
 This document describes Upi as implemented on the current tree
-(`VERSION` 1.0.1). The reference implementation is the native interpreter in
+(`VERSION` 1.1.1). The reference implementation is the native interpreter in
 [`native/upi.c`](../native/upi.c). The self-hosted compiler in
 [`selfhost/compiler.upi`](../selfhost/compiler.upi) compiles the
 same language to C, with the differences listed at the end.
