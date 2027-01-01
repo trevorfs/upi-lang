@@ -32,7 +32,7 @@
 </style>
 </head>
 <body>
-<div class="brand"><img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201024%201024%22%3E%3Crect%20x%3D%2264%22%20y%3D%2264%22%20width%3D%22896%22%20height%3D%22896%22%20rx%3D%22220%22%20fill%3D%22%230a0a0c%22%2F%3E%3Ctext%20x%3D%22512%22%20y%3D%22640%22%20text-anchor%3D%22middle%22%20font-family%3D%22Inter%2C%20Arial%2C%20sans-serif%22%20font-size%3D%22430%22%20font-weight%3D%22800%22%20letter-spacing%3D%22-18%22%20fill%3D%22%23fff%22%3Eup%C4%B1%3C%2Ftext%3E%3Ccircle%20cx%3D%22760%22%20cy%3D%22360%22%20r%3D%2237%22%20fill%3D%22%23a3e635%22%2F%3E%3C%2Fsvg%3E" alt="Upi logo" width="48" height="48"><h1>Upi Playground <span class="badge">1.1.1</span></h1></div>
+<div class="brand"><img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201024%201024%22%3E%3Crect%20x%3D%2264%22%20y%3D%2264%22%20width%3D%22896%22%20height%3D%22896%22%20rx%3D%22220%22%20fill%3D%22%230a0a0c%22%2F%3E%3Ctext%20x%3D%22512%22%20y%3D%22640%22%20text-anchor%3D%22middle%22%20font-family%3D%22Inter%2C%20Arial%2C%20sans-serif%22%20font-size%3D%22430%22%20font-weight%3D%22800%22%20letter-spacing%3D%22-18%22%20fill%3D%22%23fff%22%3Eup%C4%B1%3C%2Ftext%3E%3Ccircle%20cx%3D%22760%22%20cy%3D%22360%22%20r%3D%2237%22%20fill%3D%22%23a3e635%22%2F%3E%3C%2Fsvg%3E" alt="Upi logo" width="48" height="48"><h1>Upi Playground <span class="badge">1.1.2</span></h1></div>
 <p class="sub">Upi is a simple programming language that reads like English sentences.
 Write code, press <b>Run</b>, see the output. No install needed.
 New here? Choose <b>start: hello</b>, then the other start examples, or follow
@@ -376,6 +376,43 @@ Blocks are indented with 4 spaces. Full syntax is in the
           break;
         }
         return { kind: 'record', fields, line: this.line };
+      }
+      const gpuAliases = { gpu_available: 'available', gpu_info: 'info',
+        gpu_add: 'add', gpu_mul: 'multiply', gpu_multiply: 'multiply',
+        gpu_dot: 'dot', gpu_sum: 'sum', gpu_relu: 'relu',
+        gpu_matmul: 'matmul' };
+      if (gpuAliases[word] !== undefined &&
+          this.t[this.pos + 1] && this.t[this.pos + 1].type === 'op' &&
+          this.t[this.pos + 1].value === '(') {
+        // Call-style aliases: gpu_add(a, b) and friends. The
+        // playground has no GPU, so these compute on the CPU in
+        // float32, exactly like the native CPU fallback.
+        const op = gpuAliases[word];
+        this.next(); this.expectOp('(');
+        const args = [];
+        if (!this.isOp(')')) {
+          args.push(this.parseOr());
+          while (this.isOp(',')) { this.next(); args.push(this.parseOr()); }
+        }
+        this.expectOp(')');
+        const arity = (op === 'available' || op === 'info') ? 0 :
+          (op === 'sum' || op === 'relu') ? 1 : 2;
+        if (args.length !== arity)
+          this.err(`${word} needs ${arity} argument(s), got ${args.length}`);
+        return { kind: 'gpu', op, args, line: this.line };
+      }
+      if (word === 'gpu' &&
+          ['available', 'info', 'add', 'multiply', 'dot', 'sum',
+           'relu', 'matmul'].some(op => this.peekAtIs(1, op))) {
+        this.next();
+        const op = this.next().value;
+        if (op === 'available' || op === 'info')
+          return { kind: 'gpu', op, args: [], line: this.line };
+        if (op === 'sum' || op === 'relu')
+          return { kind: 'gpu', op, args: [this.parseUnary()], line: this.line };
+        const left = this.parseArg();
+        this.expectWord('and');
+        return { kind: 'gpu', op, args: [left, this.parseArg()], line: this.line };
       }
       if (word === 'http' && (this.peekAtIs(1, 'get') || this.peekAtIs(1, 'post'))) {
         // Native only: the browser interpreter is synchronous and has
@@ -1796,6 +1833,69 @@ Blocks are indented with 4 spaces. Full syntax is in the
         }
         case 'fileExists':
           return files.has(needText(evalExpr(node.expr, env), node.line)) ? 1 : 0;
+        case 'gpu': {
+          // CPU float32 implementation, matching the native
+          // fallback semantics and error messages.
+          const f32 = x => Math.fround(x);
+          const numbers = (v, what) => {
+            if (!Array.isArray(v)) throw new UpiError(what, node.line);
+            return v.map(x => {
+              if (typeof x !== 'number')
+                throw new UpiError('gpu lists must contain only numbers', node.line);
+              return f32(x);
+            });
+          };
+          if (node.op === 'available') return 0;
+          if (node.op === 'info') {
+            const rec = new Map();
+            rec.set('available', 0); rec.set('backend', 'cpu');
+            rec.set('name', ''); rec.set('memory_mb', 0);
+            rec.set('major', 0); rec.set('minor', 0);
+            return rec;
+          }
+          const vals = node.args.map(e => evalExpr(e, env));
+          if (node.op === 'sum' || node.op === 'relu') {
+            const a = numbers(vals[0], 'gpu sum/relu needs a list of numbers');
+            if (node.op === 'sum')
+              return f32(a.reduce((total, x) => f32(total + x), 0));
+            return a.map(x => x > 0 ? x : 0);
+          }
+          if (node.op === 'matmul') {
+            const matrix = v => {
+              if (!Array.isArray(v) || !v.length)
+                throw new UpiError('gpu matmul needs non-empty matrices', node.line);
+              const rows = v.map(row => numbers(row,
+                'gpu matmul rows must be lists of numbers'));
+              if (!rows[0].length)
+                throw new UpiError('gpu matmul needs non-empty matrices', node.line);
+              if (rows.some(row => row.length !== rows[0].length))
+                throw new UpiError('gpu matmul rows must all have the same length', node.line);
+              return rows;
+            };
+            const a = matrix(vals[0]), b = matrix(vals[1]);
+            if (a[0].length !== b.length)
+              throw new UpiError('gpu matmul inner dimensions must match', node.line);
+            return a.map(row => b[0].map((_, c) => {
+              let total = 0;
+              for (let i = 0; i < row.length; i++)
+                total = f32(total + f32(row[i] * b[i][c]));
+              return total;
+            }));
+          }
+          const a = numbers(vals[0],
+            'gpu add/multiply/dot needs two lists of numbers');
+          const b = numbers(vals[1],
+            'gpu add/multiply/dot needs two lists of numbers');
+          if (a.length !== b.length)
+            throw new UpiError('gpu lists must have the same length', node.line);
+          if (node.op === 'dot') {
+            let total = 0;
+            for (let i = 0; i < a.length; i++)
+              total = f32(total + f32(a[i] * b[i]));
+            return total;
+          }
+          return a.map((x, i) => f32(node.op === 'add' ? x + b[i] : x * b[i]));
+        }
         case 'call': return callFunction(node, env);
         default: throw new UpiError('cannot evaluate ' + node.kind, node.line);
       }
@@ -2087,7 +2187,7 @@ Blocks are indented with 4 spaces. Full syntax is in the
     return { output: output.join('\n') + (output.length ? '\n' : ''), files: Object.fromEntries(files) };
   }
 
-  return { run, UpiError, version: '1.1.1 (playground)' };
+  return { run, UpiError, version: '1.1.2 (playground)' };
 });
 </script>
 <!-- END INLINED UPI INTERPRETER -->

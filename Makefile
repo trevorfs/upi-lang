@@ -26,6 +26,12 @@ CFLAGS ?= -O2 -Wall -Wextra
 TLS ?= 1
 STATIC_TLS ?= 0
 UNAME_S := $(shell uname -s)
+# dlopen for the optional CUDA driver library (GPU builtins).
+ifeq ($(UNAME_S),Linux)
+  DL_LDFLAGS := -ldl
+else
+  DL_LDFLAGS :=
+endif
 
 ifeq ($(TLS),1)
   ifdef OPENSSL_PREFIX
@@ -80,7 +86,7 @@ native/upi_rt_embed.h: native/upi_rt.c native/upi_rt.h native/upi_regex.h tools/
 	python3 tools/embed_rt.py > $@
 
 native/upi: native/upi.c native/upi_regex.h native/upi_emit.inc native/upi_packages.inc native/upi_rt.c native/upi_rt.h native/upi_rt_embed.h FORCE
-	$(CC) $(CFLAGS) $(TLS_CFLAGS) -o $@ native/upi.c $(TLS_LDFLAGS) -lm -pthread
+	$(CC) $(CFLAGS) $(TLS_CFLAGS) -o $@ native/upi.c $(TLS_LDFLAGS) -lm -pthread $(DL_LDFLAGS)
 
 # Release workflow copies ./upi into the tarball. Keep this name.
 upi: native/upi
@@ -158,7 +164,7 @@ build/libupi.a: build/upi-lib.o
 	$(AR) rcs $@ build/upi-lib.o
 
 build/libupi.so: build/upi-lib.o
-	$(CC) -shared -o $@ build/upi-lib.o $(TLS_LDFLAGS) -lm -pthread
+	$(CC) -shared -o $@ build/upi-lib.o $(TLS_LDFLAGS) -lm -pthread $(DL_LDFLAGS)
 
 build/upi.pc: Makefile VERSION
 	mkdir -p build

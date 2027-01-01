@@ -1,0 +1,10 @@
+# Element-wise add over a large list. Compare UPI_GPU=0 (CPU) with
+# UPI_GPU=1 (GPU) timings; see gpu_report.md.
+let a be empty list
+let b be empty list
+let i be 0
+while i < 1000000:
+    add i to a
+    add 1 to b
+    let i be i + 1
+show gpu sum gpu add a and b

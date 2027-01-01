@@ -8,6 +8,7 @@ use "test"
 use "cli"
 use "http"
 use "mathx"
+use "gpu"
 ```
 
 Run programs from the repo root so `stdlib/` is found
@@ -21,6 +22,7 @@ module functions carry a prefix (`cli_`, `http_`, `test_`, `assert_`).
 | Module | Load | What it is for |
 | --- | --- | --- |
 | `mathx` | `use "mathx"` | Small math helpers |
+| `gpu` | `use "gpu"` | GPU compute helpers (CUDA, CPU fallback) |
 | `test` | `use "test"` | Assert helpers with a pass/fail summary |
 | `cli` | `use "cli"` | Flag parsing from `arguments` |
 | `http` | `use "http"` | Website response helpers and a small router |
@@ -186,3 +188,14 @@ serving: call it with a request record (`method`, `path`, `query`,
 `examples/stdlib-http.upi` does exactly that for `/`, `/api`,
 `/hello`, and an unknown path, and prints each status, type, and
 body; uncomment its last line to serve the same handler.
+
+## gpu — GPU compute helpers
+
+The gpu phrases (`gpu available`, `gpu info`, `gpu add a and b`,
+`gpu multiply a and b`, `gpu dot a and b`, `gpu sum a`,
+`gpu relu a`, `gpu matmul a and b`) are native builtins, not
+module functions. They compute in float32 on an NVIDIA GPU when
+one is present and on the CPU otherwise, with the same results.
+The module adds `gpu_backend` (`"cuda"` or `"cpu"`), `gpu_name`,
+and `gpu_scale numbers and factor`. Full detail, thresholds, and
+limits are in [GPU.md](GPU.md).
