@@ -1,0 +1,18 @@
+# 256x256 matmul. Compare UPI_GPU=0 (CPU) with UPI_GPU=1 (GPU)
+# timings; see gpu_report.md.
+let a be empty list
+let b be empty list
+let r be 0
+while r < 256:
+    let row_a be empty list
+    let row_b be empty list
+    let c be 0
+    while c < 256:
+        add 1 to row_a
+        add 1 to row_b
+        let c be c + 1
+    add row_a to a
+    add row_b to b
+    let r be r + 1
+let out be gpu matmul a and b
+show item 1 of item 1 of out

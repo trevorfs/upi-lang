@@ -2,6 +2,17 @@
 
 All notable changes to Upi are recorded here.
 
+## v1.1.2 — 2027-01-02
+
+- `VERSION` is 1.1.2. `upi --version` prints `Upi 1.1.2`.
+
+- GPU compute for AI/data work: `gpu available`, `gpu info`,
+  `gpu add`, `gpu multiply`, `gpu dot`, `gpu sum`, `gpu relu`,
+  and `gpu matmul` phrases, plus a `gpu` standard library module.
+  CUDA is loaded at runtime with embedded PTX kernels, so no CUDA
+  toolkit is needed to build or run; without a GPU the same
+  phrases compute on the CPU. See docs/GPU.md.
+
 ## v1.1.1 — 2026-12-31
 
 - `VERSION` is 1.1.1. `upi --version` prints `Upi 1.1.1`.

@@ -1,0 +1,19 @@
+# Standard library GPU helpers. Load with: use "gpu"
+# The gpu phrases themselves are native builtins; this module adds
+# small conveniences on top. Without a CUDA GPU every operation
+# still works, computed on the CPU. See docs/GPU.md.
+
+to gpu_backend:
+    when gpu available:
+        give "cuda"
+    give "cpu"
+
+to gpu_name:
+    let info be gpu info
+    give field "name" of info
+
+to gpu_scale numbers and factor:
+    let factors be empty list
+    for each number in numbers:
+        add factor to factors
+    give gpu multiply numbers and factors

@@ -1,5 +1,5 @@
 /*
- * Upi native interpreter v1.1.1
+ * Upi native interpreter v1.1.2
  *
  * A small sentence-like language. This interpreter is written in C and
  * compiled to a standalone binary; it does not need Python at runtime.
@@ -93,7 +93,9 @@
 #endif
 #if !defined(__wasi__) && !defined(__EMSCRIPTEN__)
 #include <pthread.h>
+#include <dlfcn.h>
 #define UPI_HAVE_THREADS 1
+#define UPI_HAVE_GPU 1
 #endif
 #ifdef UPI_WITH_TLS
 #include <openssl/ssl.h>
@@ -350,7 +352,7 @@ static int call_depth = 0;
 static int returning = 0;
 static Value return_value;
 
-#define UPI_VERSION "1.1.1"
+#define UPI_VERSION "1.1.2"
 
 /* Embedding (see include/upi.h): when a host program runs Upi through
  * upi_run_source()/upi_run_file(), errors and the `exit` statement
@@ -1774,6 +1776,75 @@ static Expr *parse_primary(Parser *p) {
         expr_add_child(e, parse_unary(p));
         expect_word(p, "in");
         expr_add_child(e, parse_unary(p));
+        return e;
+    }
+    if ((!strcmp(name, "gpu_available") || !strcmp(name, "gpu_info") ||
+         !strcmp(name, "gpu_add") || !strcmp(name, "gpu_mul") ||
+         !strcmp(name, "gpu_multiply") || !strcmp(name, "gpu_dot") ||
+         !strcmp(name, "gpu_sum") || !strcmp(name, "gpu_relu") ||
+         !strcmp(name, "gpu_matmul")) &&
+        peek_at(p, 1)->kind == T_LPAREN) {
+        /* Call-style aliases for the gpu phrases below:
+         * gpu_available() gpu_info() gpu_add(a, b) gpu_mul(a, b)
+         * gpu_dot(a, b) gpu_sum(a) gpu_relu(a) gpu_matmul(a, b) */
+        const char *builtin =
+            !strcmp(name, "gpu_available") ? "gpuavailable" :
+            !strcmp(name, "gpu_info") ? "gpuinfo" :
+            !strcmp(name, "gpu_add") ? "gpuadd" :
+            !strcmp(name, "gpu_dot") ? "gpudot" :
+            !strcmp(name, "gpu_sum") ? "gpusum" :
+            !strcmp(name, "gpu_relu") ? "gpurelu" :
+            !strcmp(name, "gpu_matmul") ? "gpumatmul" : "gpumultiply";
+        int arity = (!strcmp(name, "gpu_available") ||
+                     !strcmp(name, "gpu_info")) ? 0 :
+                    (!strcmp(name, "gpu_sum") ||
+                     !strcmp(name, "gpu_relu")) ? 1 : 2;
+        next_tok(p);
+        expect(p, T_LPAREN, "'('");
+        Expr *e = builtin_expr(p, builtin);
+        if (peek(p)->kind != T_RPAREN) {
+            for (;;) {
+                expr_add_child(e, parse_expr(p));
+                if (peek(p)->kind == T_COMMA) { next_tok(p); continue; }
+                break;
+            }
+        }
+        expect(p, T_RPAREN, "')'");
+        if (e->nchildren != arity) {
+            char buf[160];
+            snprintf(buf, sizeof(buf), "%s needs %d argument(s), got %d",
+                     name, arity, e->nchildren);
+            die(buf);
+        }
+        return e;
+    }
+    if (!strcmp(name, "gpu") &&
+        (peek_at_is(p, 1, "available") || peek_at_is(p, 1, "info") ||
+         peek_at_is(p, 1, "add") || peek_at_is(p, 1, "multiply") ||
+         peek_at_is(p, 1, "dot") || peek_at_is(p, 1, "sum") ||
+         peek_at_is(p, 1, "relu") || peek_at_is(p, 1, "matmul"))) {
+        /* gpu available / gpu info
+         * gpu add a and b / gpu multiply a and b / gpu dot a and b
+         * gpu sum a / gpu relu a / gpu matmul a and b
+         * Lists are flat lists of numbers, except matmul, which takes
+         * lists of row lists. Without a CUDA GPU the same phrases
+         * compute on the CPU. */
+        next_tok(p);
+        char op[MAX_NAME + 1];
+        strcpy(op, next_tok(p)->text);
+        char builtin[MAX_NAME + 1];
+        snprintf(builtin, sizeof(builtin), "gpu%s", op);
+        Expr *e = builtin_expr(p, builtin);
+        if (!strcmp(op, "available") || !strcmp(op, "info")) {
+            return e;
+        }
+        if (!strcmp(op, "sum") || !strcmp(op, "relu")) {
+            expr_add_child(e, parse_unary(p));
+            return e;
+        }
+        expr_add_child(e, parse_call_arg(p));
+        expect_word(p, "and");
+        expr_add_child(e, parse_call_arg(p));
         return e;
     }
     if (!strcmp(name, "http") && (peek_at_is(p, 1, "get") || peek_at_is(p, 1, "post"))) {
@@ -3970,6 +4041,697 @@ static Value eval_async_builtin(const char *name, Value *args, int nargs) {
 #endif
 }
 
+/* ---- GPU builtins (CUDA, with CPU fallback) ----
+ * The gpu phrases compute on flat lists of numbers in float32, the
+ * working precision of AI/data code. CUDA is loaded at runtime with
+ * dlopen, so the binary builds and runs with no CUDA toolkit and no
+ * GPU present: without libcuda, or for small inputs where transfer
+ * overhead would dominate, the same operations run on the CPU with
+ * the same results. UPI_GPU=0 forces the CPU path; UPI_GPU=1 forces
+ * the GPU path whenever a device is present, however small the
+ * input. Kernels ship as embedded PTX, JIT-compiled by the driver,
+ * so no nvcc is needed at build or run time. */
+#ifdef UPI_HAVE_GPU
+typedef int UpiCuResult;
+typedef int UpiCuDevice;
+typedef void *UpiCuContext;
+typedef void *UpiCuModule;
+typedef void *UpiCuFunction;
+typedef unsigned long long UpiCuDevicePtr;
+
+typedef UpiCuResult (*UpiCuInitFn)(unsigned);
+typedef UpiCuResult (*UpiCuDeviceGetCountFn)(int *);
+typedef UpiCuResult (*UpiCuDeviceGetFn)(UpiCuDevice *, int);
+typedef UpiCuResult (*UpiCuDeviceGetNameFn)(char *, int, UpiCuDevice);
+typedef UpiCuResult (*UpiCuDeviceTotalMemFn)(size_t *, UpiCuDevice);
+typedef UpiCuResult (*UpiCuDeviceGetAttributeFn)(int *, int, UpiCuDevice);
+typedef UpiCuResult (*UpiCuPrimaryCtxRetainFn)(UpiCuContext *, UpiCuDevice);
+typedef UpiCuResult (*UpiCuCtxSetCurrentFn)(UpiCuContext);
+typedef UpiCuResult (*UpiCuModuleLoadDataFn)(UpiCuModule *, const void *);
+typedef UpiCuResult (*UpiCuModuleGetFunctionFn)(UpiCuFunction *, UpiCuModule,
+                                                const char *);
+typedef UpiCuResult (*UpiCuMemAllocFn)(UpiCuDevicePtr *, size_t);
+typedef UpiCuResult (*UpiCuMemFreeFn)(UpiCuDevicePtr);
+typedef UpiCuResult (*UpiCuMemcpyFn)(UpiCuDevicePtr, const void *, size_t);
+typedef UpiCuResult (*UpiCuMemcpyDtoHFn)(void *, UpiCuDevicePtr, size_t);
+typedef UpiCuResult (*UpiCuLaunchKernelFn)(UpiCuFunction, unsigned, unsigned,
+                                           unsigned, unsigned, unsigned,
+                                           unsigned, unsigned, void *,
+                                           void **, void **);
+typedef UpiCuResult (*UpiCuCtxSynchronizeFn)(void);
+typedef UpiCuResult (*UpiCuGetErrorStringFn)(UpiCuResult, const char **);
+
+typedef struct {
+    int tried;
+    int ok;
+    void *lib;
+    UpiCuContext ctx;
+    UpiCuModule module;
+    UpiCuFunction fn_add, fn_mul, fn_relu, fn_sum, fn_dot, fn_matmul;
+    UpiCuCtxSetCurrentFn ctx_set_current;
+    UpiCuMemAllocFn mem_alloc;
+    UpiCuMemFreeFn mem_free;
+    UpiCuMemcpyFn memcpy_htod;
+    UpiCuMemcpyDtoHFn memcpy_dtoh;
+    UpiCuLaunchKernelFn launch;
+    UpiCuCtxSynchronizeFn synchronize;
+    UpiCuGetErrorStringFn error_string;
+    char name[256];
+    size_t total_mem;
+    int major, minor;
+} UpiGpu;
+
+static UpiGpu upi_gpu;
+static pthread_mutex_t upi_gpu_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static const char upi_gpu_ptx[] =
+".version 7.0\n"
+".target sm_50\n"
+".address_size 64\n"
+"\n"
+".visible .entry gpu_add(\n"
+"    .param .u64 a, .param .u64 b, .param .u64 out, .param .u32 n)\n"
+"{\n"
+"    .reg .pred %p<2>;\n"
+"    .reg .f32 %f<4>;\n"
+"    .reg .b32 %r<6>;\n"
+"    .reg .b64 %rd<10>;\n"
+"    ld.param.u64 %rd1, [a];\n"
+"    ld.param.u64 %rd2, [b];\n"
+"    ld.param.u64 %rd3, [out];\n"
+"    ld.param.u32 %r5, [n];\n"
+"    mov.u32 %r1, %ctaid.x;\n"
+"    mov.u32 %r2, %ntid.x;\n"
+"    mov.u32 %r3, %tid.x;\n"
+"    mad.lo.s32 %r4, %r1, %r2, %r3;\n"
+"    setp.ge.u32 %p1, %r4, %r5;\n"
+"    @%p1 bra done;\n"
+"    cvt.u64.u32 %rd4, %r4;\n"
+"    shl.b64 %rd4, %rd4, 2;\n"
+"    add.s64 %rd5, %rd1, %rd4;\n"
+"    ld.global.f32 %f1, [%rd5];\n"
+"    add.s64 %rd6, %rd2, %rd4;\n"
+"    ld.global.f32 %f2, [%rd6];\n"
+"    add.f32 %f3, %f1, %f2;\n"
+"    add.s64 %rd7, %rd3, %rd4;\n"
+"    st.global.f32 [%rd7], %f3;\n"
+"done:\n"
+"    ret;\n"
+"}\n"
+"\n"
+".visible .entry gpu_mul(\n"
+"    .param .u64 a, .param .u64 b, .param .u64 out, .param .u32 n)\n"
+"{\n"
+"    .reg .pred %p<2>;\n"
+"    .reg .f32 %f<4>;\n"
+"    .reg .b32 %r<6>;\n"
+"    .reg .b64 %rd<10>;\n"
+"    ld.param.u64 %rd1, [a];\n"
+"    ld.param.u64 %rd2, [b];\n"
+"    ld.param.u64 %rd3, [out];\n"
+"    ld.param.u32 %r5, [n];\n"
+"    mov.u32 %r1, %ctaid.x;\n"
+"    mov.u32 %r2, %ntid.x;\n"
+"    mov.u32 %r3, %tid.x;\n"
+"    mad.lo.s32 %r4, %r1, %r2, %r3;\n"
+"    setp.ge.u32 %p1, %r4, %r5;\n"
+"    @%p1 bra done;\n"
+"    cvt.u64.u32 %rd4, %r4;\n"
+"    shl.b64 %rd4, %rd4, 2;\n"
+"    add.s64 %rd5, %rd1, %rd4;\n"
+"    ld.global.f32 %f1, [%rd5];\n"
+"    add.s64 %rd6, %rd2, %rd4;\n"
+"    ld.global.f32 %f2, [%rd6];\n"
+"    mul.f32 %f3, %f1, %f2;\n"
+"    add.s64 %rd7, %rd3, %rd4;\n"
+"    st.global.f32 [%rd7], %f3;\n"
+"done:\n"
+"    ret;\n"
+"}\n"
+"\n"
+".visible .entry gpu_relu(\n"
+"    .param .u64 a, .param .u64 out, .param .u32 n)\n"
+"{\n"
+"    .reg .pred %p<2>;\n"
+"    .reg .f32 %f<4>;\n"
+"    .reg .b32 %r<6>;\n"
+"    .reg .b64 %rd<10>;\n"
+"    ld.param.u64 %rd1, [a];\n"
+"    ld.param.u64 %rd3, [out];\n"
+"    ld.param.u32 %r5, [n];\n"
+"    mov.u32 %r1, %ctaid.x;\n"
+"    mov.u32 %r2, %ntid.x;\n"
+"    mov.u32 %r3, %tid.x;\n"
+"    mad.lo.s32 %r4, %r1, %r2, %r3;\n"
+"    setp.ge.u32 %p1, %r4, %r5;\n"
+"    @%p1 bra done;\n"
+"    cvt.u64.u32 %rd4, %r4;\n"
+"    shl.b64 %rd4, %rd4, 2;\n"
+"    add.s64 %rd5, %rd1, %rd4;\n"
+"    ld.global.f32 %f1, [%rd5];\n"
+"    mov.f32 %f2, 0f00000000;\n"
+"    max.f32 %f3, %f1, %f2;\n"
+"    add.s64 %rd7, %rd3, %rd4;\n"
+"    st.global.f32 [%rd7], %f3;\n"
+"done:\n"
+"    ret;\n"
+"}\n"
+"\n"
+".visible .entry gpu_sum(\n"
+"    .param .u64 a, .param .u64 out, .param .u32 n)\n"
+"{\n"
+"    .reg .pred %p<2>;\n"
+"    .reg .f32 %f<4>;\n"
+"    .reg .b32 %r<6>;\n"
+"    .reg .b64 %rd<10>;\n"
+"    ld.param.u64 %rd1, [a];\n"
+"    ld.param.u64 %rd3, [out];\n"
+"    ld.param.u32 %r5, [n];\n"
+"    mov.u32 %r1, %ctaid.x;\n"
+"    mov.u32 %r2, %ntid.x;\n"
+"    mov.u32 %r3, %tid.x;\n"
+"    mad.lo.s32 %r4, %r1, %r2, %r3;\n"
+"    setp.ge.u32 %p1, %r4, %r5;\n"
+"    @%p1 bra done;\n"
+"    cvt.u64.u32 %rd4, %r4;\n"
+"    shl.b64 %rd4, %rd4, 2;\n"
+"    add.s64 %rd5, %rd1, %rd4;\n"
+"    ld.global.f32 %f1, [%rd5];\n"
+"    atom.add.f32 %f3, [%rd3], %f1;\n"
+"done:\n"
+"    ret;\n"
+"}\n"
+"\n"
+".visible .entry gpu_dot(\n"
+"    .param .u64 a, .param .u64 b, .param .u64 out, .param .u32 n)\n"
+"{\n"
+"    .reg .pred %p<2>;\n"
+"    .reg .f32 %f<5>;\n"
+"    .reg .b32 %r<6>;\n"
+"    .reg .b64 %rd<10>;\n"
+"    ld.param.u64 %rd1, [a];\n"
+"    ld.param.u64 %rd2, [b];\n"
+"    ld.param.u64 %rd3, [out];\n"
+"    ld.param.u32 %r5, [n];\n"
+"    mov.u32 %r1, %ctaid.x;\n"
+"    mov.u32 %r2, %ntid.x;\n"
+"    mov.u32 %r3, %tid.x;\n"
+"    mad.lo.s32 %r4, %r1, %r2, %r3;\n"
+"    setp.ge.u32 %p1, %r4, %r5;\n"
+"    @%p1 bra done;\n"
+"    cvt.u64.u32 %rd4, %r4;\n"
+"    shl.b64 %rd4, %rd4, 2;\n"
+"    add.s64 %rd5, %rd1, %rd4;\n"
+"    ld.global.f32 %f1, [%rd5];\n"
+"    add.s64 %rd6, %rd2, %rd4;\n"
+"    ld.global.f32 %f2, [%rd6];\n"
+"    mul.f32 %f4, %f1, %f2;\n"
+"    atom.add.f32 %f3, [%rd3], %f4;\n"
+"done:\n"
+"    ret;\n"
+"}\n"
+"\n"
+".visible .entry gpu_matmul(\n"
+"    .param .u64 a, .param .u64 b, .param .u64 out,\n"
+"    .param .u32 m, .param .u32 k, .param .u32 n)\n"
+"{\n"
+"    .reg .pred %p<3>;\n"
+"    .reg .f32 %f<6>;\n"
+"    .reg .b32 %r<16>;\n"
+"    .reg .b64 %rd<12>;\n"
+"    ld.param.u64 %rd1, [a];\n"
+"    ld.param.u64 %rd2, [b];\n"
+"    ld.param.u64 %rd3, [out];\n"
+"    ld.param.u32 %r10, [m];\n"
+"    ld.param.u32 %r11, [k];\n"
+"    ld.param.u32 %r12, [n];\n"
+"    mov.u32 %r1, %ctaid.x;\n"
+"    mov.u32 %r2, %ntid.x;\n"
+"    mov.u32 %r3, %tid.x;\n"
+"    mad.lo.s32 %r4, %r1, %r2, %r3;\n"
+"    mul.lo.u32 %r5, %r10, %r12;\n"
+"    setp.ge.u32 %p1, %r4, %r5;\n"
+"    @%p1 bra done;\n"
+"    div.u32 %r6, %r4, %r12;\n"
+"    rem.u32 %r7, %r4, %r12;\n"
+"    mov.f32 %f3, 0f00000000;\n"
+"    mov.u32 %r8, 0;\n"
+"loop:\n"
+"    setp.ge.u32 %p2, %r8, %r11;\n"
+"    @%p2 bra store;\n"
+"    mad.lo.s32 %r9, %r6, %r11, %r8;\n"
+"    cvt.u64.u32 %rd4, %r9;\n"
+"    shl.b64 %rd4, %rd4, 2;\n"
+"    add.s64 %rd5, %rd1, %rd4;\n"
+"    ld.global.f32 %f1, [%rd5];\n"
+"    mad.lo.s32 %r9, %r8, %r12, %r7;\n"
+"    cvt.u64.u32 %rd4, %r9;\n"
+"    shl.b64 %rd4, %rd4, 2;\n"
+"    add.s64 %rd6, %rd2, %rd4;\n"
+"    ld.global.f32 %f2, [%rd6];\n"
+"    fma.rn.f32 %f3, %f1, %f2, %f3;\n"
+"    add.u32 %r8, %r8, 1;\n"
+"    bra loop;\n"
+"store:\n"
+"    cvt.u64.u32 %rd4, %r4;\n"
+"    shl.b64 %rd4, %rd4, 2;\n"
+"    add.s64 %rd7, %rd3, %rd4;\n"
+"    st.global.f32 [%rd7], %f3;\n"
+"done:\n"
+"    ret;\n"
+"}\n";
+
+static void *gpu_sym(void *lib, const char *name) {
+    return dlsym(lib, name);
+}
+
+/* Probe once. Any failure leaves ok=0 and the CPU path takes over;
+ * a missing GPU is a normal result, never an error. */
+static int gpu_init_locked(void) {
+    if (upi_gpu.tried) return upi_gpu.ok;
+    upi_gpu.tried = 1;
+    const char *env = getenv("UPI_GPU");
+    if (env && (!strcmp(env, "0") || !strcmp(env, "cpu"))) return 0;
+    void *lib = dlopen("libcuda.so.1", RTLD_NOW);
+    if (!lib) lib = dlopen("libcuda.so", RTLD_NOW);
+    if (!lib) return 0;
+    UpiCuInitFn cu_init = (UpiCuInitFn)gpu_sym(lib, "cuInit");
+    UpiCuDeviceGetCountFn get_count =
+        (UpiCuDeviceGetCountFn)gpu_sym(lib, "cuDeviceGetCount");
+    UpiCuDeviceGetFn get_device =
+        (UpiCuDeviceGetFn)gpu_sym(lib, "cuDeviceGet");
+    UpiCuDeviceGetNameFn get_name =
+        (UpiCuDeviceGetNameFn)gpu_sym(lib, "cuDeviceGetName");
+    UpiCuDeviceTotalMemFn total_mem =
+        (UpiCuDeviceTotalMemFn)gpu_sym(lib, "cuDeviceTotalMem_v2");
+    if (!total_mem)
+        total_mem = (UpiCuDeviceTotalMemFn)gpu_sym(lib, "cuDeviceTotalMem");
+    UpiCuDeviceGetAttributeFn get_attr =
+        (UpiCuDeviceGetAttributeFn)gpu_sym(lib, "cuDeviceGetAttribute");
+    UpiCuPrimaryCtxRetainFn retain =
+        (UpiCuPrimaryCtxRetainFn)gpu_sym(lib, "cuDevicePrimaryCtxRetain");
+    UpiCuCtxSetCurrentFn set_current =
+        (UpiCuCtxSetCurrentFn)gpu_sym(lib, "cuCtxSetCurrent");
+    UpiCuModuleLoadDataFn load_data =
+        (UpiCuModuleLoadDataFn)gpu_sym(lib, "cuModuleLoadData");
+    UpiCuModuleGetFunctionFn get_function =
+        (UpiCuModuleGetFunctionFn)gpu_sym(lib, "cuModuleGetFunction");
+    UpiCuMemAllocFn mem_alloc =
+        (UpiCuMemAllocFn)gpu_sym(lib, "cuMemAlloc_v2");
+    if (!mem_alloc) mem_alloc = (UpiCuMemAllocFn)gpu_sym(lib, "cuMemAlloc");
+    UpiCuMemFreeFn mem_free = (UpiCuMemFreeFn)gpu_sym(lib, "cuMemFree_v2");
+    if (!mem_free) mem_free = (UpiCuMemFreeFn)gpu_sym(lib, "cuMemFree");
+    UpiCuMemcpyFn memcpy_htod =
+        (UpiCuMemcpyFn)gpu_sym(lib, "cuMemcpyHtoD_v2");
+    if (!memcpy_htod) memcpy_htod = (UpiCuMemcpyFn)gpu_sym(lib, "cuMemcpyHtoD");
+    UpiCuMemcpyDtoHFn memcpy_dtoh =
+        (UpiCuMemcpyDtoHFn)gpu_sym(lib, "cuMemcpyDtoH_v2");
+    if (!memcpy_dtoh)
+        memcpy_dtoh = (UpiCuMemcpyDtoHFn)gpu_sym(lib, "cuMemcpyDtoH");
+    UpiCuLaunchKernelFn launch =
+        (UpiCuLaunchKernelFn)gpu_sym(lib, "cuLaunchKernel");
+    UpiCuCtxSynchronizeFn synchronize =
+        (UpiCuCtxSynchronizeFn)gpu_sym(lib, "cuCtxSynchronize");
+    UpiCuGetErrorStringFn error_string =
+        (UpiCuGetErrorStringFn)gpu_sym(lib, "cuGetErrorString");
+    if (!cu_init || !get_count || !get_device || !retain || !set_current ||
+        !load_data || !get_function || !mem_alloc || !mem_free ||
+        !memcpy_htod || !memcpy_dtoh || !launch || !synchronize)
+        return 0;
+    if (cu_init(0) != 0) return 0;
+    int count = 0;
+    if (get_count(&count) != 0 || count < 1) return 0;
+    UpiCuDevice device = 0;
+    if (get_device(&device, 0) != 0) return 0;
+    if (retain(&upi_gpu.ctx, device) != 0) return 0;
+    if (set_current(upi_gpu.ctx) != 0) return 0;
+    if (load_data(&upi_gpu.module, upi_gpu_ptx) != 0) return 0;
+    if (get_function(&upi_gpu.fn_add, upi_gpu.module, "gpu_add") != 0 ||
+        get_function(&upi_gpu.fn_mul, upi_gpu.module, "gpu_mul") != 0 ||
+        get_function(&upi_gpu.fn_relu, upi_gpu.module, "gpu_relu") != 0 ||
+        get_function(&upi_gpu.fn_sum, upi_gpu.module, "gpu_sum") != 0 ||
+        get_function(&upi_gpu.fn_dot, upi_gpu.module, "gpu_dot") != 0 ||
+        get_function(&upi_gpu.fn_matmul, upi_gpu.module, "gpu_matmul") != 0)
+        return 0;
+    upi_gpu.lib = lib;
+    upi_gpu.ctx_set_current = set_current;
+    upi_gpu.mem_alloc = mem_alloc;
+    upi_gpu.mem_free = mem_free;
+    upi_gpu.memcpy_htod = memcpy_htod;
+    upi_gpu.memcpy_dtoh = memcpy_dtoh;
+    upi_gpu.launch = launch;
+    upi_gpu.synchronize = synchronize;
+    upi_gpu.error_string = error_string;
+    if (get_name) get_name(upi_gpu.name, sizeof(upi_gpu.name), device);
+    if (total_mem) total_mem(&upi_gpu.total_mem, device);
+    if (get_attr) {
+        /* CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR/MINOR */
+        get_attr(&upi_gpu.major, 75, device);
+        get_attr(&upi_gpu.minor, 76, device);
+    }
+    upi_gpu.ok = 1;
+    return 1;
+}
+#endif /* UPI_HAVE_GPU */
+
+static int gpu_available(void) {
+#ifdef UPI_HAVE_GPU
+    pthread_mutex_lock(&upi_gpu_lock);
+    int ok = gpu_init_locked();
+    pthread_mutex_unlock(&upi_gpu_lock);
+    return ok;
+#else
+    return 0;
+#endif
+}
+
+/* Small inputs stay on the CPU: copying to the GPU would cost more
+ * than the arithmetic. UPI_GPU=1 overrides the threshold.
+ * Thresholds come from the T4 measurements in
+ * benchmarks/gpu/gpu_report.md: matmul wins on the GPU from about
+ * 128x128, while element-wise ops are dominated by list conversion
+ * and transfer at every size measured, so their automatic threshold
+ * is high and the CPU path serves ordinary sizes. */
+static int gpu_should_use(size_t work, size_t threshold) {
+    const char *env = getenv("UPI_GPU");
+    if (env && (!strcmp(env, "0") || !strcmp(env, "cpu"))) return 0;
+    if (!gpu_available()) return 0;
+    if (env && (!strcmp(env, "1") || !strcmp(env, "cuda"))) return 1;
+    return work >= threshold;
+}
+#define GPU_ELEMENTWISE_THRESHOLD ((size_t)1 << 22)
+#define GPU_MATMUL_THRESHOLD ((size_t)128 * 128 * 128)
+
+static float *gpu_numbers(Value v, const char *what, size_t *n_out) {
+    if (v_kind(v) != VK_LIST) die(what);
+    size_t n = (size_t)v_list(v)->n;
+    float *out = malloc((n ? n : 1) * sizeof(float));
+    if (!out) die("out of memory");
+    for (size_t i = 0; i < n; i++) {
+        Value item = v_list(v)->items[i];
+        if (v_kind(item) != VK_NUM) {
+            free(out);
+            die("gpu lists must contain only numbers");
+        }
+        out[i] = (float)v_num(item);
+    }
+    *n_out = n;
+    return out;
+}
+
+static Value gpu_list_from(const float *data, size_t n) {
+    Value out = make_list();
+    for (size_t i = 0; i < n; i++) {
+        Value item = make_num((double)data[i]);
+        list_push(v_list(out), item);
+        free_value(item);
+    }
+    return out;
+}
+
+#ifdef UPI_HAVE_GPU
+static void gpu_die(UpiCuResult result, const char *what) {
+    const char *text = NULL;
+    if (upi_gpu.error_string) upi_gpu.error_string(result, &text);
+    char buf[512];
+    snprintf(buf, sizeof(buf), "gpu %s failed: %s (%d)", what,
+             text ? text : "CUDA error", result);
+    die(buf);
+}
+
+#define GPU_CHECK(call, what)                                                  \
+    do {                                                                       \
+        UpiCuResult result_ = (call);                                          \
+        if (result_ != 0) {                                                    \
+            if (d_a) upi_gpu.mem_free(d_a);                                    \
+            if (d_b) upi_gpu.mem_free(d_b);                                    \
+            if (d_out) upi_gpu.mem_free(d_out);                                \
+            pthread_mutex_unlock(&upi_gpu_lock);                               \
+            gpu_die(result_, what);                                            \
+        }                                                                      \
+    } while (0)
+
+/* Run one kernel over float buffers. b may be NULL (unary/reduction);
+ * out_n is the element count copied back. Caller holds no lock. */
+static void gpu_run(UpiCuFunction fn, const float *a, size_t a_n,
+                    const float *b, size_t b_n, float *out, size_t out_n,
+                    void **params, size_t grid_items) {
+    /* UPI_GPU_PROFILE=1 prints upload/kernel/download timings to
+     * stderr, so benchmarks can separate transfer from compute. */
+    int profile = getenv("UPI_GPU_PROFILE") &&
+                  !strcmp(getenv("UPI_GPU_PROFILE"), "1");
+    struct timespec t0, t1, t2, t3;
+    if (profile) clock_gettime(CLOCK_MONOTONIC, &t0);
+    pthread_mutex_lock(&upi_gpu_lock);
+    UpiCuDevicePtr d_a = 0, d_b = 0, d_out = 0;
+    GPU_CHECK(upi_gpu.ctx_set_current(upi_gpu.ctx), "context");
+    GPU_CHECK(upi_gpu.mem_alloc(&d_a, (a_n ? a_n : 1) * sizeof(float)),
+              "allocate");
+    if (b)
+        GPU_CHECK(upi_gpu.mem_alloc(&d_b, (b_n ? b_n : 1) * sizeof(float)),
+                  "allocate");
+    GPU_CHECK(upi_gpu.mem_alloc(&d_out, (out_n ? out_n : 1) * sizeof(float)),
+              "allocate");
+    if (a_n)
+        GPU_CHECK(upi_gpu.memcpy_htod(d_a, a, a_n * sizeof(float)), "upload");
+    if (b && b_n)
+        GPU_CHECK(upi_gpu.memcpy_htod(d_b, b, b_n * sizeof(float)), "upload");
+    if (out_n == 1 && grid_items > 1) {
+        /* Reduction output starts at zero for the atomic adds. */
+        float zero = 0;
+        GPU_CHECK(upi_gpu.memcpy_htod(d_out, &zero, sizeof(float)), "upload");
+    }
+    /* Patch the device pointers into the parameter block: params[0]
+     * and params[1] point at caller slots for a and b, params[2] at
+     * the out slot, in kernel declaration order. Unary kernels pass
+     * b as NULL and their out slot is params[1]. */
+    *(UpiCuDevicePtr *)params[0] = d_a;
+    if (b) {
+        *(UpiCuDevicePtr *)params[1] = d_b;
+        *(UpiCuDevicePtr *)params[2] = d_out;
+    } else {
+        *(UpiCuDevicePtr *)params[1] = d_out;
+    }
+    if (profile) clock_gettime(CLOCK_MONOTONIC, &t1);
+    unsigned threads = 256;
+    unsigned blocks = (unsigned)((grid_items + threads - 1) / threads);
+    if (blocks == 0) blocks = 1;
+    GPU_CHECK(upi_gpu.launch(fn, blocks, 1, 1, threads, 1, 1, 0, NULL,
+                             params, NULL),
+              "launch");
+    GPU_CHECK(upi_gpu.synchronize(), "synchronize");
+    if (profile) clock_gettime(CLOCK_MONOTONIC, &t2);
+    if (out_n)
+        GPU_CHECK(upi_gpu.memcpy_dtoh(out, d_out, out_n * sizeof(float)),
+                  "download");
+    upi_gpu.mem_free(d_a);
+    if (d_b) upi_gpu.mem_free(d_b);
+    upi_gpu.mem_free(d_out);
+    pthread_mutex_unlock(&upi_gpu_lock);
+    if (profile) {
+        clock_gettime(CLOCK_MONOTONIC, &t3);
+        double upload = (t1.tv_sec - t0.tv_sec) * 1e3 +
+                        (t1.tv_nsec - t0.tv_nsec) / 1e6;
+        double kernel = (t2.tv_sec - t1.tv_sec) * 1e3 +
+                        (t2.tv_nsec - t1.tv_nsec) / 1e6;
+        double download = (t3.tv_sec - t2.tv_sec) * 1e3 +
+                          (t3.tv_nsec - t2.tv_nsec) / 1e6;
+        fprintf(stderr,
+                "gpu profile: upload %.3f ms, kernel %.3f ms, "
+                "download %.3f ms, total %.3f ms\n",
+                upload, kernel, download, upload + kernel + download);
+    }
+}
+#undef GPU_CHECK
+#endif /* UPI_HAVE_GPU */
+
+static Value eval_gpu_builtin(const char *name, Value *args, int nargs) {
+    (void)nargs;
+    if (!strcmp(name, "gpuavailable")) return make_num(gpu_available());
+    if (!strcmp(name, "gpuinfo")) {
+        int available = gpu_available();
+        Value out = make_record();
+        Value item;
+        item = make_num(available);
+        record_set(v_rec(out), "available", item); free_value(item);
+        item = make_str(available ? "cuda" : "cpu");
+        record_set(v_rec(out), "backend", item); free_value(item);
+#ifdef UPI_HAVE_GPU
+        item = make_str(available ? upi_gpu.name : "");
+        record_set(v_rec(out), "name", item); free_value(item);
+        item = make_num(available
+                            ? (double)(upi_gpu.total_mem / (1024 * 1024))
+                            : 0);
+        record_set(v_rec(out), "memory_mb", item); free_value(item);
+        item = make_num(available ? upi_gpu.major : 0);
+        record_set(v_rec(out), "major", item); free_value(item);
+        item = make_num(available ? upi_gpu.minor : 0);
+        record_set(v_rec(out), "minor", item); free_value(item);
+#else
+        item = make_str("");
+        record_set(v_rec(out), "name", item); free_value(item);
+        item = make_num(0);
+        record_set(v_rec(out), "memory_mb", item); free_value(item);
+        item = make_num(0);
+        record_set(v_rec(out), "major", item); free_value(item);
+        item = make_num(0);
+        record_set(v_rec(out), "minor", item); free_value(item);
+#endif
+        return out;
+    }
+    if (!strcmp(name, "gpuadd") || !strcmp(name, "gpumultiply") ||
+        !strcmp(name, "gpudot")) {
+        size_t a_n = 0, b_n = 0;
+        float *a = gpu_numbers(args[0], "gpu add/multiply/dot needs two lists of numbers", &a_n);
+        float *b = gpu_numbers(args[1], "gpu add/multiply/dot needs two lists of numbers", &b_n);
+        if (a_n != b_n) {
+            free(a); free(b);
+            die("gpu lists must have the same length");
+        }
+        int is_dot = !strcmp(name, "gpudot");
+        size_t out_n = is_dot ? 1 : a_n;
+        float *out = malloc((out_n ? out_n : 1) * sizeof(float));
+        if (!out) die("out of memory");
+        int done = 0;
+#ifdef UPI_HAVE_GPU
+        if (a_n > 0 && gpu_should_use(a_n, GPU_ELEMENTWISE_THRESHOLD)) {
+            UpiCuDevicePtr d_a = 0, d_b = 0, d_out = 0;
+            unsigned n32 = (unsigned)a_n;
+            void *params[] = {&d_a, &d_b, &d_out, &n32};
+            UpiCuFunction fn = is_dot ? upi_gpu.fn_dot
+                               : !strcmp(name, "gpuadd") ? upi_gpu.fn_add
+                                                         : upi_gpu.fn_mul;
+            gpu_run(fn, a, a_n, b, b_n, out, out_n, params, a_n);
+            done = 1;
+        }
+#endif
+        if (!done) {
+            if (is_dot) {
+                float total = 0;
+                for (size_t i = 0; i < a_n; i++) total += a[i] * b[i];
+                out[0] = total;
+            } else if (!strcmp(name, "gpuadd")) {
+                for (size_t i = 0; i < a_n; i++) out[i] = a[i] + b[i];
+            } else {
+                for (size_t i = 0; i < a_n; i++) out[i] = a[i] * b[i];
+            }
+        }
+        Value result = is_dot ? make_num((double)out[0])
+                              : gpu_list_from(out, out_n);
+        free(a); free(b); free(out);
+        free_value(args[0]); free_value(args[1]);
+        return result;
+    }
+    if (!strcmp(name, "gpusum") || !strcmp(name, "gpurelu")) {
+        size_t a_n = 0;
+        float *a = gpu_numbers(args[0], "gpu sum/relu needs a list of numbers", &a_n);
+        int is_sum = !strcmp(name, "gpusum");
+        size_t out_n = is_sum ? 1 : a_n;
+        float *out = malloc((out_n ? out_n : 1) * sizeof(float));
+        if (!out) die("out of memory");
+        int done = 0;
+#ifdef UPI_HAVE_GPU
+        if (a_n > 0 && gpu_should_use(a_n, GPU_ELEMENTWISE_THRESHOLD)) {
+            UpiCuDevicePtr d_a = 0, d_out = 0;
+            unsigned n32 = (unsigned)a_n;
+            void *params[] = {&d_a, &d_out, &n32};
+            gpu_run(is_sum ? upi_gpu.fn_sum : upi_gpu.fn_relu,
+                    a, a_n, NULL, 0, out, out_n, params, a_n);
+            done = 1;
+        }
+#endif
+        if (!done) {
+            if (is_sum) {
+                float total = 0;
+                for (size_t i = 0; i < a_n; i++) total += a[i];
+                out[0] = total;
+            } else {
+                for (size_t i = 0; i < a_n; i++)
+                    out[i] = a[i] > 0 ? a[i] : 0;
+            }
+        }
+        Value result = is_sum ? make_num((double)out[0])
+                              : gpu_list_from(out, out_n);
+        free(a); free(out);
+        free_value(args[0]);
+        return result;
+    }
+    if (!strcmp(name, "gpumatmul")) {
+        /* a is m x k, b is k x n, both lists of row lists. */
+        if (v_kind(args[0]) != VK_LIST || v_kind(args[1]) != VK_LIST)
+            die("gpu matmul needs two lists of row lists");
+        size_t m = (size_t)v_list(args[0])->n;
+        size_t k_rows = (size_t)v_list(args[1])->n;
+        if (m == 0 || k_rows == 0)
+            die("gpu matmul needs non-empty matrices");
+        size_t k = 0, n = 0;
+        float *a = NULL, *b = NULL;
+        for (int side = 0; side < 2; side++) {
+            Value matrix = args[side];
+            size_t rows = (size_t)v_list(matrix)->n;
+            size_t cols = 0;
+            float *flat = NULL;
+            for (size_t r = 0; r < rows; r++) {
+                size_t row_n = 0;
+                float *row = gpu_numbers(v_list(matrix)->items[r],
+                                         "gpu matmul rows must be lists of numbers",
+                                         &row_n);
+                if (r == 0) {
+                    cols = row_n;
+                    if (cols == 0) die("gpu matmul needs non-empty matrices");
+                    flat = malloc(rows * cols * sizeof(float));
+                    if (!flat) die("out of memory");
+                } else if (row_n != cols) {
+                    free(row); free(flat);
+                    die("gpu matmul rows must all have the same length");
+                }
+                memcpy(flat + r * cols, row, cols * sizeof(float));
+                free(row);
+            }
+            if (side == 0) { a = flat; k = cols; }
+            else { b = flat; n = cols; }
+        }
+        if (k != k_rows) {
+            free(a); free(b);
+            die("gpu matmul inner dimensions must match");
+        }
+        size_t out_n = m * n;
+        float *out = malloc(out_n * sizeof(float));
+        if (!out) die("out of memory");
+        int done = 0;
+#ifdef UPI_HAVE_GPU
+        if (gpu_should_use(m * k * n, GPU_MATMUL_THRESHOLD)) {
+            UpiCuDevicePtr d_a = 0, d_b = 0, d_out = 0;
+            unsigned m32 = (unsigned)m, k32 = (unsigned)k, n32 = (unsigned)n;
+            void *params[] = {&d_a, &d_b, &d_out, &m32, &k32, &n32};
+            gpu_run(upi_gpu.fn_matmul, a, m * k, b, k * n, out, out_n,
+                    params, out_n);
+            done = 1;
+        }
+#endif
+        if (!done) {
+            for (size_t r = 0; r < m; r++)
+                for (size_t c = 0; c < n; c++) {
+                    float total = 0;
+                    for (size_t i = 0; i < k; i++)
+                        total += a[r * k + i] * b[i * n + c];
+                    out[r * n + c] = total;
+                }
+        }
+        Value result = make_list();
+        for (size_t r = 0; r < m; r++) {
+            Value row = gpu_list_from(out + r * n, n);
+            list_push(v_list(result), row);
+            free_value(row);
+        }
+        free(a); free(b); free(out);
+        free_value(args[0]); free_value(args[1]);
+        return result;
+    }
+    dief("unknown builtin", name);
+    return make_num(0);
+}
+
 /* Builtin logic on already-evaluated arguments. Consumes (frees) every
  * argument. aux carries the seconds factor for "between". The tree
  * executor and the bytecode VM both call this, so builtin semantics
@@ -3977,6 +4739,7 @@ static Value eval_async_builtin(const char *name, Value *args, int nargs) {
 static Value eval_builtin_values(const char *name, Value *args, int nargs,
                                  double aux) {
     (void)nargs;
+    if (!strncmp(name, "gpu", 3)) return eval_gpu_builtin(name, args, nargs);
     if (!strcmp(name, "arguments")) {
         Value out = make_list();
         for (int i = 0; i < n_prog_args; i++) {
@@ -5955,7 +6718,9 @@ static const char *const builtin_names[] = {
     "weekday", "monthname", "timestamp", "between",
     "httpget", "httppost", "httppostjson", "httpgetall",
     "starthttpget", "finish", "arguments",
-    "numberof", "textof", "substring", "byte", NULL
+    "numberof", "textof", "substring", "byte",
+    "gpuavailable", "gpuinfo", "gpuadd", "gpumultiply", "gpudot",
+    "gpusum", "gpurelu", "gpumatmul", NULL
 };
 static int builtin_id(const char *name) {
     for (int i = 0; builtin_names[i]; i++)
@@ -7705,7 +8470,9 @@ static void infer_builtin(Expr *e, char *out) {
         !strcmp(n, "year") || !strcmp(n, "month") || !strcmp(n, "day") ||
         !strcmp(n, "hour") || !strcmp(n, "minute") || !strcmp(n, "second") ||
         !strcmp(n, "weekday") || !strcmp(n, "timestamp") || !strcmp(n, "between") ||
-        !strcmp(n, "contains") || !strcmp(n, "matches") || !strcmp(n, "byte")) {
+        !strcmp(n, "contains") || !strcmp(n, "matches") || !strcmp(n, "byte") ||
+        !strcmp(n, "gpuavailable") || !strcmp(n, "gpudot") ||
+        !strcmp(n, "gpusum")) {
         strcpy(out, "number");
         return;
     }
@@ -7718,7 +8485,9 @@ static void infer_builtin(Expr *e, char *out) {
         return;
     }
     if (!strcmp(n, "split") || !strcmp(n, "readlines") || !strcmp(n, "findall") ||
-        !strcmp(n, "fields") || !strcmp(n, "arguments")) {
+        !strcmp(n, "fields") || !strcmp(n, "arguments") ||
+        !strcmp(n, "gpuadd") || !strcmp(n, "gpumultiply") ||
+        !strcmp(n, "gpurelu") || !strcmp(n, "gpumatmul")) {
         strcpy(out, "list");
         return;
     }
@@ -7728,7 +8497,8 @@ static void infer_builtin(Expr *e, char *out) {
         return;
     }
     if (!strcmp(n, "httpget") || !strcmp(n, "httppost") || !strcmp(n, "httppostjson") ||
-        !strcmp(n, "extract") || !strcmp(n, "finish") || !strcmp(n, "starthttpget")) {
+        !strcmp(n, "extract") || !strcmp(n, "finish") || !strcmp(n, "starthttpget") ||
+        !strcmp(n, "gpuinfo")) {
         strcpy(out, "record");
         return;
     }

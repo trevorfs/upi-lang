@@ -1,0 +1,20 @@
+# GPU compute for AI/data work. Runs anywhere: with a CUDA GPU the
+# large operations execute on the device, without one they compute
+# on the CPU with the same results. See docs/GPU.md.
+use "gpu"
+
+show "backend:" then gpu_backend
+show "device:" then gpu_name
+
+let a be list of 1 and 2 and 3
+let b be list of 4 and 5 and 6
+show gpu add a and b
+show gpu multiply a and b
+show gpu dot a and b
+show gpu sum a
+show gpu relu list of -1 and 0 and 2.5
+show gpu_scale(a, 10)
+
+let m be list of (list of 1 and 2) and (list of 3 and 4)
+let n be list of (list of 5 and 6) and (list of 7 and 8)
+show gpu matmul m and n

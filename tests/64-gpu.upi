@@ -1,0 +1,22 @@
+let a be list of 1 and 2 and 3
+let b be list of 4 and 5 and 6
+show gpu add a and b
+show gpu multiply a and b
+show gpu dot a and b
+show gpu sum a
+show gpu relu list of -1 and 0 and 2.5
+show gpu_add(a, b)
+show gpu_mul(a, b)
+show gpu_dot(a, b)
+show gpu_sum(a)
+show gpu_relu(a)
+let m be list of (list of 1 and 2) and (list of 3 and 4)
+let n be list of (list of 5 and 6) and (list of 7 and 8)
+show gpu matmul m and n
+show gpu_matmul(m, n)
+let empty be empty list
+show gpu add empty and empty
+show gpu dot empty and empty
+show gpu sum empty
+let gpu be 7
+show gpu

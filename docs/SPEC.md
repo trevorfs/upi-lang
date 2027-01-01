@@ -1,7 +1,7 @@
 # Upi language specification
 
 This document describes Upi as implemented on the current tree
-(`VERSION` 1.1.1). The reference implementation is the native interpreter in
+(`VERSION` 1.1.2). The reference implementation is the native interpreter in
 [`native/upi.c`](../native/upi.c). The self-hosted compiler in
 [`selfhost/compiler.upi`](../selfhost/compiler.upi) compiles the
 same language to C, with the differences listed at the end.
@@ -406,6 +406,26 @@ system CA store (or the PEM file in `UPI_CA_FILE`) and must match
 the host name. There is no insecure mode. A build without TLS
 rejects `https://` with a clear error and never downgrades to
 `http://`.
+
+**GPU** (CUDA when present, CPU fallback)
+
+- `gpu available` — `1` when a CUDA device is usable, else `0`
+- `gpu info` — record with `available`, `backend`, `name`,
+  `memory_mb`, `major`, `minor`
+- `gpu add a and b`, `gpu multiply a and b` — element-wise
+  arithmetic on flat lists of numbers of equal length
+- `gpu dot a and b`, `gpu sum a` — reductions to one number
+- `gpu relu a` — element-wise `max(0, x)`
+- `gpu matmul a and b` — product of two lists of row lists
+
+Call-style aliases `gpu_available()`, `gpu_info()`,
+`gpu_add(a, b)`, `gpu_mul(a, b)`, `gpu_dot(a, b)`, `gpu_sum(a)`,
+`gpu_relu(a)`, and `gpu_matmul(a, b)` mean the same phrases.
+Arithmetic is float32. Without a CUDA GPU, or below the size
+threshold where transfer overhead dominates, the same phrases
+compute on the CPU. `UPI_GPU=1` forces the GPU path when a device
+is present; `UPI_GPU=0` forces the CPU path. See
+[GPU.md](GPU.md).
 
 **Other**
 
